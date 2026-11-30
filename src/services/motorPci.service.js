@@ -34,22 +34,83 @@ function revendasNoRaio(coords, revendas, raio = RAIO_KM_PADRAO) {
         });
 }
 
-// Produto a partir do segmento do card e/ou do texto da máquina. Devolve { produto: "robo"|"laser"|"maquina"|null, fonte }.
-function produtoDoCard({ segmento, maquina, titulo, campanha, recomendado }) {
-    const seg = semAcento(segmento);
-    if (seg.includes("laser")) return { produto: "laser", fonte: "segmento do card" };
-    if (seg.includes("rob")) return { produto: "robo", fonte: "segmento do card" };
-    const texto = semAcento([maquina, recomendado].filter(Boolean).join(" ")).replace(/[^a-z0-9]+/g, "");
-    if (texto) {
-        if (/laser|lq\d/.test(texto)) return { produto: "laser", fonte: "máquina de interesse" };
-        if (/robo|robot|rm\d|b500|posicionador|troly|cabecote/.test(texto)) return { produto: "robo", fonte: "máquina de interesse" };
-        if (/hardmig|hard\d|duramax|dura\d|tigon|alutig|alumig|alu\d|m500|hardcut|q25|multiprocesso|plasma|inversora/.test(texto)) return { produto: "maquina", fonte: "máquina de interesse" };
+// PRODUTO (robô, laser ou máquina) a partir de TODAS as pistas do card, da mais forte para a mais fraca (regra do André, 30/11/2026: a página/campanha de origem diz muito do produto):
+//  1) modelo citado (LQ, RM/B500, Hardmig, AluTIG...)  2) campanha/fonte/origem (ex.: "Meta – anúncio Solda a Laser")  3) segmento do card  4) texto livre (aplicação, histórico da conversa, oportunidade, notas)
+//  5) título (dica fraca). Segmento genérico "Máquinas" NÃO vence uma pista específica de laser/robô na campanha. Devolve { produto, fonte, confianca: "alta"|"media"|"fraca", alertas[] }.
+const RE_LASER = /\blaser\b|\blq\s*-?\d{3,4}/;
+const RE_ROBO = /\brobo\b|\brobos\b|\brobot\w*|\bcobot\b|\brm\s*-?\d{3,4}|\bb50\d\w*|\bposicionador\w*/;
+const RE_MAQ_MODELO = /\b(hardmig|alutig|alumig|tigon|duramax|hardcut|q25|m500\w*)\s*-?\s*\d*/;
+const RE_MAQ_TEXTO = /maquina de solda|maquina de soldar|maquina para solda|maquina para soldar|soldadora|solda tig|solda mig|solda mag|\btig\b|\bmig\b|eletrodo|multiprocesso|multi-processo|inversora|plasma|corte plasma|equipamento de solda|equipamento para solda|\bsoldar\b|soldagem/;
+function produtoDoCard(c) {
+    const txt = x => semAcento(x || "");
+    const modelo = txt([c.maquina, c.recomendado, c.produtos].filter(Boolean).join(" "));
+    const origemTxt = txt([c.campanha, c.fonte, c.origem].filter(Boolean).join(" "));
+    const livre = txt([c.aplicacao, c.historico, c.oportunidade, c.notas, c.interesse].filter(Boolean).join(" "));
+    const seg = txt(c.segmento), titulo = txt(c.titulo);
+    const alertas = [];
+    const pista = (re, s) => re.test(s);
+    const resp = (produto, fonte, confianca) => ({ produto, fonte, confianca, alertas, ...(confianca === "fraca" ? { fraca: true } : {}) });
+    // 1) modelo citado
+    if (pista(RE_LASER, modelo)) return resp("laser", "modelo/máquina de interesse", "alta");
+    if (pista(RE_ROBO, modelo)) return resp("robo", "modelo/máquina de interesse", "alta");
+    if (pista(RE_MAQ_MODELO, modelo)) return resp("maquina", "modelo/máquina de interesse", "alta");
+    // pista de modelo no texto livre ("indicada a ALUTIG 350", "Hardmig 550")
+    const modeloNoTexto = livre.match(RE_MAQ_MODELO);
+    // 2) campanha / fonte / origem
+    if (pista(RE_LASER, origemTxt)) { if (seg.includes("maquina") && !seg.includes("laser")) alertas.push("a campanha é de laser e o segmento do card diz Máquinas: valeu a campanha"); return resp("laser", "campanha/fonte do lead", "media"); }
+    if (pista(RE_ROBO, origemTxt)) return resp("robo", "campanha/fonte do lead", "media");
+    if (pista(RE_MAQ_MODELO, origemTxt)) return resp("maquina", "campanha/fonte do lead", "media");
+    // 3) segmento do card
+    if (seg.includes("laser")) return resp("laser", "segmento do card", "alta");
+    if (seg.includes("rob")) return resp("robo", "segmento do card", "alta");
+    if (seg.includes("maquina")) return resp("maquina", "segmento do card", "alta");
+    // 4) texto livre
+    if (modeloNoTexto) return resp("maquina", "modelo citado na aplicação/conversa", "media");
+    if (pista(RE_LASER, livre)) return resp("laser", "texto da aplicação/conversa", "fraca");
+    if (pista(RE_ROBO, livre)) return resp("robo", "texto da aplicação/conversa", "fraca");
+    if (pista(RE_MAQ_TEXTO, livre)) return resp("maquina", "texto da aplicação/conversa", "fraca");
+    // lead que quer COMPRAR e descreve uma aplicação de solda (material, espessura, uso): é máquina, sem sinal de laser ou robô
+    if (/compra/.test(txt(c.interesse)) && /solda|solder|aco|inox|aluminio|chapa|tubo|espessura|serralheria|carbono/.test(livre)) return resp("maquina", "interesse de compra + aplicação de solda (sem sinal de laser/robô)", "fraca");
+    // 5) título
+    if (/\blaser\b/.test(titulo)) return resp("laser", "título (dica fraca)", "fraca");
+    if (/\brobo\b/.test(titulo)) return resp("robo", "título (dica fraca)", "fraca");
+    return { produto: null, fonte: null, confianca: null, alertas };
+}
+
+// QUANTIDADE de máquinas citada no texto ("2 máquinas", "duas soldas", "03 equipamentos"); 1 se não disser.
+const NUM_EXTENSO = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10 };
+function quantidadeDe(texto) {
+    const t = semAcento(texto);
+    const m = t.match(/\b(\d{1,3}|um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)\s*(maquinas?|equipamentos?|unidades?|soldadoras?|inversoras?|fontes?|maq\b|un\b)/);
+    if (!m) return { qtd: 1, explicita: false };
+    const n = NUM_EXTENSO[m[1]] || Number(m[1]);
+    return n >= 1 && n <= 200 ? { qtd: n, explicita: true } : { qtd: 1, explicita: false };
+}
+
+// VALOR estimado quando a faixa/valor do card não existe (regra do André, 30/11/2026): 1) modelo citado x quantidade pela TABELA DE PREÇOS BMax (pv_sp);
+// 2) sem modelo: 2 máquinas ou mais = acima de R$ 25 mil; 1 máquina = até R$ 25 mil. Devolve { valor, fonte, confianca } ou null.
+const FAMILIAS_PRECO = ["hardmig", "alutig", "alumig", "tigon", "duramax", "hardcut", "q25", "m500"];
+function estimarValor({ texto, precos = [], nfCorte = NF_CORTE_PADRAO }) {
+    const t = semAcento(texto);
+    const { qtd, explicita } = quantidadeDe(texto);
+    const citados = [...t.matchAll(/\b(hardmig|alutig|alumig|tigon|duramax|hardcut|q25|m500)\s*-?\s*(\d{2,4})?/g)].map(m => ({ familia: m[1], num: m[2] ? Number(m[2]) : null }));
+    // a mesma família citada com e sem número (ex.: "AluTIG 350" e depois só "alutig") é UMA máquina: vale a menção com número
+    const comNumero = new Set(citados.filter(c => c.num).map(c => c.familia));
+    const unicos = [...new Map(citados.filter(c => c.num || !comNumero.has(c.familia)).map(c => [c.familia + (c.num || ""), c])).values()];
+    const precoDe = c => {
+        const lista = precos.filter(p => { const nome = semAcento(p.modelo).replace(/\s+/g, ""); return nome.startsWith(c.familia) && Number(p.pv_sp) > 0; })
+            .map(p => ({ ...p, n: Number((semAcento(p.modelo).match(/\d{2,4}/) || [0])[0]) }));
+        if (!lista.length) return null;
+        return (c.num ? lista.sort((a, b) => Math.abs(a.n - c.num) - Math.abs(b.n - c.num))[0] : lista.sort((a, b) => Number(b.pv_sp) - Number(a.pv_sp))[0]);
+    };
+    const achados = unicos.map(c => ({ c, p: precoDe(c) })).filter(x => x.p);
+    if (achados.length) {
+        const soma = achados.length > 1 ? achados.reduce((s, x) => s + Number(x.p.pv_sp), 0) : Number(achados[0].p.pv_sp) * qtd;
+        const nomes = achados.map(x => x.p.modelo.split(" ")[0]).join(" + ");
+        return { valor: soma, fonte: `tabela de preços: ${nomes}${achados.length === 1 && qtd > 1 ? " x " + qtd : ""}`, confianca: "media" };
     }
-    if (seg.includes("maquina")) return { produto: "maquina", fonte: "segmento do card" };
-    const dica = semAcento([titulo, campanha].filter(Boolean).join(" "));
-    if (/\blaser\b/.test(dica)) return { produto: "laser", fonte: "título/campanha (dica fraca)", fraca: true };
-    if (/\brobo\b/.test(dica)) return { produto: "robo", fonte: "título/campanha (dica fraca)", fraca: true };
-    return { produto: null, fonte: null };
+    if (explicita && qtd >= 2) return { valor: nfCorte + 0.01, fonte: `${qtd} máquinas citadas (2 ou mais = acima de R$ ${nfCorte.toLocaleString("pt-BR")})`, confianca: "fraca" };
+    return { valor: nfCorte, fonte: "1 máquina (sem modelo nem quantidade no texto: considerado até R$ " + nfCorte.toLocaleString("pt-BR") + ")", confianca: "fraca" };
 }
 
 // "55.000,00" ou "55000" -> 55000; vazio/lixo -> null
@@ -115,22 +176,24 @@ function classificar({ produto, valor, origem, geo, revendas, cfg = {} }) {
     const raio = cfg.raio || RAIO_KM_PADRAO, nfCorte = cfg.nfCorte || NF_CORTE_PADRAO;
     const temCoords = !!(geo && geo.coords && geo.coords.lat != null);
     const noRaio = temCoords ? revendasNoRaio(geo.coords, revendas, raio) : [];
-    const repAtivo = geo && (geo.ibge || geo.repBmax !== undefined) ? !!geo.repBmax : null;
+    const repDaRevenda = noRaio[0] && noRaio[0].rep ? String(noRaio[0].rep).trim() : null;   // regra do André (30/11/2026): município sem representante na cobertura usa o da revenda escolhida
+    const repNome = (geo && geo.repBmax) || repDaRevenda || null;
+    const repAtivo = geo && (geo.ibge || geo.repBmax !== undefined) ? !!repNome : null;
     const base = decidirPci({ produto: produto && produto.produto, origem, valor, revProx: temCoords ? noRaio.length > 0 : null, repAtivo, condutor: null }, { nfCorte });
     const principal = noRaio[0] || null;
     const alertas = [];
-    if (principal && !geo.repBmax) alertas.push("revenda no raio, mas município sem representante na cobertura (lacuna de cadastro)");
+    if (principal && !geo.repBmax) alertas.push(repDaRevenda ? `município sem representante na cobertura: usado o representante da revenda (${repDaRevenda})` : "revenda no raio, mas município sem representante na cobertura e a revenda não tem representante cadastrado");
     if (produto && produto.fraca) alertas.push("produto deduzido só do título/campanha (dica fraca)");
     if (base.estado === "definido" && base.codigo === 12) alertas.push("PCI 12: a revenda decide 12A/12B em 48 h úteis; classe de preço 6 no primeiro preço");
     return {
         ...base,
         revenda: principal ? { nome: principal.nome_rd || principal.nome, classe: principal.classe, km: Number(principal.km.toFixed(1)) } : null,
         revendasNoRaio: noRaio.map(r => ({ nome: r.nome_rd || r.nome, classe: r.classe, km: Number(r.km.toFixed(1)) })),
-        representante: geo && geo.repBmax ? geo.repBmax : null,
+        representante: repNome,
         classePrecoSugerida: base.estado === "definido" && base.codigo === 12 ? 6 : null,
         apoioDiamante: produto && produto.produto === "laser" ? (noRaio.find(r => r.classe === "Diamante") ? { nome: (noRaio.find(r => r.classe === "Diamante").nome_rd || noRaio.find(r => r.classe === "Diamante").nome) } : null) : null,
         alertas,
     };
 }
 
-module.exports = { haversineKm, revendasNoRaio, produtoDoCard, lerValor, valorDaFaixa, responsavelDoCard, RESPONSAVEL_PCI12, decidirPci, classificar, RAIO_KM_PADRAO, PROXIMIDADE_KM, NF_CORTE_PADRAO };
+module.exports = { haversineKm, revendasNoRaio, produtoDoCard, quantidadeDe, estimarValor, lerValor, valorDaFaixa, responsavelDoCard, RESPONSAVEL_PCI12, decidirPci, classificar, RAIO_KM_PADRAO, PROXIMIDADE_KM, NF_CORTE_PADRAO };

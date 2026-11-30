@@ -170,3 +170,58 @@ describe("planilha de áreas (17/11/2026)", () => {
         expect(require("../data/ibge_area_vendedores_2026-11-17.json").count).toBe(5571);
     });
 });
+
+describe("dedução de produto e valor (casos reais de 30/11/2026)", () => {
+    const precos = [{ modelo: "HARDMIG555MV", pv_sp: 19358.4 }, { modelo: "HARDMIG450MV", pv_sp: 15373.32 }, { modelo: "HARDMIG325FLEX - Multi-processo 300A 220V Boxer", pv_sp: 7715.71 },
+        { modelo: "ALUTIG350ACDC Tig 350A pulsado 220V Boxer", pv_sp: 12954 }, { modelo: "ALUTIG320ACDC Tig 320A pulsado 380V Boxer", pv_sp: 11742.22 }, { modelo: "M500CCT 380V", pv_sp: 45453 }, { modelo: "Tocha completa para HARDMIG", pv_sp: 900 }];
+    test("campanha de laser vence o segmento genérico 'Máquinas' (Costa Usinagem)", () => {
+        const p = M.produtoDoCard({ segmento: "Máquinas", campanha: "Meta – anúncio Solda a Laser (botão Quais são as condições de financiamento?)", fonte: "Busca Paga | Facebook Ads" });
+        expect(p).toMatchObject({ produto: "laser", confianca: "media" });
+        expect(p.alertas.join(" ")).toMatch(/campanha é de laser/);
+    });
+    test("modelo no texto da aplicação (Hardmig 550, AluTIG 280, ALUTIG 350) = máquina", () => {
+        expect(M.produtoDoCard({ segmento: "Máquinas", aplicacao: "Hardmig 550 (máquina industrial): caçambas e conchas de escavadeira" }).produto).toBe("maquina");
+        expect(M.produtoDoCard({ aplicacao: "Interesse na AluTIG 280 AC/DC. Profissional, solução até 250 A", campanha: "Site – formulário Fale com especialista (AluTIG 280)" }).produto).toBe("maquina");
+        expect(M.produtoDoCard({ aplicacao: "Alumínio 3 a 5 mm (radiadores); indicada a ALUTIG 350." }).produto).toBe("maquina");
+    });
+    test("lead de compra com aplicação de solda e sem sinal de laser/robô = máquina, confiança fraca (Santana Grill, Lp peças, Vinicius)", () => {
+        for (const aplicacao of ["Aço inoxidável espessura 1,20 mm", "Solda TIG em tubo redondo de alumínio, espessura 2mm", "Móveis e lareiras ecológicas em aço carbono, chapas até 3mm", "Aço carbono, alumínio e inox até 5mm"]) {
+            expect(M.produtoDoCard({ aplicacao, interesse: "Compra" })).toMatchObject({ produto: "maquina", confianca: "fraca" });
+        }
+    });
+    test("sem nenhuma pista continua dúvida", () => {
+        expect(M.produtoDoCard({ titulo: "Serralheria do João" }).produto).toBeNull();
+    });
+    test("quantidade: dígitos e por extenso", () => {
+        expect(M.quantidadeDe("quero 2 máquinas")).toEqual({ qtd: 2, explicita: true });
+        expect(M.quantidadeDe("preciso de duas soldadoras")).toEqual({ qtd: 2, explicita: true });
+        expect(M.quantidadeDe("03 equipamentos")).toEqual({ qtd: 3, explicita: true });
+        expect(M.quantidadeDe("uma máquina TIG")).toEqual({ qtd: 1, explicita: true });
+        expect(M.quantidadeDe("busca máquina de solda")).toEqual({ qtd: 1, explicita: false });
+    });
+    test("valor: modelo x quantidade pela tabela de preços; Hardmig 550 fica até R$ 25 mil", () => {
+        const a = M.estimarValor({ texto: "Hardmig 550 (máquina industrial)", precos });
+        expect(a.valor).toBeLessThanOrEqual(25000);
+        expect(a.fonte).toMatch(/tabela de preços/);
+        const b = M.estimarValor({ texto: "2 máquinas Hardmig 550", precos });
+        expect(b.valor).toBeGreaterThan(25000);       // 2 x R$ 19.358
+        const c = M.estimarValor({ texto: "2 máquinas Hardmig 325", precos });
+        expect(c.valor).toBeLessThanOrEqual(25000);   // 2 x R$ 7.715 = R$ 15.431: a tabela corrige a regra geral de "2 ou mais"
+        expect(M.estimarValor({ texto: "M500 CCT", precos }).valor).toBeGreaterThan(25000);
+    });
+    test("mesma família citada com e sem número conta uma máquina só (Casa dos Radiadores)", () => {
+        const r = M.estimarValor({ texto: "Alumínio 3 a 5 mm (radiadores); indicada a ALUTIG 350. Hoje usam TIG ou outro processo. AluTIG resolve bem", precos });
+        expect(Math.round(r.valor)).toBe(12954);
+    });
+    test("sem modelo: 2 máquinas ou mais = acima de R$ 25 mil; 1 ou sem quantidade = até R$ 25 mil", () => {
+        expect(M.estimarValor({ texto: "quer 2 máquinas de solda", precos: [] }).valor).toBeGreaterThan(25000);
+        expect(M.estimarValor({ texto: "busca uma máquina de solda", precos: [] }).valor).toBe(25000);
+        expect(M.estimarValor({ texto: "busca máquina de solda TIG", precos: [] })).toMatchObject({ valor: 25000, confianca: "fraca" });
+    });
+    test("PCI 3: município sem representante na cobertura usa o representante da revenda escolhida", () => {
+        const revendas = [{ nome: "Revenda A", nome_rd: "01 Revenda A", classe: "Ouro", ativo: true, lat: -23.55, lng: -47.4, rep: "Victor VLM" }];
+        const r = M.classificar({ produto: { produto: "robo" }, valor: null, origem: "boxer", geo: { coords: { lat: -23.5, lng: -47.4 }, ibge: "3557006", repBmax: null }, revendas });
+        expect(r).toMatchObject({ pci: "PCI 3", representante: "Victor VLM" });
+        expect(r.alertas.join(" ")).toMatch(/usado o representante da revenda/);
+    });
+});

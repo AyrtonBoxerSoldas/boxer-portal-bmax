@@ -23,12 +23,13 @@ async function paginar(tabela, select, ordem) {
 // Contexto compartilhado (cache de 1 hora): revendas, cobertura por IBGE, vendedores por DDD, parâmetros e apelidos de representante.
 async function carregarContexto({ forcar = false } = {}) {
     if (_ctx && !forcar && Date.now() - _ctx.ts < 3600000) return _ctx;
-    const [revendas, cobertura, vendedores, cfgRows, reps] = await Promise.all([
-        paginar("comercial_revendas_bmax", "id,nome,nome_fantasia,nome_rd,cidade,estado,cep,lat,lng,classe,ativo,grupo,cnpj", "id"),
+    const [revendas, cobertura, vendedores, cfgRows, reps, precos] = await Promise.all([
+        paginar("comercial_revendas_bmax", "id,nome,nome_fantasia,nome_rd,cidade,estado,cep,lat,lng,classe,ativo,grupo,cnpj,rep", "id"),
         paginar("comercial_bmax_cobertura", "ibge_codigo,cidade,estado,rep_bmax,ddd,ativo", "ibge_codigo"),
         sbSistemasService("/comercial_bmax_vendedores?select=nome,tipo,ddds,fallback,ativo"),
         sbSistemasService("/comercial_bmax_config?chave=in.(raio_km,nf_threshold,vinculo_dias)&select=chave,valor"),
         sbSistemasService("/comercial_representantes_bmax?select=nome,rd_alias,email,ativo"),
+        sbSistemasService("/produtos?tabela_id=eq.2&ativo=eq.true&select=codigo,modelo,pv_sp,porte&limit=500"),
     ]);
     const cfgMap = Object.fromEntries((cfgRows || []).map(r => [r.chave, Number(r.valor)]));
     const coberturaPorIbge = new Map(cobertura.map(c => [String(c.ibge_codigo), c]));
@@ -38,7 +39,7 @@ async function carregarContexto({ forcar = false } = {}) {
     const fallbackVend = (vendedores || []).find(v => v.fallback && v.ativo) || null;
     const aliasRep = new Map();
     for (const r of reps || []) { aliasRep.set(semAcento(r.nome), r.nome); if (r.rd_alias) aliasRep.set(semAcento(r.rd_alias), r.nome); }
-    _ctx = { ts: Date.now(), revendas, coberturaPorIbge, coberturaPorCidade, vendedoresPorDdd: ddds, vendedorFallback: fallbackVend, aliasRep, cfg: { raio: cfgMap.raio_km || M.RAIO_KM_PADRAO, nfCorte: cfgMap.nf_threshold || M.NF_CORTE_PADRAO, vinculoDias: cfgMap.vinculo_dias || 60 }, cache: { cnpj: new Map(), cep: new Map() } };
+    _ctx = { ts: Date.now(), precos: Array.isArray(precos) ? precos : [], revendas, coberturaPorIbge, coberturaPorCidade, vendedoresPorDdd: ddds, vendedorFallback: fallbackVend, aliasRep, cfg: { raio: cfgMap.raio_km || M.RAIO_KM_PADRAO, nfCorte: cfgMap.nf_threshold || M.NF_CORTE_PADRAO, vinculoDias: cfgMap.vinculo_dias || 60 }, cache: { cnpj: new Map(), cep: new Map() } };
     return _ctx;
 }
 
@@ -109,7 +110,7 @@ function lerCard(card) {
         etiquetas: (card.labels || []).map(l => l.name), criadoEm: card.created_at, cnpj: so(campo("cnpj")),
         pci: campo("perfil_pci"), classe: campo("classe_de_pre_o"), revenda: campo("revenda_loja"), representante: campo("representante"), segmento: campo("segmento_de_produto"),
         maquina: campo("m_quina_de_interesse"), valorTxt: campo("valor_total"), estado: campo("estado"), cidade: campo("cidade"), responsavel: campo("respons_vel"),
-        faixa: campo("faixa_de_valor"), campanha: campo("campanha"), recomendado: campo("produto_recomendado"), investimento: campo("investimento"), fonte: campo("fonte"),
+        faixa: campo("faixa_de_valor"), campanha: campo("campanha"), origemLead: campo("origem"), aplicacao: campo("aplica_o"), historico: campo("hist_rico_da_conversa"), oportunidade: campo("oportunidade_comercial"), notas: campo("notas"), interesse: campo("interesse_compra_ou_revenda"), produtosTxt: campo("produtos"), recomendado: campo("produto_recomendado"), investimento: campo("investimento"), fonte: campo("fonte"),
     };
 }
 
@@ -135,11 +136,19 @@ function areaDoMunicipio(ibge) {
 // Análise completa de um card em MODO SOMBRA: o que o motor decidiria e o que o card tem hoje. Não escreve nada.
 async function analisarCard(cardJson, ctx, { negociacaoPapel = null, negociacaoRevenda = null } = {}) {
     const c = lerCard(cardJson);
-    const prod = M.produtoDoCard({ segmento: c.segmento, maquina: c.maquina, titulo: c.titulo, campanha: c.campanha, recomendado: c.recomendado });
-    const valor = M.lerValor(c.valorTxt) || M.lerValor(c.investimento) || M.valorDaFaixa(c.faixa, ctx.cfg.nfCorte);
+    const prod = M.produtoDoCard({ segmento: c.segmento, maquina: c.maquina, titulo: c.titulo, campanha: c.campanha, fonte: c.fonte, origem: c.origemLead, recomendado: c.recomendado, produtos: c.produtosTxt, aplicacao: c.aplicacao, historico: c.historico, oportunidade: c.oportunidade, notas: c.notas, interesse: c.interesse });
+    let valor = M.lerValor(c.valorTxt) || M.lerValor(c.investimento) || M.valorDaFaixa(c.faixa, ctx.cfg.nfCorte), valorFonte = valor ? "informado no card (valor ou faixa)" : null, valorConfianca = valor ? "alta" : null;
+    if (!valor && prod.produto === "maquina") { const est = M.estimarValor({ texto: [c.maquina, c.produtosTxt, c.aplicacao, c.historico, c.oportunidade, c.notas, c.titulo].filter(Boolean).join(" "), precos: ctx.precos, nfCorte: ctx.cfg.nfCorte }); if (est) { valor = est.valor; valorFonte = est.fonte; valorConfianca = est.confianca; } }
+    // lead que quer virar REVENDA não é lead industrial: o agente não classifica
+    const querRevenda = /revenda/i.test(c.interesse || "");
     const orig = origemDoCard({ etiquetas: c.etiquetas, negociacaoPapel, negociacaoRevenda });
     const geo = c.cnpj.length === 14 ? await localizar({ cnpj: c.cnpj, cidadeCard: c.cidade, ufCard: c.estado }, ctx) : { coords: null, ibge: null, repBmax: undefined };
     const r = M.classificar({ produto: prod, valor, origem: orig.origem, geo, revendas: ctx.revendas, cfg: ctx.cfg });
+    if (querRevenda) { r.estado = "nao_se_aplica"; r.pci = null; r.codigo = null; r.motivo = 'interesse "revenda": não é lead industrial'; }
+    (prod.alertas || []).forEach(a => r.alertas.push(a));
+    const confiancas = [prod.confianca, valorConfianca].filter(Boolean);
+    r.confianca = r.estado === "definido" ? (confiancas.includes("fraca") ? "baixa" : confiancas.includes("media") ? "media" : "alta") : null;
+    if (r.confianca === "baixa") r.alertas.push("classificado com confiança baixa: conferir produto/valor (dedução pelo texto)");
     const area = areaDoMunicipio(geo.ibge);
     // coordenada aproximada (centro da cidade) + revenda perto da borda do raio = não dá para afirmar a distância
     if (r.estado === "definido" && geo.precisao === "cidade") {
@@ -147,7 +156,7 @@ async function analisarCard(cardJson, ctx, { negociacaoPapel = null, negociacaoR
         if (kms.some(k => Math.abs(k - ctx.cfg.raio) <= 10 || k <= M.PROXIMIDADE_KM + 5 && k >= M.PROXIMIDADE_KM - 3)) { r.estado = "duvida"; r.faltando = ["CEP exato do lead (a coordenada é só o centro da cidade e há revenda perto do limite do raio)"]; r.pci = null; r.codigo = null; }
     }
     if (!c.cnpj || c.cnpj.length !== 14) { r.estado = "duvida"; r.pci = null; r.codigo = null; r.faltando = [...new Set([...(r.faltando || []), "CNPJ válido no card"])]; }
-    return { card: c, produto: prod, valor, origem: orig, geo: { cep: geo.cep, cidade: geo.cidade, uf: geo.uf, ibge: geo.ibge, ddd: geo.ddd, precisao: geo.precisao, fonteCnpj: geo.fonteCnpj }, responsavel: M.responsavelDoCard({ codigo: r.codigo, area }), tecnicoAplicacao: area ? area.tecnicoAplicacao : null, resultado: r };
+    return { card: c, produto: prod, valor, valorFonte, origem: orig, geo: { cep: geo.cep, cidade: geo.cidade, uf: geo.uf, ibge: geo.ibge, ddd: geo.ddd, precisao: geo.precisao, fonteCnpj: geo.fonteCnpj }, responsavel: M.responsavelDoCard({ codigo: r.codigo, area }), tecnicoAplicacao: area ? area.tecnicoAplicacao : null, resultado: r };
 }
 
 module.exports = { areaDoMunicipio, carregarContexto, consultarCnpj, coordenadasDoCep, localizar, vendedorPorDdd, lerCard, origemDoCard, analisarCard };

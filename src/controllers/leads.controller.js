@@ -49,7 +49,8 @@ async function anexarAndamento(cards) {
     } catch (e) { logger.warn({ message: "anexarAndamento falhou", error: e.message }); return cards; }
 }
 
-// Quem pode mexer no andamento/resultado: a revenda no que ela atende (PCI12a ou PCI X); o admin só no PCI X (venda da revenda sem comissão).
+// Quem pode mexer no andamento/resultado: a revenda no que ela atende (PCI12a ou PCI X); o admin nos mesmos casos (30/11/2026: o admin vê e age no 12a como a revenda;
+// 12a e PCI X não geram comissão). Representante e funcionário só VEEM que o lead aguarda a decisão da revenda (sem botões).
 async function leadPermitido(req, dealId) {
     const role = req.user.role;
     const ident = role === "revenda" ? req.user.name : req.user.username;
@@ -60,7 +61,8 @@ async function leadPermitido(req, dealId) {
     if (!lead) return null;
     const pci = String(lead.pci || "").replace(/\s/g, "").toUpperCase();
     if (role === "revenda") return ["PCI12A", "PCIX"].includes(pci) ? lead : null;
-    return pci === "PCIX" ? lead : null;
+    if (role === "adm") return ["PCI12A", "PCIX"].includes(pci) ? lead : null;
+    return null;
 }
 const nomeRevendaDe = (req, lead) => req.user.role === "revenda" ? req.user.name : (lead?.revenda || "");
 
@@ -175,7 +177,7 @@ async function updateLeadResultado(req, res) {
     try {
         if (!["revenda", "adm"].includes(req.user?.role)) {
             return res.status(403).json({
-                error: "Apenas revenda (ou admin, nos leads PCI X) podem atualizar o resultado da negociação"
+                error: "Apenas revenda ou admin (nos leads PCI 12A e PCI X) podem atualizar o resultado da negociação"
             });
         }
 

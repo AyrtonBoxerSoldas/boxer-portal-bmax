@@ -405,7 +405,7 @@ function renderGrid(data) {
         <span style="font-size:11px;color:var(--muted);font-weight:800;">${esc(l.criadoem)}</span>
         <div class="${cbClass}" ${l.cashbackFaltando && !cb ? 'title="Dados pendentes no card (PCI e/ou Classe de preço): a comissão só aparece depois de preenchidos"' : (l.cashbackPendente && !cb ? 'title="Venda concluída: o crédito entra no extrato na próxima apuração do robô"' : "")}>${l.semCashbackRevenda ? "sem cashback" : l.cashbackFaltando && !cb ? "—" : (l.cashbackPendente && !cb ? "a creditar" : "R$ " + cb.toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2}))}</div>
       </div>
-      ${((session.role === "revenda" && (normalizePci(l.pci) === "PCI12A" || pcixCard)) || (session.role === "adm" && pcixCard)) && !l.fechado ? `
+      ${((session.role === "revenda" && (normalizePci(l.pci) === "PCI12A" || pcixCard)) || (session.role === "adm" && (normalizePci(l.pci) === "PCI12A" || pcixCard))) && !l.fechado ? `
       <div class="lead-resultado" data-id="${esc(l.id)}">
         <div class="resultado-actions">
           <button type="button" class="resultado-btn vendido" data-id="${esc(l.id)}" data-resultado="vendido">Vendido</button>
@@ -420,6 +420,14 @@ function renderGrid(data) {
           </select>
           <textarea class="andamento-obs" data-id="${esc(l.id)}" rows="2" maxlength="1000" placeholder="Observação (opcional)"></textarea>
           <button type="button" class="resultado-btn andamento-salvar" data-id="${esc(l.id)}">Salvar andamento</button>
+        </div>
+      </div>
+      ` : ""}
+      ${["representante", "funcionario"].includes(session.role) && normalizePci(l.pci) === "PCI12A" && !l.fechado ? `
+      <div class="lead-resultado">
+        <div class="andamento-box">
+          <div class="andamento-chip" title="A revenda assumiu este lead (PCI 12A) e precisa informar se foi Vendido ou Perdido.">Aguardando a revenda: Vendido ou Perdido</div>
+          ${l.andamento && l.andamento.tipo === "status" ? `<div class="andamento-chip" title="${esc(l.andamento.observacao || "")}">Andamento: <b>${esc(l.andamento.status)}</b></div>` : ""}
         </div>
       </div>
       ` : ""}

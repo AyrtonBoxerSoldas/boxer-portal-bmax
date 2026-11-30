@@ -5,7 +5,7 @@ metadata:
   type: project
 ---
 
-# Pendências atuais do Portal BMax (atualizada em 27/11/2026)
+# Pendências atuais do Portal BMax (atualizada em 30/11/2026)
 
 Esta é a lista atual. A mesma lista está na seção 6 do `Documentação/Registro_Mudancas_Portal_BMax_23-25-11-2026.md` (até 25/11) e no `Documentação/Registro_Mudancas_Portal_BMax_26-27-11-2026.md` (26 e 27/11). `project_bmax_pendencias.md` é só histórico de novembro e não vale mais.
 
@@ -60,3 +60,15 @@ O trabalho está resumido em `project_bmax_margem_fatos_2026_11_27.md` e entregu
 
 **Why:** o André quer uma lista única, sempre atualizada no repositório e na memória, para retomar o trabalho sem reconstruir o contexto.
 **How to apply:** ao concluir ou descobrir uma pendência, atualizar esta lista E a seção 6 do Registro do período no mesmo dia, com a data. Não duplicar a lista em outros arquivos: apontar para este.
+
+### H. Agente PCI e ajustes de 30/11/2026
+31. **Conferir o primeiro resumo do Agente PCI (01/12, 06h Brasília)**: o agente está em modo gravar desde 30/11 (limite 50/dia). Ver o que alterou, o que ficou em dúvida e as falhas; só depois pensar em aumentar o limite. Desligar = AGENTE_PCI_MODO=desligado + redeploy. Detalhes: project_bmax_agente_pci_2026_11_30.md.
+32. **Decidir se o resumo do agente também sai na rodada das 13h** (hoje só 06h, resumindo o dia anterior, junto do auditor).
+33. **Responsável só em card novo:** cards criados antes de 30/11 recebem só a sugestão. Decidir se o agente deve atribuir o responsável também nos cards antigos da fase Lead.
+34. **Campo "Faixa de valor" no Pipefy** (faixa_de_valor, formulário inicial do CRM BOXER SOLDAS): sobrou, opcional e sem uso. Só o admin do pipe consegue apagar (o token do Portal não tem permissão).
+35. **Sul de Minas pelo DDD 35 (159 municípios = Max):** 29 cidades de fronteira (21 com DDD 35 fora da mesorregião Sul/Sudoeste, ex. Lavras; 8 do Sul com outro DDD) em Documentação/MG_cidades_de_fronteira_DDD35_30-11-2026.xlsx, para revisão futura. Se o André quiser cada cidade definida individualmente em todo o país, ele envia a lista.
+36. **Tabela comercial_bmax_vendedores (DDD -> Lucas/Max do bmax-motor)** ainda com a regra antiga (35 -> Lucas; 14 e 19 -> Max). Não comporta divisão por cidade; decidir se ajusta só o DDD 35 para Max.
+37. **Cobertura:** a tabela comercial_bmax_cobertura tem 3.5 mil municípios sem representante (os "Interno - Cris"); DDD diferente em ~103 municípios entre cobertura e planilha (não alterado). Ligar a leitura do JSON novo no Motor (bmax-motor) se o Motor passar a usar vendedor técnico por município.
+38. **Saque em nome da revenda no ar (30/11):** conferir na prática como admin e representante; exige pelo menos 2 administradores ativos para aprovar pedido feito por um deles. Decidir se o representante também pode marcar Vendido/Perdido no 12A (hoje só vê o aviso).
+39. **Testar as telas após o deploy de 30/11** (PCI 12A como admin/representante; solicitar saque em nome da revenda): só foram testados código e testes unitários, não a tela.
+40. **Tabela de log do agente:** não foi criada; o agente usa AuditLogs (usuário agente-pci). Se o volume crescer, avaliar tabela própria (DDL só com autorização).

@@ -1,7 +1,8 @@
 ## BMax — arquivos que existem NESTE repo (leia primeiro o estado de 25/11)
 
 - [project_bmax_estado_2026_11_25.md](project_bmax_estado_2026_11_25.md) — **ESTADO REAL em 25/11/2026 (fonte de verdade)**: Pipefy em produção, funil por etiqueta "RD: Indústria", cashback = só o razão (nunca estimativa), PCI manda na comissão, PCI12/PCI X, pendências. Vence qualquer memória de set/out.
-- [project_bmax_pendencias_atuais.md](project_bmax_pendencias_atuais.md) — **PENDÊNCIAS ATUAIS (27/11/2026)**: cards divergentes do ZEN, cheques, decisões da margem, despachante dos robôs, Pipefy, negócio e documentação
+- [project_bmax_pendencias_atuais.md](project_bmax_pendencias_atuais.md) — **PENDÊNCIAS ATUAIS (30/11/2026)**: cards divergentes do ZEN, cheques, decisões da margem, despachante dos robôs, Pipefy, negócio e documentação
+- [project_bmax_agente_pci_2026_11_30.md](project_bmax_agente_pci_2026_11_30.md) — **Agente PCI (30/11/2026), LIGADO em modo gravar**: campos que grava, trava de escopo, limite 50/dia, CEP, 12A/12B nunca, reanálise, e-mails (aviso + resumo 06h), desfazer, chave AGENTE_PCI_MODO
 - [project_bmax_auditor_diario.md](project_bmax_auditor_diario.md) — Auditor diário: só lê e avisa o André por e-mail, 2x/dia; checagens (incl. vendas x ZEN e cheques desde 27/11), tabelas, crons e o que falta
 - [project_bmax_margem_fatos_2026_11_27.md](project_bmax_margem_fatos_2026_11_27.md) — **Margem de contribuição (27/11/2026)**: tabelas e views de fatos da venda Pipefy x ZEN, comissão por venda, cheques x pedido do ZEN, regras de reconhecimento e pagamento
 - [project_bmax_regra_responsavel_do_card.md](project_bmax_regra_responsavel_do_card.md) — **Quem é o responsável do card** (planilha de áreas por município, André no PCI 12/12A), origem do lead (ADM em nome de revenda = revenda), campo Faixa de valor, e-mails do aviso do Motor PCI (30/11/2026)

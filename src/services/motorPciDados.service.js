@@ -1,0 +1,153 @@
+// DADOS DO MOTOR PCI (30/11/2026): tudo que o motor precisa saber de fora para decidir (revendas, cobertura por município, vendedores por DDD, parâmetros, CNPJ -> CEP -> coordenadas)
+// e a leitura de um card do Pipefy (cache do Portal). SOMENTE LEITURA. Não escreve em nada. A decisão em si fica em motorPci.service.js.
+
+const { sbSistemasService } = require("../config/supabaseSistemas");
+const M = require("./motorPci.service");
+
+const UA = { "User-Agent": "BoxerPortalBMax/1.0 (boxersoldas.com.br)" };
+const so = s => String(s || "").replace(/\D/g, "");
+const semAcento = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+
+let _ctx = null;
+async function paginar(tabela, select, ordem) {
+    const out = [];
+    for (let off = 0; off < 20000; off += 1000) {
+        const r = await sbSistemasService(`/${tabela}?select=${select}&order=${ordem}&limit=1000&offset=${off}`);
+        if (!Array.isArray(r) || !r.length) break;
+        out.push(...r);
+        if (r.length < 1000) break;
+    }
+    return out;
+}
+
+// Contexto compartilhado (cache de 1 hora): revendas, cobertura por IBGE, vendedores por DDD, parâmetros e apelidos de representante.
+async function carregarContexto({ forcar = false } = {}) {
+    if (_ctx && !forcar && Date.now() - _ctx.ts < 3600000) return _ctx;
+    const [revendas, cobertura, vendedores, cfgRows, reps] = await Promise.all([
+        paginar("comercial_revendas_bmax", "id,nome,nome_fantasia,nome_rd,cidade,estado,cep,lat,lng,classe,ativo,grupo,cnpj", "id"),
+        paginar("comercial_bmax_cobertura", "ibge_codigo,cidade,estado,rep_bmax,ddd,ativo", "ibge_codigo"),
+        sbSistemasService("/comercial_bmax_vendedores?select=nome,tipo,ddds,fallback,ativo"),
+        sbSistemasService("/comercial_bmax_config?chave=in.(raio_km,nf_threshold,vinculo_dias)&select=chave,valor"),
+        sbSistemasService("/comercial_representantes_bmax?select=nome,rd_alias,email,ativo"),
+    ]);
+    const cfgMap = Object.fromEntries((cfgRows || []).map(r => [r.chave, Number(r.valor)]));
+    const coberturaPorIbge = new Map(cobertura.map(c => [String(c.ibge_codigo), c]));
+    const coberturaPorCidade = new Map(cobertura.map(c => [`${semAcento(c.cidade)}|${String(c.estado).toUpperCase()}`, c]));
+    const ddds = new Map();
+    for (const v of vendedores || []) if (v.ativo) for (const d of (v.ddds || [])) ddds.set(Number(d), v);
+    const fallbackVend = (vendedores || []).find(v => v.fallback && v.ativo) || null;
+    const aliasRep = new Map();
+    for (const r of reps || []) { aliasRep.set(semAcento(r.nome), r.nome); if (r.rd_alias) aliasRep.set(semAcento(r.rd_alias), r.nome); }
+    _ctx = { ts: Date.now(), revendas, coberturaPorIbge, coberturaPorCidade, vendedoresPorDdd: ddds, vendedorFallback: fallbackVend, aliasRep, cfg: { raio: cfgMap.raio_km || M.RAIO_KM_PADRAO, nfCorte: cfgMap.nf_threshold || M.NF_CORTE_PADRAO, vinculoDias: cfgMap.vinculo_dias || 60 }, cache: { cnpj: new Map(), cep: new Map() } };
+    return _ctx;
+}
+
+async function getJson(url, ms = 15000) {
+    const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(ms) });
+    if (!r.ok) throw new Error(`${r.status}`);
+    return r.json();
+}
+
+// CNPJ -> { cep, cidade, uf, ibge, razao, situacao }. Várias fontes públicas (a primeira que responder); cache por execução. Exige o cabeçalho User-Agent (sem ele a BrasilAPI recusa).
+async function consultarCnpj(cnpj, ctx) {
+    const c = so(cnpj);
+    if (c.length !== 14) return null;
+    if (ctx.cache.cnpj.has(c)) return ctx.cache.cnpj.get(c);
+    const fontes = [
+        async () => { const j = await getJson(`https://brasilapi.com.br/api/cnpj/v1/${c}`); return { cep: so(j.cep), cidade: j.municipio, uf: j.uf, ibge: j.codigo_municipio_ibge ? String(j.codigo_municipio_ibge) : null, razao: j.razao_social, situacao: j.descricao_situacao_cadastral, fonte: "BrasilAPI" }; },
+        async () => { const j = await getJson(`https://minhareceita.org/${c}`); return { cep: so(j.cep), cidade: j.municipio, uf: j.uf, ibge: j.codigo_municipio_ibge ? String(j.codigo_municipio_ibge) : null, razao: j.razao_social, situacao: j.descricao_situacao_cadastral, fonte: "Minha Receita" }; },
+        async () => { const j = await getJson(`https://open.cnpja.com/office/${c}`); const e = j.address || {}; return { cep: so(e.zip), cidade: e.city, uf: e.state, ibge: e.municipality ? String(e.municipality) : null, razao: j.company && j.company.name, situacao: j.status && j.status.text, fonte: "CNPJá" }; },
+    ];
+    let info = null;
+    for (const f of fontes) { try { const r = await f(); if (r && (r.cep || r.cidade)) { info = r; break; } } catch { /* tenta a próxima fonte */ } }
+    ctx.cache.cnpj.set(c, info);
+    return info;
+}
+
+// CEP -> coordenadas. Precisa (BrasilAPI CEP v2 com coordenadas) ou aproximada (centro da cidade, Nominatim).
+async function coordenadasDoCep(cep, cidade, uf, ctx) {
+    const k = `${so(cep)}|${semAcento(cidade)}|${uf}`;
+    if (ctx.cache.cep.has(k)) return ctx.cache.cep.get(k);
+    let res = null;
+    if (so(cep).length === 8) {
+        try { const j = await getJson(`https://brasilapi.com.br/api/cep/v2/${so(cep)}`, 10000); const c = j.location && j.location.coordinates; if (c && c.latitude && c.longitude) res = { lat: parseFloat(c.latitude), lng: parseFloat(c.longitude), precisao: "cep" }; } catch { /* cai para a cidade */ }
+    }
+    if (!res && cidade && uf) {
+        try {
+            const qs = new URLSearchParams({ city: cidade, state: uf, country: "Brazil", format: "json", limit: "1", countrycodes: "br" });
+            const j = await getJson(`https://nominatim.openstreetmap.org/search?${qs}`, 10000);
+            if (j.length) res = { lat: parseFloat(j[0].lat), lng: parseFloat(j[0].lon), precisao: "cidade" };
+        } catch { /* sem coordenadas */ }
+    }
+    ctx.cache.cep.set(k, res);
+    return res;
+}
+
+// Onde está o lead: CNPJ -> CEP -> coordenadas, mais município IBGE -> representante e DDD (cobertura). Se o CNPJ não resolver, usa Estado/Cidade do card.
+async function localizar({ cnpj, cidadeCard, ufCard }, ctx) {
+    const info = await consultarCnpj(cnpj, ctx);
+    const uf = (info && info.uf) || (String(ufCard || "").match(/\(([A-Z]{2})\)/) || [])[1] || String(ufCard || "").slice(0, 2).toUpperCase();
+    const cidade = (info && info.cidade) || cidadeCard || null;
+    const cob = (info && info.ibge && ctx.coberturaPorIbge.get(String(info.ibge))) || (cidade && uf ? ctx.coberturaPorCidade.get(`${semAcento(cidade)}|${uf}`) : null) || null;
+    const coords = (info || cidade) ? await coordenadasDoCep(info && info.cep, cidade, uf, ctx) : null;
+    return {
+        coords: coords ? { lat: coords.lat, lng: coords.lng } : null, precisao: coords ? coords.precisao : null, cep: info ? info.cep : null, cidade, uf, ibge: cob ? String(cob.ibge_codigo) : (info && info.ibge) || null,
+        ddd: cob ? cob.ddd : null, repBmax: cob ? (cob.rep_bmax || null) : undefined, fonteCnpj: info ? info.fonte : null, cnpjInfo: info,
+    };
+}
+
+function vendedorPorDdd(ddd, ctx) {
+    const v = (ddd && ctx.vendedoresPorDdd.get(Number(ddd))) || ctx.vendedorFallback;
+    return v ? { nome: v.nome, tipo: v.tipo, porFallback: !(ddd && ctx.vendedoresPorDdd.get(Number(ddd))) } : null;
+}
+
+// Lê o card do cache do Portal (JSON do Pipefy) em fatos simples. Só leitura.
+function lerCard(card) {
+    const campo = id => { const f = (card.fields || []).find(x => x.field && x.field.id === id); if (!f || f.value == null) return null; const v = String(f.value).trim(); return v ? v.replace(/^\[\s*"?|"?\s*\]$/g, "").replace(/\\"/g, '"') : null; };
+    return {
+        id: String(card.id), titulo: card.title || "", fase: card.current_phase && card.current_phase.name, faseId: card.current_phase && card.current_phase.id,
+        etiquetas: (card.labels || []).map(l => l.name), criadoEm: card.created_at, cnpj: so(campo("cnpj")),
+        pci: campo("perfil_pci"), classe: campo("classe_de_pre_o"), revenda: campo("revenda_loja"), representante: campo("representante"), segmento: campo("segmento_de_produto"),
+        maquina: campo("m_quina_de_interesse"), valorTxt: campo("valor_total"), estado: campo("estado"), cidade: campo("cidade"), responsavel: campo("respons_vel"),
+        faixa: campo("faixa_de_valor"), campanha: campo("campanha"), recomendado: campo("produto_recomendado"), investimento: campo("investimento"), fonte: campo("fonte"),
+    };
+}
+
+// Regra de origem (CONFIRMADA pelo André em 30/11/2026): revenda = criado pelo Portal por revenda ou representante, ou etiqueta "RD: BMAX"; Boxer = todo o resto
+// (SDR-IA, anúncios, prospecção, retorno urgente, criado pelo ADM). negociacao = linha de Negociacoes do mesmo CNPJ com o papel de quem criou ("revenda"|"representante"|"adm"|...).
+// O lead veio PELA REVENDA (inclusive revenda não-BMax) quando: tem a etiqueta "RD: BMAX"; foi criado no Portal por revenda ou representante; ou foi criado no Portal pelo ADM EM NOME de
+// uma revenda (a negociação do Portal tem revenda informada). Todo o resto é origem Boxer (SDR-IA, anúncios, prospecção, retorno urgente, ADM sem revenda).
+const SEM_REVENDA = /^\s*(sem revenda|nenhuma|n\/a|-)?\s*$/i;
+function origemDoCard({ etiquetas = [], negociacaoPapel = null, negociacaoRevenda = null }) {
+    if (etiquetas.includes("RD: BMAX")) return { origem: "revenda", motivo: 'etiqueta "RD: BMAX"' };
+    if (negociacaoPapel === "revenda" || negociacaoPapel === "representante") return { origem: "revenda", motivo: `criado no Portal por ${negociacaoPapel}` };
+    if (negociacaoPapel && !SEM_REVENDA.test(String(negociacaoRevenda || ""))) return { origem: "revenda", motivo: `criado no Portal pelo ${negociacaoPapel} em nome da revenda ${negociacaoRevenda}` };
+    return { origem: "boxer", motivo: negociacaoPapel ? `criado no Portal pelo ${negociacaoPapel}, sem revenda informada` : "marketing/SDR/prospecção da Boxer" };
+}
+
+// Área do município na planilha nova (Vendedor Técnico, Técnico de Aplicação, Responsável Comercial). Arquivo separado do que o robô do PCI12 usa hoje.
+let _areas = null;
+function areaDoMunicipio(ibge) {
+    if (!_areas) { const j = require("../data/ibge_area_vendedores_2026-11-17.json"); _areas = new Map(j.data.map(x => [String(x.ibge), x])); }
+    return ibge ? _areas.get(String(ibge)) || null : null;
+}
+
+// Análise completa de um card em MODO SOMBRA: o que o motor decidiria e o que o card tem hoje. Não escreve nada.
+async function analisarCard(cardJson, ctx, { negociacaoPapel = null, negociacaoRevenda = null } = {}) {
+    const c = lerCard(cardJson);
+    const prod = M.produtoDoCard({ segmento: c.segmento, maquina: c.maquina, titulo: c.titulo, campanha: c.campanha, recomendado: c.recomendado });
+    const valor = M.lerValor(c.valorTxt) || M.lerValor(c.investimento) || M.valorDaFaixa(c.faixa, ctx.cfg.nfCorte);
+    const orig = origemDoCard({ etiquetas: c.etiquetas, negociacaoPapel, negociacaoRevenda });
+    const geo = c.cnpj.length === 14 ? await localizar({ cnpj: c.cnpj, cidadeCard: c.cidade, ufCard: c.estado }, ctx) : { coords: null, ibge: null, repBmax: undefined };
+    const r = M.classificar({ produto: prod, valor, origem: orig.origem, geo, revendas: ctx.revendas, cfg: ctx.cfg });
+    const area = areaDoMunicipio(geo.ibge);
+    // coordenada aproximada (centro da cidade) + revenda perto da borda do raio = não dá para afirmar a distância
+    if (r.estado === "definido" && geo.precisao === "cidade") {
+        const kms = M.revendasNoRaio(geo.coords, ctx.revendas, 999).map(x => x.km);
+        if (kms.some(k => Math.abs(k - ctx.cfg.raio) <= 10 || k <= M.PROXIMIDADE_KM + 5 && k >= M.PROXIMIDADE_KM - 3)) { r.estado = "duvida"; r.faltando = ["CEP exato do lead (a coordenada é só o centro da cidade e há revenda perto do limite do raio)"]; r.pci = null; r.codigo = null; }
+    }
+    if (!c.cnpj || c.cnpj.length !== 14) { r.estado = "duvida"; r.pci = null; r.codigo = null; r.faltando = [...new Set([...(r.faltando || []), "CNPJ válido no card"])]; }
+    return { card: c, produto: prod, valor, origem: orig, geo: { cep: geo.cep, cidade: geo.cidade, uf: geo.uf, ibge: geo.ibge, ddd: geo.ddd, precisao: geo.precisao, fonteCnpj: geo.fonteCnpj }, responsavel: M.responsavelDoCard({ codigo: r.codigo, area }), tecnicoAplicacao: area ? area.tecnicoAplicacao : null, resultado: r };
+}
+
+module.exports = { areaDoMunicipio, carregarContexto, consultarCnpj, coordenadasDoCep, localizar, vendedorPorDdd, lerCard, origemDoCard, analisarCard };

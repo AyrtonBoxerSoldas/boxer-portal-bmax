@@ -256,3 +256,11 @@ describe("normalizarCep (campo numérico, qualquer formato)", () => {
         expect(n("123").status).toBe("invalido"); expect(n("013101000").status).toBe("invalido"); expect(n("1310100.5").status).toBe("invalido");
     });
 });
+
+describe("normalizarCep: só números e espaços ao redor", () => {
+    const n = require("./motorPci.service").normalizarCep;
+    test.each(["01310100", " 01310100", "01310100 ", "  01310100  ", "\t01310100\n", "\u00a001310100\u00a0", "12345678"])("aceita %j", v => {
+        expect(n(v)).toMatchObject({ cep: String(v).replace(/\D/g, ""), status: "ok" });
+    });
+    test("7 dígitos com espaços também recompõe o zero", () => { expect(n("  1310100 ")).toMatchObject({ cep: "01310100", status: "corrigido" }); });
+});

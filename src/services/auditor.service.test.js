@@ -59,18 +59,23 @@ describe("reconciliar: o que é novo, o que continua e o que foi resolvido", () 
 });
 
 describe("e-mail do auditor", () => {
-    test("traz novos, lembretes e resolvidos, agrupados, sem deixar HTML injetado passar", () => {
-        const { assunto, html } = montarEmail({
-            novos: [ach("a", "x", { titulo: 'Carteira "<b>X</b>" difere', acao: "conferir", link: "https://exemplo.com/c" })],
-            lembretes: [ach("b")], resolvidos: [aberto("c")], abertosTotal: 2,
-        });
+    test("novos em destaque, pendentes com dias em aberto e responsável, sem deixar HTML injetado passar e SEM reportar resolvidos", () => {
+        const novo = ach("a", "x", { titulo: 'Carteira "<b>X</b>" difere · responsável: Billy', acao: "conferir", link: "https://exemplo.com/c" });
+        const velho = ach("b", "x", { titulo: "Card antigo", link: "https://app.pipefy.com/open-cards/9" });
+        const linhas = [{ chave: "a", responsavel: "Billy", dias: 0, novo: true, severidade: "media", tema: "x", cliente: "A", o_que: "x" }, { chave: "b", responsavel: "Carlos", dias: 9, novo: false, severidade: "media", tema: "x", cliente: "B", o_que: "y" }];
+        const { assunto, html } = montarEmail({ novos: [novo], pendentes: [velho], abertosTotal: 2, atuais: [novo, velho], linhas, resolvidos: [aberto("c")] });
         expect(assunto).toContain("1 novo(s)");
         expect(assunto).toContain("2 em aberto");
-        expect(html).toContain("Novos (1)");
-        expect(html).toContain("Continuam abertos (lembrete semanal) (1)");
-        expect(html).toContain("Resolvidos desde a última rodada (1)");
+        expect(html).toContain("Novos nesta rodada (1)");
+        expect(html).toContain(">NOVO<");
+        expect(html).toContain("Pendentes de resolução (1)");
+        expect(html).toContain("aberto há 9 dia(s)");
+        expect(html).toContain("Responsável: <strong>Carlos</strong>");
+        expect(html).toContain("Quem precisa agir");
         expect(html).toContain("&lt;b&gt;X&lt;/b&gt;");
         expect(html).not.toContain("<b>X</b>");
+        expect(html).not.toContain("Resolvidos desde");
+        expect(html).not.toMatch(/responsável: Billy<br>/);   // o sufixo do título não se repete
         expect(html).toContain("nunca corrige nada");
     });
 });

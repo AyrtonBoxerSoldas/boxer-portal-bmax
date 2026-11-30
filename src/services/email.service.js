@@ -1,6 +1,7 @@
 const { logger } = require("../logger");
 
-async function sendEmail(to, subject, html) {
+// opcoes.anexos = [{ filename, content }] com content em Buffer ou base64 (a Resend manda como anexo).
+async function sendEmail(to, subject, html, opcoes = {}) {
     const apiKey = process.env.RESEND_API_KEY;
     if (!apiKey) {
         logger.error({ message: "RESEND_API_KEY não configurada" });
@@ -18,7 +19,8 @@ async function sendEmail(to, subject, html) {
                 from: "Portal BMax <noreply@boxersoldas.com.br>",
                 to,
                 subject,
-                html
+                html,
+                ...(opcoes.anexos && opcoes.anexos.length ? { attachments: opcoes.anexos.map(x => ({ filename: x.filename, content: Buffer.isBuffer(x.content) ? x.content.toString("base64") : x.content })) } : {})
             })
         });
 

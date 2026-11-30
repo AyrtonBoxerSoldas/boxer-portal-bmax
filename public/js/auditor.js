@@ -49,7 +49,37 @@ function auditorTabela(achados, resolvidos) {
     return `<table class="extrato-table"><thead><tr><th>Gravidade</th><th>Área</th><th>Achado</th><th>Desde</th><th>${resolvidos ? "Resolvido em" : "Último aviso"}</th></tr></thead><tbody>${(resolvidos ? achados : auditorOrdenar(achados)).map(auditorLinhaAchado).join("")}</tbody></table>`;
 }
 
+// Planilha das ações abertas por responsável (só lê o que o auditor já gravou). Escolher uma pessoa baixa só as ações dela, com o link de cada card.
+async function carregarResponsaveisAuditor() {
+    const sel = $("auditorResponsavel");
+    if (!sel) return;
+    try {
+        const lista = await auditorFetch("/responsaveis");
+        const atual = sel.value;
+        sel.innerHTML = '<option value="">Todos (uma aba por responsável)</option>' + lista.map(r => `<option value="${esc(r.responsavel)}">${esc(r.responsavel)} (${r.total}${r.novos ? ", " + r.novos + " novo(s)" : ""})</option>`).join("");
+        sel.value = atual;
+    } catch (e) { /* sem tabelas ainda: o seletor fica só com "Todos" */ }
+}
+
+async function baixarPlanilhaAuditor() {
+    const btn = $("btnAuditorPlanilha"), resp = $("auditorResponsavel").value;
+    btn.disabled = true; btn.textContent = "Gerando...";
+    try {
+        const token = localStorage.getItem("token");
+        const res = await fetch(`${API_URL}/auditor/planilha${resp ? "?responsavel=" + encodeURIComponent(resp) : ""}`, { headers: { Authorization: `Bearer ${token}` } });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Erro ${res.status}`);
+        const blob = await res.blob();
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `Auditor_BMAX_acoes${resp ? "_" + resp.replace(/[^\w-]+/g, "_") : "_por_responsavel"}.xlsx`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    } catch (e) { toast(e.message || "Erro ao gerar a planilha", "error"); }
+    btn.disabled = false; btn.textContent = "Baixar planilha de ações";
+}
+
 async function carregarAuditor() {
+    carregarResponsaveisAuditor();
     const estado = $("auditorEstado").value;
     const achadosEl = $("auditorAchadosBody"), execEl = $("auditorExecucoesBody");
     achadosEl.innerHTML = '<p style="color:var(--muted)">Carregando...</p>';

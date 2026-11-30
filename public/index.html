@@ -640,6 +640,10 @@
           <button class="btn" onclick="carregarAuditor()">Atualizar</button>
           <button class="btn" id="btnAuditorSimular" onclick="simularAuditor()">Rodar simulação agora</button>
           <span style="color:var(--muted);font-size:12px">A simulação não grava nada e não envia e-mail.</span>
+          <span style="margin-left:14px;display:inline-flex;gap:6px;align-items:center">
+            <select id="auditorResponsavel" style="max-width:220px"><option value="">Todos (uma aba por responsável)</option></select>
+            <button class="btn" id="btnAuditorPlanilha" onclick="baixarPlanilhaAuditor()">Baixar planilha de ações</button>
+          </span>
         </div>
         <div id="auditorSimulacaoBody"></div>
         <div id="auditorAchadosBody"></div>
@@ -735,7 +739,7 @@
   <script src="js/cadastro.js?v=16"></script>
   <script src="js/cashback.js?v=22"></script>
   <script src="js/admin.js?v=44"></script>
-  <script src="js/auditor.js?v=10"></script>
+  <script src="js/auditor.js?v=11"></script>
   <script src="js/termos.js?v=7"></script>
   <script src="js/performance.js?v=11"></script>
   <script src="js/perdas.js?v=2"></script>

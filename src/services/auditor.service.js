@@ -3,6 +3,7 @@ const { QueryTypes } = require("sequelize");
 const { sendEmail } = require("./email.service");
 const { ESPERADOS, LIM_CREDITOS_24H, LIM_VALOR_24H } = require("./roboMonitor.service");
 const A = require("./auditorCards.service");
+const R = require("./auditorRelatorio.service");
 const C = require("../config/constants");
 const { logger } = require("../logger");
 
@@ -641,29 +642,45 @@ function blocoCobranca12a(achados) {
             `<li style="margin-bottom:4px"><strong>${esc(a.detalhe.revenda)}</strong>: ${a.detalhe.total} card(s), o mais antigo há ${a.detalhe.maisAntigoDias} dias${a.detalhe.maisAntigoDias >= 50 ? ' <span style="color:#e30613">(perto dos 60 dias)</span>' : ""}</li>`).join("")}</ul>`;
 }
 
-function montarEmail({ novos, lembretes, resolvidos, abertosTotal, atuais = [] }) {
-    const bloco = (titulo, lista) => {
+// E-mail do auditor (30/11/2026): sai enquanto houver caso ABERTO. Destaca os NOVOS, mostra há quantos dias cada pendência está aberta e quem é o RESPONSÁVEL pela ação.
+// Casos resolvidos NÃO são reportados. A planilha anexa traz as mesmas ações separadas por responsável, com link do card no Pipefy.
+function montarEmail({ novos = [], pendentes = [], lembretes = [], abertosTotal = 0, atuais = [], linhas = [] }) {
+    const pend = pendentes.length ? pendentes : lembretes;   // "lembretes" = nome antigo, mantido por compatibilidade
+    const porChave = new Map();
+    for (const l of linhas) if (!porChave.has(l.chave)) porChave.set(l.chave, l);
+    const item = (a, ehNovo) => {
+        const l = porChave.get(a.chave) || {};
+        const cor = COR_SEV[a.severidade] || "#6b7280";
+        const resp = l.responsavel ? `<br><span style="font-size:13px">Responsável: <strong>${esc(l.responsavel)}</strong>${ehNovo ? "" : ` · aberto há ${l.dias || 0} dia(s)`}</span>` : "";
+        const fundo = ehNovo ? "background:#fff6d6;border-left:4px solid #e8890c;" : "border-left:4px solid #d9dde6;";
+        return `<li style="margin:0 0 8px -18px;padding:6px 10px;list-style:none;${fundo}">${ehNovo ? '<span style="background:#e8890c;color:#fff;font-size:11px;font-weight:bold;padding:1px 6px;border-radius:8px">NOVO</span> ' : ""}<span style="color:${cor};font-weight:bold">${esc((a.severidade || "").toUpperCase())}</span> ${esc(R.semSufixoResp(a.titulo))}${resp}${a.acao ? `<br><span style="color:#555;font-size:13px">O que fazer: ${esc(a.acao)}</span>` : ""}${a.link ? ` &nbsp;<a href="${esc(a.link)}">abrir card</a>` : ""}</li>`;
+    };
+    const bloco = (titulo, lista, ehNovo) => {
         if (!lista.length) return "";
         const porTema = new Map();
         for (const a of lista) (porTema.has(a.checagem) ? porTema.get(a.checagem) : porTema.set(a.checagem, []).get(a.checagem)).push(a);
         const temas = [...porTema.entries()].sort((x, y) => ordemTema(x[0]) - ordemTema(y[0]));
-        return `<h3 style="margin:18px 0 6px">${esc(titulo)} (${lista.length})</h3>` + temas.map(([checagem, itens]) => {
+        return `<h3 style="margin:22px 0 6px;${ehNovo ? "color:#b45309" : ""}">${esc(titulo)} (${lista.length})</h3>` + temas.map(([checagem, itens]) => {
             itens = itens.slice().sort((a, b) => (ORDEM_SEV[a.severidade] ?? 3) - (ORDEM_SEV[b.severidade] ?? 3));
+            if (!ehNovo) itens.sort((a, b) => ((porChave.get(b.chave) || {}).dias || 0) - ((porChave.get(a.chave) || {}).dias || 0) || (ORDEM_SEV[a.severidade] ?? 3) - (ORDEM_SEV[b.severidade] ?? 3));
             const visiveis = itens.slice(0, LIMITE_LINHAS_EMAIL), resto = itens.length - visiveis.length;
             const tema = TEMAS.find(t => t[0] === checagem);
-            const linhas = visiveis.map(a => `<li style="margin-bottom:8px"><span style="color:${COR_SEV[a.severidade] || "#6b7280"};font-weight:bold">${esc((a.severidade || "").toUpperCase())}</span> ${esc(a.titulo)}${a.acao ? `<br><span style="color:#555;font-size:13px">O que fazer: ${esc(a.acao)}</span>` : ""}${a.link ? `<br><a href="${esc(a.link)}">abrir</a>` : ""}</li>`).join("")
-                + (resto > 0 ? `<li style="color:#555;margin-bottom:8px">... e mais ${resto} do mesmo tipo. Veja todos em Gestão &gt; Auditor diário.</li>` : "");
-            return `<p style="margin:10px 0 4px;color:#1d327b"><strong>${esc(tema ? tema[1] : checagem)} (${itens.length})</strong></p><ul style="margin:0;padding-left:18px">${linhas}</ul>`;
+            return `<p style="margin:10px 0 4px;color:#1d327b"><strong>${esc(tema ? tema[1] : checagem)} (${itens.length})</strong></p><ul style="margin:0;padding-left:18px">${visiveis.map(a => item(a, ehNovo)).join("")}${resto > 0 ? `<li style="list-style:none;margin-left:-18px;color:#555">... e mais ${resto} do mesmo tipo: veja todos na planilha anexa e em Gestão &gt; Auditor diário.</li>` : ""}</ul>`;
         }).join("");
     };
+    const tabelaResp = (() => {
+        const r = R.resumoPorResponsavel(linhas);
+        if (!r.length) return "";
+        return `<h3 style="margin:22px 0 6px">Quem precisa agir (${r.length})</h3><table style="border-collapse:collapse;font-size:13px;width:100%"><tr style="background:#1d327b;color:#fff"><th align="left" style="padding:5px 8px">Responsável</th><th style="padding:5px 8px">Ações</th><th style="padding:5px 8px">Novas</th><th style="padding:5px 8px">Gravidade alta</th><th style="padding:5px 8px">Mais antiga</th></tr>${r.map(x => `<tr style="border-bottom:1px solid #e5e7eb"><td style="padding:5px 8px"><strong>${esc(x.responsavel)}</strong></td><td align="center">${x.total}</td><td align="center">${x.novos ? `<strong style="color:#b45309">${x.novos}</strong>` : 0}</td><td align="center">${x.altas || 0}</td><td align="center">${x.maisAntigoDias} dia(s)</td></tr>`).join("")}</table><p style="font-size:12px;color:#555;margin:6px 0 0">A planilha anexa tem uma aba por responsável, com o link de cada card, pronta para encaminhar.</p>`;
+    })();
     const ehCobranca = a => a.checagem === "pci12a_sem_resposta";
-    const avisarCobranca = [...novos, ...lembretes].some(ehCobranca);
+    const antigas = pend.filter(a => ((porChave.get(a.chave) || {}).dias || 0) >= 7).length;
     const assunto = `BMAX - Auditor diário: ${novos.length} novo(s), ${abertosTotal} em aberto`;
-    const html = `<div style="font-family:Arial,sans-serif;max-width:680px;margin:0 auto;padding:20px">
+    const html = `<div style="font-family:Arial,sans-serif;max-width:720px;margin:0 auto;padding:20px">
         <h2 style="color:#1d327b;margin-bottom:4px">Auditor diário do BMAX</h2>
-        <p style="margin-top:0;color:#555">${novos.length} achado(s) novo(s) · ${lembretes.length} lembrete(s) semanal(is) · ${resolvidos.length} resolvido(s) desde a última rodada · ${abertosTotal} em aberto no total.</p>
-        ${bloco("Novos", novos.filter(a => !ehCobranca(a)))}${bloco("Continuam abertos (lembrete semanal)", lembretes.filter(a => !ehCobranca(a)))}${avisarCobranca ? blocoCobranca12a(atuais.filter(ehCobranca)) : ""}${bloco("Resolvidos desde a última rodada", resolvidos.map(r => ({ grupo: r.grupo, checagem: r.checagem, severidade: "baixa", titulo: r.titulo })))}
-        <p style="font-size:12px;color:#666;margin-top:24px">Aviso automático do Portal BMAX. O auditor só lê e avisa: nunca corrige nada. Detalhes em Gestão &gt; Auditor diário.</p></div>`;
+        <p style="margin-top:0;color:#555"><strong>${abertosTotal}</strong> caso(s) em aberto · <strong style="color:#b45309">${novos.length} novo(s)</strong> nesta rodada · ${antigas} aberto(s) há 7 dias ou mais. Só aparecem casos que ainda precisam de ação.</p>
+        ${bloco("Novos nesta rodada", novos.filter(a => !ehCobranca(a)), true)}${tabelaResp}${bloco("Pendentes de resolução", pend.filter(a => !ehCobranca(a)), false)}${atuais.some(ehCobranca) ? blocoCobranca12a(atuais.filter(ehCobranca)) : ""}
+        <p style="font-size:12px;color:#666;margin-top:24px">Aviso automático do Portal BMAX. O auditor só lê e avisa: nunca corrige nada; quem corrige é o responsável, direto no Pipefy. O que foi resolvido deixa de aparecer. Detalhes em Gestão &gt; Auditor diário.</p></div>`;
     return { assunto, html };
 }
 
@@ -694,9 +711,15 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
     }
 
     let tabelasAusentes = false;
-    const abertos = await sequelize.query(`SELECT chave, checagem, grupo, titulo, ultimo_aviso_em FROM bmax_auditoria_achados WHERE resolvido_em IS NULL`, { type: QueryTypes.SELECT })
+    const abertos = await sequelize.query(`SELECT chave, checagem, grupo, titulo, ultimo_aviso_em, primeira_vez FROM bmax_auditoria_achados WHERE resolvido_em IS NULL`, { type: QueryTypes.SELECT })
         .catch(e => { if (!dryRun) throw e; tabelasAusentes = true; return []; });   // simulação funciona antes de o DDL ser aplicado
     const r = reconciliar(atuais, abertos, checagensOk);
+    // Política de envio (30/11/2026): de manhã sai o relatório completo sempre que houver caso aberto; à tarde (e em rodada manual) só se houver caso NOVO.
+    const devePublicar = atuais.length > 0 && (rodada === "manha" || r.novos.length > 0);
+    // Responsável por ação: o do card no Pipefy (fica gravado no detalhe do achado, para a tela e a planilha sob demanda)
+    let cardsPorId = new Map();
+    try { cardsPorId = new Map((await ctx.cards()).map(c => [String(c.id), { responsavel: c.responsavel, nome: c.nome, revenda: c.revenda, representante: c.representante }])); } catch (e) { ctx.avisos.push("Responsável por card não resolvido (Pipefy indisponível): " + String(e.message).slice(0, 100)); }
+    R.enriquecerResponsavel(atuais, cardsPorId);
 
     const resumo = {
         ok: erros === 0, rodada, dryRun, duracaoMs: 0, checagens: tempos,
@@ -707,7 +730,7 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
         resumo.duracaoMs = Date.now() - t0;
         resumo.achados = atuais;
         resumo.resolvidosLista = r.resolvidos.map(x => x.chave);
-        resumo.emailSeriaEnviado = r.paraAvisar.length > 0;
+        resumo.emailSeriaEnviado = devePublicar;
         if (tabelasAusentes) resumo.avisos.push("As tabelas do auditor ainda não existem: tudo aparece como novo.");
         return resumo;
     }
@@ -729,23 +752,26 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
             { replacements: { chaves: r.resolvidos.map(x => x.chave) }, type: QueryTypes.UPDATE });
     }
 
-    if (r.paraAvisar.length) {
+    if (devePublicar) {
         const destino = process.env.EMAIL_AUDITOR;
         if (!destino) {
             erros++;
             resumo.erroEmail = "EMAIL_AUDITOR não configurado: há achados para avisar e nenhum e-mail foi enviado";
             logger.error({ message: resumo.erroEmail });
         } else {
-            const { assunto, html } = montarEmail({ novos: r.novos, lembretes: r.lembretes, resolvidos: r.resolvidos, abertosTotal: atuais.length, atuais });
-            const enviado = await sendEmail(destino, assunto, html).catch(() => false);
+            const linhas = R.linhasDeAcao(atuais, { novos: new Set(r.novos.map(a => a.chave)), primeiraVez: new Map(abertos.map(a => [a.chave, a.primeira_vez])), temas: new Map(TEMAS), agora: new Date(), cardsPorId });
+            const { assunto, html } = montarEmail({ novos: r.novos, pendentes: r.persistentes, abertosTotal: atuais.length, atuais, linhas });
+            const anexos = [];
+            try { anexos.push({ filename: `Auditor_BMAX_acoes_por_responsavel_${hojeBRT()}.xlsx`, content: await R.gerarPlanilha(linhas) }); } catch (e) { ctx.avisos.push("Planilha do auditor não gerada: " + String(e.message).slice(0, 100)); }
+            const enviado = await sendEmail(destino, assunto, html, { anexos }).catch(() => false);
             if (enviado === false) {
                 erros++;
                 resumo.erroEmail = "falha ao enviar o e-mail do auditor";
             } else {
                 resumo.emailEnviado = true;
-                resumo.avisados = r.paraAvisar.length;
+                resumo.avisados = atuais.length;
                 await sequelize.query(`UPDATE bmax_auditoria_achados SET ultimo_aviso_em = now() WHERE chave IN (:chaves)`,
-                    { replacements: { chaves: r.paraAvisar.map(x => x.chave) }, type: QueryTypes.UPDATE });
+                    { replacements: { chaves: atuais.map(x => x.chave) }, type: QueryTypes.UPDATE });
             }
         }
     }
@@ -762,6 +788,6 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
 }
 
 module.exports = {
-    rodarAuditoria, reconciliar, montarEmail, CHECAGENS, REAVISO_DIAS,
+    rodarAuditoria, reconciliar, montarEmail, CHECAGENS, REAVISO_DIAS, TEMAS,
     checarRodadaPerdida, checarPci12Responsavel, checarVendaSemDados, checarPciXProduto, checarMudancasCampos, checarPci12aSemResposta, checarVendasZen, checarChequesZen,
 };

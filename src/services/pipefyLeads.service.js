@@ -899,6 +899,8 @@ async function createLeadPipefy(negociacao) {
     if (configPipe.campos["Representante"]) camposCard.push({ field_id: configPipe.campos["Representante"], field_value: negociacao.representante || "" });
     if (configPipe.campos["Máquina de interesse"]) camposCard.push({ field_id: configPipe.campos["Máquina de interesse"], field_value: negociacao.maquinainteresse || "" });
     camposCard.push({ field_id: campoPci, field_value: pciParaPipefy(nomePipe, pciValor) });
+    // "Faixa de valor" (criado em 30/11/2026 no formulário inicial do CRM BOXER SOLDAS; id fixo porque o mapa de campos ainda não o conhece)
+    if (negociacao.faixa_valor && nomePipe === "CRM BOXER SOLDAS") camposCard.push({ field_id: "faixa_de_valor", field_value: negociacao.faixa_valor });
 
     // O pipe CRM BOXER SOLDAS exige "Responsável" no formulário inicial (descoberto em 25/11/2026: sem ele a criação é recusada pelo Pipefy).
     // Usa o responsável da negociação (revenda vende = "Revenda"); sem membro correspondente cai no administrador (EMAIL_FALLBACK). O fluxo de

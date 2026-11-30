@@ -177,6 +177,23 @@ $("negCaminho").addEventListener("change", atualizarRoteamentoNeg);
 $("negAtendimento").addEventListener("change", atualizarRoteamentoNeg);
 $("negPci").addEventListener("change", atualizarRoteamentoNeg);
 
+// Faixa de valor (campo do Pipefy "Faixa de valor"): máquina precisa de "Até" ou "Acima de R$ 25 mil"; laser e robô não se aplicam; PCI 12 é por definição máquina até R$ 25 mil.
+function faixaDeValorNeg(segmento) {
+  const v = $("negFaixaValor").value;
+  if (segmento === "Laser" || segmento === "Robo") return "Não se aplica (robô ou laser)";
+  return v;
+}
+function validaFaixaNeg(segmento) {
+  const v = faixaDeValorNeg(segmento);
+  if (segmento === "Máquinas" && !["Até R$ 25 mil", "Acima de R$ 25 mil"].includes(v)) { toast("Informe a Faixa de valor (até ou acima de R$ 25 mil).", "warn"); return null; }
+  return v;
+}
+$("negSegmento").addEventListener("change", () => {
+  const s = $("negSegmento").value;
+  if (s === "Laser" || s === "Robo") $("negFaixaValor").value = "Não se aplica (robô ou laser)";
+  else if ($("negFaixaValor").value === "Não se aplica (robô ou laser)") $("negFaixaValor").value = "";
+});
+
 $("btnSalvarNegociacao").addEventListener("click", async () => {
   hideNegFormError();
   if (negArquivos.some(a => a.uploading)) return toast("Aguarde o envio dos arquivos terminar.", "warn");
@@ -213,6 +230,9 @@ $("btnSalvarNegociacao").addEventListener("click", async () => {
     if (!$("negCaminho").value) return toast("Selecione o Caminho de Venda.", "warn");
     // "Quem atende o cliente?" só vale quando a Boxer vende; se a revenda vende, ela mesma atende
     if ($("negCaminho").value === "BOX+REV>IND" && !$("negAtendimento").value) return toast("Informe quem atende o cliente.", "warn");
+    const faixaRev = validaFaixaNeg($("negSegmento").value);
+    if (faixaRev === null) return;
+    novaNegociacao.faixa_valor = faixaRev;
     novaNegociacao.estado = $("negEstado").value.trim();
     novaNegociacao.segmento = $("negSegmento").value;
     novaNegociacao.caminho = $("negCaminho").value;
@@ -229,12 +249,16 @@ $("btnSalvarNegociacao").addEventListener("click", async () => {
     // O campo "Funil" foi substituído pelas mesmas perguntas da revenda (produto, caminho e quem atende) — o servidor
     // decide o funil. PCI 12/12a/12b (lead enviado pela Boxer à revenda) não faz as perguntas: segue o fluxo do PCI12.
     if (pciEhDoze($("negPci").value)) {
+      novaNegociacao.faixa_valor = "Até R$ 25 mil";   // PCI 12 = máquina de até R$ 25 mil (por definição)
       if (!$("negResponsavel").value) return toast("Selecione um Responsável.", "warn");
       novaNegociacao.responsavel = $("negResponsavel").value;
     } else {
       if (!$("negSegmento").value) return toast("Selecione o produto do lead (Máquinas, Laser ou Robô).", "warn");
       if (!$("negCaminho").value) return toast("Selecione o Caminho de Venda.", "warn");
       if ($("negCaminho").value === "BOX+REV>IND" && !$("negAtendimento").value) return toast("Informe quem atende o cliente.", "warn");
+      const faixaRep = validaFaixaNeg($("negSegmento").value);
+      if (faixaRep === null) return;
+      novaNegociacao.faixa_valor = faixaRep;
       novaNegociacao.segmento = $("negSegmento").value;
       novaNegociacao.caminho = $("negCaminho").value;
       novaNegociacao.atendimento = $("negCaminho").value === "BOX>REV" ? "revenda" : $("negAtendimento").value;
@@ -301,6 +325,7 @@ $("btnSalvarNegociacao").addEventListener("click", async () => {
   $("negEstado").value = "";
   $("negCaminho").value = "";
   $("negSegmento").value = "";
+  $("negFaixaValor").value = "";
   $("negAtendimento").value = "";
   atualizarRoteamentoNeg();
 

@@ -225,3 +225,14 @@ describe("dedução de produto e valor (casos reais de 30/11/2026)", () => {
         expect(r.alertas.join(" ")).toMatch(/usado o representante da revenda/);
     });
 });
+
+describe("preço final classe 6 (c/ desconto) e segmento sugerido", () => {
+    const M2 = require("./motorPci.service");
+    test("SP, Boxer/Máquinas: pv_sp x 1/(1-1,5%) x 0,928571", () => {
+        expect(Math.round(M2.precoFinalClasse6(19358.4, { mult_4_icms: 1, mult_total: 1.5 }, 0.928571))).toBe(18249);
+    });
+    test("sem multiplicador cadastrado usa só o preço com impostos; sem preço = null", () => {
+        expect(Math.round(M2.precoFinalClasse6(10000, { mult_4_icms: 1, mult_total: 1.5 }, null))).toBe(10152);
+        expect(M2.precoFinalClasse6(0, null, 1)).toBeNull();
+    });
+});

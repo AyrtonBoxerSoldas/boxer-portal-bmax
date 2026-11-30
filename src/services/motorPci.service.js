@@ -77,6 +77,17 @@ function produtoDoCard(c) {
     return { produto: null, fonte: null, confianca: null, alertas };
 }
 
+// PREÇO FINAL "c/ desconto" da página de preços BMax (tabela 2, "Automação"): pv_sp x multiplicador de ICMS do estado ÷ (1 − total de impostos/100) x multiplicador da
+// (origem do lead, classe, categoria). Regra do André (30/11/2026) para estimar o valor: sempre CLASSE 6 e a origem do lead (Boxer). Sem multiplicador cadastrado, vale o pv_sp.
+// estado = { mult_4_icms, mult_total } da UF; mult = multiplicador de (segmento, classe 6, categoria_grupo).
+function precoFinalClasse6(pvSp, estado, mult) {
+    const base = Number(pvSp);
+    if (!(base > 0)) return null;
+    const e = estado || { mult_4_icms: 1, mult_total: 1.5 };   // SP, o estado de referência da tabela
+    const t = base * Number(e.mult_4_icms) / (1 - Number(e.mult_total) / 100);
+    return mult != null && Number.isFinite(Number(mult)) ? t * Number(mult) : t;
+}
+
 // QUANTIDADE de máquinas citada no texto ("2 máquinas", "duas soldas", "03 equipamentos"); 1 se não disser.
 const NUM_EXTENSO = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10 };
 function quantidadeDe(texto) {
@@ -172,6 +183,9 @@ function decidirPci(fatos, { nfCorte = NF_CORTE_PADRAO } = {}) {
 
 // Classificação completa de um lead: junta fatos do card + contexto geográfico já resolvido.
 // card: { produto{}, valor, origem } ; geo: { coords, ibge, cidade, uf, cep, ddd, repBmax } ; revendas: lista de revendas (comercial_revendas_bmax)
+// Valor do campo "Segmento de produto" do Pipefy para cada produto (opções do campo: Máquinas, Laser, Robo, Não se aplica)
+const SEGMENTO_DO_PRODUTO = { maquina: "Máquinas", laser: "Laser", robo: "Robo" };
+
 function classificar({ produto, valor, origem, geo, revendas, cfg = {} }) {
     const raio = cfg.raio || RAIO_KM_PADRAO, nfCorte = cfg.nfCorte || NF_CORTE_PADRAO;
     const temCoords = !!(geo && geo.coords && geo.coords.lat != null);
@@ -190,10 +204,11 @@ function classificar({ produto, valor, origem, geo, revendas, cfg = {} }) {
         revenda: principal ? { nome: principal.nome_rd || principal.nome, classe: principal.classe, km: Number(principal.km.toFixed(1)) } : null,
         revendasNoRaio: noRaio.map(r => ({ nome: r.nome_rd || r.nome, classe: r.classe, km: Number(r.km.toFixed(1)) })),
         representante: repNome,
+        segmentoSugerido: produto && produto.produto ? SEGMENTO_DO_PRODUTO[produto.produto] : null,
         classePrecoSugerida: base.estado === "definido" && base.codigo === 12 ? 6 : null,
         apoioDiamante: produto && produto.produto === "laser" ? (noRaio.find(r => r.classe === "Diamante") ? { nome: (noRaio.find(r => r.classe === "Diamante").nome_rd || noRaio.find(r => r.classe === "Diamante").nome) } : null) : null,
         alertas,
     };
 }
 
-module.exports = { haversineKm, revendasNoRaio, produtoDoCard, quantidadeDe, estimarValor, lerValor, valorDaFaixa, responsavelDoCard, RESPONSAVEL_PCI12, decidirPci, classificar, RAIO_KM_PADRAO, PROXIMIDADE_KM, NF_CORTE_PADRAO };
+module.exports = { precoFinalClasse6, haversineKm, revendasNoRaio, produtoDoCard, quantidadeDe, estimarValor, lerValor, valorDaFaixa, responsavelDoCard, RESPONSAVEL_PCI12, decidirPci, classificar, RAIO_KM_PADRAO, PROXIMIDADE_KM, NF_CORTE_PADRAO };

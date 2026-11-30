@@ -23,13 +23,16 @@ async function paginar(tabela, select, ordem) {
 // Contexto compartilhado (cache de 1 hora): revendas, cobertura por IBGE, vendedores por DDD, parâmetros e apelidos de representante.
 async function carregarContexto({ forcar = false } = {}) {
     if (_ctx && !forcar && Date.now() - _ctx.ts < 3600000) return _ctx;
-    const [revendas, cobertura, vendedores, cfgRows, reps, precos] = await Promise.all([
+    const [revendas, cobertura, vendedores, cfgRows, reps, precos, mults, estados, cats] = await Promise.all([
         paginar("comercial_revendas_bmax", "id,nome,nome_fantasia,nome_rd,cidade,estado,cep,lat,lng,classe,ativo,grupo,cnpj,rep,criado_em", "id"),
         paginar("comercial_bmax_cobertura", "ibge_codigo,cidade,estado,rep_bmax,ddd,ativo", "ibge_codigo"),
         sbSistemasService("/comercial_bmax_vendedores?select=nome,tipo,ddds,fallback,ativo"),
         sbSistemasService("/comercial_bmax_config?chave=in.(raio_km,nf_threshold,vinculo_dias)&select=chave,valor"),
         sbSistemasService("/comercial_representantes_bmax?select=nome,rd_alias,email,ativo"),
-        sbSistemasService("/produtos?tabela_id=eq.2&ativo=eq.true&select=codigo,modelo,pv_sp,porte&limit=500"),
+        sbSistemasService("/produtos?tabela_id=eq.2&ativo=eq.true&select=codigo,modelo,pv_sp,porte,categoria_id&limit=500"),
+        sbSistemasService("/multiplicadores?tabela_id=eq.2&classe=eq.6&select=segmento,categoria_grupo,valor&limit=100"),
+        sbSistemasService("/estados?select=uf,mult_4_icms,mult_total&limit=60"),
+        sbSistemasService("/categorias?select=id,categoria_grupo&limit=200"),
     ]);
     const cfgMap = Object.fromEntries((cfgRows || []).map(r => [r.chave, Number(r.valor)]));
     const coberturaPorIbge = new Map(cobertura.map(c => [String(c.ibge_codigo), c]));
@@ -39,7 +42,8 @@ async function carregarContexto({ forcar = false } = {}) {
     const fallbackVend = (vendedores || []).find(v => v.fallback && v.ativo) || null;
     const aliasRep = new Map();
     for (const r of reps || []) { aliasRep.set(semAcento(r.nome), r.nome); if (r.rd_alias) aliasRep.set(semAcento(r.rd_alias), r.nome); }
-    _ctx = { ts: Date.now(), precos: Array.isArray(precos) ? precos : [], revendas, coberturaPorIbge, coberturaPorCidade, vendedoresPorDdd: ddds, vendedorFallback: fallbackVend, aliasRep, cfg: { raio: cfgMap.raio_km || M.RAIO_KM_PADRAO, nfCorte: cfgMap.nf_threshold || M.NF_CORTE_PADRAO, vinculoDias: cfgMap.vinculo_dias || 60 }, cache: { cnpj: new Map(), cep: new Map() } };
+    _ctx = { ts: Date.now(), precos: Array.isArray(precos) ? precos : [], multClasse6: new Map((Array.isArray(mults) ? mults : []).filter(m => m.categoria_grupo).map(m => [`${m.segmento}|${m.categoria_grupo}`, Number(m.valor)])),
+        estadosImp: new Map((Array.isArray(estados) ? estados : []).map(e => [e.uf, e])), grupoDaCategoria: new Map((Array.isArray(cats) ? cats : []).map(c => [c.id, c.categoria_grupo])), revendas, coberturaPorIbge, coberturaPorCidade, vendedoresPorDdd: ddds, vendedorFallback: fallbackVend, aliasRep, cfg: { raio: cfgMap.raio_km || M.RAIO_KM_PADRAO, nfCorte: cfgMap.nf_threshold || M.NF_CORTE_PADRAO, vinculoDias: cfgMap.vinculo_dias || 60 }, cache: { cnpj: new Map(), cep: new Map() } };
     return _ctx;
 }
 
@@ -134,11 +138,16 @@ function areaDoMunicipio(ibge) {
 }
 
 // Análise completa de um card em MODO SOMBRA: o que o motor decidiria e o que o card tem hoje. Não escreve nada.
+function precosFinais(ctx, uf, segmentoOrigem = "Boxer") {
+    const est = ctx.estadosImp.get(String(uf || "").toUpperCase()) || ctx.estadosImp.get("SP") || null;
+    return ctx.precos.map(p => ({ modelo: p.modelo, pv_sp: M.precoFinalClasse6(p.pv_sp, est, ctx.multClasse6.get(`${segmentoOrigem}|${ctx.grupoDaCategoria.get(p.categoria_id) || "Máquinas"}`)) }));
+}
+
 async function analisarCard(cardJson, ctx, { negociacaoPapel = null, negociacaoRevenda = null } = {}) {
     const c = lerCard(cardJson);
     const prod = M.produtoDoCard({ segmento: c.segmento, maquina: c.maquina, titulo: c.titulo, campanha: c.campanha, fonte: c.fonte, origem: c.origemLead, recomendado: c.recomendado, produtos: c.produtosTxt, aplicacao: c.aplicacao, historico: c.historico, oportunidade: c.oportunidade, notas: c.notas, interesse: c.interesse });
     let valor = M.lerValor(c.valorTxt) || M.lerValor(c.investimento) || M.valorDaFaixa(c.faixa, ctx.cfg.nfCorte), valorFonte = valor ? "informado no card (valor ou faixa)" : null, valorConfianca = valor ? "alta" : null;
-    if (!valor && prod.produto === "maquina") { const est = M.estimarValor({ texto: [c.maquina, c.produtosTxt, c.aplicacao, c.historico, c.oportunidade, c.notas, c.titulo].filter(Boolean).join(" "), precos: ctx.precos, nfCorte: ctx.cfg.nfCorte }); if (est) { valor = est.valor; valorFonte = est.fonte; valorConfianca = est.confianca; } }
+    if (!valor && prod.produto === "maquina") { const est = M.estimarValor({ texto: [c.maquina, c.produtosTxt, c.aplicacao, c.historico, c.oportunidade, c.notas, c.titulo].filter(Boolean).join(" "), precos: precosFinais(ctx, /^[A-Za-z]{2}$/.test(String(c.estado || "").trim()) ? c.estado.trim() : "SP", "Boxer"), nfCorte: ctx.cfg.nfCorte }); if (est) { valor = est.valor; valorFonte = est.fonte; valorConfianca = est.confianca; } }
     // lead que quer virar REVENDA não é lead industrial: o agente não classifica
     const querRevenda = /revenda/i.test(c.interesse || "");
     const orig = origemDoCard({ etiquetas: c.etiquetas, negociacaoPapel, negociacaoRevenda });
@@ -159,4 +168,4 @@ async function analisarCard(cardJson, ctx, { negociacaoPapel = null, negociacaoR
     return { card: c, produto: prod, valor, valorFonte, origem: orig, geo: { cep: geo.cep, cidade: geo.cidade, uf: geo.uf, ibge: geo.ibge, ddd: geo.ddd, precisao: geo.precisao, fonteCnpj: geo.fonteCnpj }, responsavel: M.responsavelDoCard({ codigo: r.codigo, area }), tecnicoAplicacao: area ? area.tecnicoAplicacao : null, resultado: r };
 }
 
-module.exports = { areaDoMunicipio, carregarContexto, consultarCnpj, coordenadasDoCep, localizar, vendedorPorDdd, lerCard, origemDoCard, analisarCard };
+module.exports = { precosFinais, areaDoMunicipio, carregarContexto, consultarCnpj, coordenadasDoCep, localizar, vendedorPorDdd, lerCard, origemDoCard, analisarCard };

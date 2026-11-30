@@ -102,3 +102,18 @@ describe("Agente PCI: reanálise de cards em dúvida", () => {
         expect(chamadas.mutacoes.length).toBe(1);
     });
 });
+
+describe("Agente PCI: limite diário e trava de escopo", () => {
+    test("limite diário atingido: não analisa nem grava nada", async () => {
+        const { deps, chamadas } = montaDeps("alta");
+        deps.sequelize.query = jest.fn(async (sql) => /count\(\*\)/.test(sql) ? [{ n: 50 }] : []);
+        const r = await R.rodar({ modo: "gravar", deps });
+        expect(r.resumo).toMatch(/limite diário/); expect(chamadas.campos).toEqual([]);
+    });
+    test("campo fora da lista permitida nunca é gravado, mesmo que apareça no plano", async () => {
+        const gravados = [];
+        const deps = { pipefyFetch: async (q) => /current_phase/.test(q) ? { card: { current_phase: { name: "Lead" }, labels: [] } } : {}, updateCardField: async (id, campo) => { gravados.push(campo); }, createComment: async () => {} };
+        await R.gravarPlano({ cardId: "9", campos: [{ campo: "nome_fantasia", para: "X" }, { campo: "valor_total", para: "1" }, { campo: "perfil_pci", para: "PCI 11" }], etiqueta: { id: "999", name: "Outra etiqueta" } }, deps);
+        expect(gravados).toEqual(["perfil_pci"]);
+    });
+});

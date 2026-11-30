@@ -27,6 +27,7 @@ const AGENDA = [
     { robo: "sync-revenda-rep-rd", path: "/api/cron/sync-revenda-rep-rd", slots: ["10:00", "13:00", "17:00", "20:00"], janelaH: 2.5 },
     { robo: "pci12-followup", path: "/api/cron/pci12-followup", slots: ["10:00", "13:00", "17:00", "20:00"], janelaH: 2.5 },
     { robo: "cheques-zen", path: "/api/cron/cheques-zen", slots: ["08:30", "15:30"], janelaH: 2.5 },   // idempotente e incremental; roda antes do auditor (09:00 e 16:00)
+    { robo: "agente-pci-resumo", path: "/api/cron/agente-pci-resumo", slots: ["21:00"], janelaH: 3, soAusente: true },   // resumo diário do Agente PCI (18h Brasília); sem controle próprio contra e-mail repetido
     { robo: "vigia-robos", path: "/api/cron/vigia-robos", slots: ["22:30"], janelaH: 1.5, soAusente: true },
 ];
 

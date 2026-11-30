@@ -12,6 +12,13 @@ const A = require("./motorPciAgente.service");
 
 const MODOS = ["desligado", "simulacao", "gravar"];
 const LIMITE_POR_RODADA = 20;
+const LIMITE_DIA_PADRAO = 50;   // cards que o agente pode ALTERAR por dia (gravar/avisar/resolver); AGENTE_PCI_LIMITE_DIA muda
+
+// quantos cards o agente já alterou hoje (dia de Brasília). A renovação silenciosa de aviso não conta.
+async function tratadosHoje(sequelize) {
+    const [r] = await sequelize.query(`SELECT count(*)::int AS n FROM "AuditLogs" WHERE action IN ('agente_pci_gravou','agente_pci_avisou','agente_pci_resolvido') AND (metadata::jsonb->>'reanalisadoSemMudanca') IS DISTINCT FROM 'true' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = (now() AT TIME ZONE 'America/Sao_Paulo')::date`, { type: require("sequelize").QueryTypes.SELECT });
+    return r ? r.n : 0;
+}
 const CAMPOS_GRAVAVEIS = new Set(["perfil_pci", "revenda_loja", "representante", "segmento_de_produto", "estado", "cidade", "classe_de_pre_o", "cep"]);
 
 function modoAtual(env = process.env) { const m = String(env.AGENTE_PCI_MODO || "desligado").trim().toLowerCase(); return MODOS.includes(m) ? m : "desligado"; }
@@ -55,6 +62,7 @@ async function gravarPlano(plano, deps) {
     const vivo = (await deps.pipefyFetch(LER_VIVO, { id: plano.cardId })).card;
     if (!vivo || !vivo.current_phase || vivo.current_phase.name !== "Lead") return { gravou: false, motivo: "card não está mais na fase Lead" };
     const feitos = [], falhas = [];
+    // TRAVA DE ESCOPO: o agente só mexe nestes campos (CAMPOS_GRAVAVEIS), no responsável, na etiqueta ⚠ Incompleto e em comentário. Nada além disso, nunca muda de fase.
     for (const c of plano.campos.filter(x => CAMPOS_GRAVAVEIS.has(x.campo))) {
         try { await deps.updateCardField(plano.cardId, c.campo, c.para == null ? "" : c.para); feitos.push(c); }
         catch (e) { falhas.push({ campo: c.campo, erro: String(e.message || e).slice(0, 200) }); }
@@ -69,7 +77,7 @@ async function gravarPlano(plano, deps) {
             feitos.push(resp);
         } catch (e) { falhas.push({ campo: "respons_vel", erro: String(e.message || e).slice(0, 200) }); plano.etiqueta = plano.etiqueta || A.ETIQUETA_INCOMPLETO; plano.aviso = plano.aviso || { motivos: [], sugestao: null }; plano.aviso.motivos.push("não consegui atribuir o responsável: " + String(e.message || e).slice(0, 120)); plano.acao = plano.acao === "gravar" ? "avisar" : plano.acao; }
     }
-    if (plano.etiqueta) {
+    if (plano.etiqueta && String(plano.etiqueta.id) === String(A.ETIQUETA_INCOMPLETO.id)) {
         try {
             const ids = [...new Set([...(vivo.labels || []).map(l => String(l.id)), String(plano.etiqueta.id)])];   // acrescenta, preservando as demais
             await deps.pipefyFetch(`mutation($id: ID!, $labels: [ID]) { updateCard(input: { id: $id, label_ids: $labels }) { card { id } } }`, { id: plano.cardId, labels: ids });
@@ -92,7 +100,14 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
         createComment: require("./pipefy.service").createComment, motor: require("./motorPciDados.service"),
         registrar: require("./audit.service").registrarAgente, enviarEmail: require("./email.service").sendEmail, ...deps,
     };
-    const cards = await candidatos(d.sequelize, limite, modo);
+    // limite diário (só vale para gravação real)
+    let restante = limite;
+    if (modo === "gravar") {
+        const teto = Number(process.env.AGENTE_PCI_LIMITE_DIA) || LIMITE_DIA_PADRAO;
+        restante = Math.min(limite, teto - await tratadosHoje(d.sequelize));
+        if (restante <= 0) return { modo, resumo: `limite diário de ${teto} cards atingido; o resto fica para amanhã`, planos: [] };
+    }
+    const cards = await candidatos(d.sequelize, restante, modo);
     if (!cards.length) return { modo, resumo: "nenhum card novo na fase Lead", planos: [] };
     const papeis = new Map((await d.sequelize.query(`SELECT DISTINCT ON (regexp_replace(n.cnpj, '\\D', '', 'g')) regexp_replace(n.cnpj, '\\D', '', 'g') AS cnpj, u.role, n.revenda FROM "Negociacoes" n JOIN "Users" u ON u.id = n.user_id ORDER BY regexp_replace(n.cnpj, '\\D', '', 'g'), n."createdAt" DESC`, { type: require("sequelize").QueryTypes.SELECT })).map(r => [r.cnpj, { papel: r.role, revenda: r.revenda }]));
     const ctx = await d.motor.carregarContexto();
@@ -161,4 +176,4 @@ async function desfazer(cardId, { deps = {} } = {}) {
     return { ok: true, restaurados };
 }
 
-module.exports = { emailDoResponsavel, rodar, desfazer, modoAtual, gravarPlano, MODOS, CAMPOS_GRAVAVEIS };
+module.exports = { tratadosHoje, LIMITE_DIA_PADRAO, emailDoResponsavel, rodar, desfazer, modoAtual, gravarPlano, MODOS, CAMPOS_GRAVAVEIS };

@@ -22,13 +22,15 @@ async function opcoesDoPipefy(pipefyFetch) {
     return { pci: f("perfil_pci"), revenda: f("revenda_loja"), representante: f("representante"), estado: f("estado"), segmento: f("segmento_de_produto"), classe: f("classe_de_pre_o") };
 }
 
-// Cards da fase Lead (cache do Portal) que o agente ainda não tratou
+// Cards da fase Lead (cache do Portal) que o agente ainda não tratou, mais os que ficaram EM DÚVIDA e foram alterados depois do aviso (reanálise).
+// Card já gravado/ignorado não volta nunca. Card em dúvida só volta quando alguém mexe nele (updated_at maior que o aviso).
 async function candidatos(sequelize, limite) {
     return sequelize.query(`
-        SELECT c.card FROM bmax_pipefy_cache_cards c
+        SELECT c.card, u.action AS ult_acao, u.metadata AS ult_meta FROM bmax_pipefy_cache_cards c
+        LEFT JOIN LATERAL (SELECT a.action, a.metadata, a."createdAt" FROM "AuditLogs" a WHERE a.action LIKE 'agente_pci_%' AND a.entity_type = 'card' AND a.entity_id = c.card_id::text ORDER BY a."createdAt" DESC LIMIT 1) u ON true
         WHERE c.pipe = 'CRM BOXER SOLDAS' AND c.card->'current_phase'->>'name' = 'Lead'
           AND length(regexp_replace(COALESCE(NULLIF(btrim(jsonb_path_query_first(c.card, '$.fields[*] ? (@.field.id == "cnpj").value') #>> '{}', '[]" '), ''), ''), '\\D', '', 'g')) = 14
-          AND NOT EXISTS (SELECT 1 FROM "AuditLogs" a WHERE a.action LIKE 'agente_pci_%' AND a.entity_type = 'card' AND a.entity_id = c.card_id::text)
+          AND (u.action IS NULL OR (u.action = 'agente_pci_avisou' AND (c.card->>'updated_at')::timestamptz > u."createdAt"))
         ORDER BY (c.card->>'created_at') DESC LIMIT :limite`, { replacements: { limite }, type: require("sequelize").QueryTypes.SELECT });
 }
 
@@ -68,12 +70,18 @@ async function gravarPlano(plano, deps) {
     }
     if (plano.etiqueta) {
         try {
-            const ids = [...new Set([...(vivo.labels || []).map(l => String(l.id)), String(plano.etiqueta.id)])];
+            const ids = [...new Set([...(vivo.labels || []).map(l => String(l.id)), String(plano.etiqueta.id)])];   // acrescenta, preservando as demais
+            await deps.pipefyFetch(`mutation($id: ID!, $labels: [ID]) { updateCard(input: { id: $id, label_ids: $labels }) { card { id } } }`, { id: plano.cardId, labels: ids });
+        } catch (e) { falhas.push({ campo: "etiqueta", erro: String(e.message || e).slice(0, 200) }); }
+    }
+    if (plano.removerEtiqueta) {
+        try {
+            const ids = (vivo.labels || []).map(l => String(l.id)).filter(id => id !== String(A.ETIQUETA_INCOMPLETO.id));
             await deps.pipefyFetch(`mutation($id: ID!, $labels: [ID]) { updateCard(input: { id: $id, label_ids: $labels }) { card { id } } }`, { id: plano.cardId, labels: ids });
         } catch (e) { falhas.push({ campo: "etiqueta", erro: String(e.message || e).slice(0, 200) }); }
     }
     if (plano.comentario) { try { await deps.createComment(plano.cardId, plano.comentario); } catch (e) { falhas.push({ campo: "comentario", erro: String(e.message || e).slice(0, 200) }); } }
-    return { gravou: feitos.length > 0 || !!plano.etiqueta, feitos, falhas };
+    return { gravou: feitos.length > 0 || !!plano.etiqueta || !!plano.removerEtiqueta, feitos, falhas };
 }
 
 async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {} } = {}) {
@@ -89,12 +97,33 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
     const ctx = await d.motor.carregarContexto();
     const opcoes = await opcoesDoPipefy(d.pipefyFetch);
     const planos = [], erros = [];
-    for (const { card } of cards) {
+    for (const { card, ult_acao: ultAcao, ult_meta: ultMeta } of cards) {
         try {
+            const reanalise = ultAcao === "agente_pci_avisou";
+            const metaAnt = typeof ultMeta === "string" ? JSON.parse(ultMeta) : (ultMeta || {});
+            // reanálise: se uma pessoa já preencheu o PCI depois do aviso, respeita o que ela fez (não sobrescreve) e só tira a etiqueta ⚠ Incompleto
+            if (reanalise) {
+                const atual = d.motor.lerCard(card);
+                if (atual.pci) {
+                    const plano = { cardId: String(card.id), titulo: card.title, link: A.linkDoCard(card.id), acao: "resolvido_manual", campos: [], removerEtiqueta: atual.etiquetas.includes(A.ETIQUETA_INCOMPLETO.name), comentario: "🤖 Agente PCI: vi que o PCI foi preenchido manualmente, então tirei a etiqueta ⚠ Incompleto e não alterei mais nada." };
+                    if (modo === "gravar") { const g = plano.removerEtiqueta ? await gravarPlano(plano, d) : { gravou: false }; await d.registrar({ action: "agente_pci_resolvido", entityId: plano.cardId, status: "success", metadata: { titulo: plano.titulo, falhas: g.falhas || [] } }); }
+                    planos.push(plano); continue;
+                }
+            }
             const cnpj = String((card.fields.find(f => f.field.id === "cnpj") || {}).value || "").replace(/\D/g, "");
             const neg = papeis.get(cnpj) || {};
             const a = await d.motor.analisarCard(card, ctx, { negociacaoPapel: neg.papel || null, negociacaoRevenda: neg.revenda || null });
             const plano = A.montarPlano(a, opcoes, { goLive: process.env.AGENTE_PCI_GO_LIVE || "2026-11-30" });
+            if (reanalise) {
+                plano.reanalise = true;
+                // continua em dúvida pelos MESMOS motivos: não repete comentário nem e-mail (só renova o registro para esperar a próxima mudança do card)
+                if (plano.acao === "avisar" && JSON.stringify(((metaAnt.aviso || {}).motivos) || []) === JSON.stringify(plano.aviso.motivos)) {
+                    plano.semNovidade = true;
+                    if (modo === "gravar") await d.registrar({ action: "agente_pci_avisou", entityId: plano.cardId, status: "success", metadata: { ...metaAnt, reanalisadoSemMudanca: true } });
+                    planos.push(plano); continue;
+                }
+                if (plano.acao === "gravar") { plano.removerEtiqueta = true; plano.comentario = "🤖 Agente PCI: reanalisei este lead depois da atualização do card e agora consegui classificar.\n" + (plano.comentario || "").split("\n").slice(1).join("\n"); }
+            }
             if (modo === "gravar") {
                 if (plano.acao === "gravar" || plano.acao === "avisar") {
                     const g = await gravarPlano(plano, d); plano.gravacao = g;
@@ -107,7 +136,7 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
         } catch (e) { erros.push({ card: card.id, erro: String(e.message || e).slice(0, 200) }); logger.error({ message: "Agente PCI: erro ao tratar card", card: card.id, error: e.message }); }
     }
     let email = null;
-    const mail = A.montarEmailAviso(planos, { dataBr: new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) });
+    const mail = A.montarEmailAviso(planos.filter(p => !p.semNovidade), { dataBr: new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) });
     if (mail && modo === "gravar") { try { await d.enviarEmail(mail.para.join(","), mail.assunto, mail.html); email = "enviado"; } catch (e) { email = "falhou: " + e.message; } }
     else if (mail) email = "prévia (modo simulação, não enviado)";
     const cont = a => planos.filter(p => p.acao === a).length;

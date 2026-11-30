@@ -10,7 +10,7 @@ const analise = (conf = "alta") => ({
 });
 function montaDeps(conf, fase = "Lead") {
     const chamadas = { campos: [], comentarios: [], regs: [], emails: [], mutacoes: [] };
-    const sequelize = { query: jest.fn(async (sql) => /AuditLogs/.test(sql) && /NOT EXISTS/.test(sql) ? [{ card: { id: "9", fields: [{ field: { id: "cnpj" }, value: "11222333000181" }] } }] : []) };
+    const sequelize = { query: jest.fn(async (sql) => /AuditLogs/.test(sql) && /LATERAL/.test(sql) ? [{ card: { id: "9", fields: [{ field: { id: "cnpj" }, value: "11222333000181" }] } }] : []) };
     const deps = {
         sequelize, motor: { carregarContexto: async () => ({}), analisarCard: async () => analise(conf) },
         pipefyFetch: async (q) => /start_form_fields/.test(q) ? opcoes : /updateCard\(/.test(q) ? (chamadas.mutacoes.push(q), {}) : ({ card: { id: "9", current_phase: { name: fase }, labels: [{ id: "1", name: "RD: Indústria" }] } }),
@@ -71,5 +71,33 @@ describe("Agente PCI: responsável (assignee)", () => {
         const plano = { cardId: "9", acao: "gravar", campos: [{ campo: "respons_vel", para: "Carlos" }], etiqueta: null };
         const r = await R.gravarPlano(plano, deps);
         expect(r.falhas[0].campo).toBe("respons_vel"); expect(plano.acao).toBe("avisar"); expect(plano.etiqueta.name).toBe("⚠ Incompleto");
+    });
+});
+
+describe("Agente PCI: reanálise de cards em dúvida", () => {
+    const INCOMPLETO = { id: "318218387", name: "⚠ Incompleto" };
+    function deps2({ conf, linha, pciAtual = null, etiquetasCard = [] }) {
+        const { deps, chamadas } = montaDeps(conf);
+        deps.sequelize.query = jest.fn(async (sql) => /LATERAL/.test(sql) ? [{ card: { id: "9", title: "Cliente Y", fields: [] }, ult_acao: "agente_pci_avisou", ult_meta: linha }] : []);
+        deps.motor.lerCard = () => ({ pci: pciAtual, etiquetas: etiquetasCard });
+        const base = deps.pipefyFetch;
+        deps.pipefyFetch = async (q, v) => /current_phase/.test(q) ? { card: { id: "9", current_phase: { name: "Lead" }, labels: [{ id: "1", name: "RD: Indústria" }, INCOMPLETO] } } : base(q, v);
+        return { deps, chamadas };
+    }
+    test("alguém preencheu o PCI à mão: não sobrescreve, só tira a etiqueta ⚠ Incompleto", async () => {
+        const { deps, chamadas } = deps2({ conf: "alta", linha: { aviso: { motivos: ["x"] } }, pciAtual: "PCI 10", etiquetasCard: ["⚠ Incompleto"] });
+        await R.rodar({ modo: "gravar", deps });
+        expect(chamadas.campos).toEqual([]); expect(chamadas.mutacoes.length).toBe(1); expect(chamadas.regs[0].action).toBe("agente_pci_resolvido");
+    });
+    test("em dúvida pelos mesmos motivos: não repete comentário nem e-mail", async () => {
+        const { deps, chamadas } = deps2({ conf: "baixa", linha: { aviso: { motivos: ["classificação sem confiança suficiente"] } } });
+        const r = await R.rodar({ modo: "gravar", deps });
+        expect(chamadas.comentarios).toEqual([]); expect(chamadas.emails).toEqual([]); expect(r.email).toBeNull();
+    });
+    test("agora classificável: grava, comenta e tira a etiqueta ⚠ Incompleto", async () => {
+        const { deps, chamadas } = deps2({ conf: "alta", linha: { aviso: { motivos: ["x"] } } });
+        await R.rodar({ modo: "gravar", deps });
+        expect(chamadas.campos.length).toBeGreaterThan(0); expect(chamadas.comentarios[0]).toMatch(/reanalisei/);
+        expect(chamadas.mutacoes.length).toBe(1);
     });
 });

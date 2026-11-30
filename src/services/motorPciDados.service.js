@@ -133,12 +133,12 @@ function origemDoCard({ etiquetas = [], negociacaoPapel = null, negociacaoRevend
 // Área do município na planilha nova (Vendedor Técnico, Técnico de Aplicação, Responsável Comercial). Arquivo separado do que o robô do PCI12 usa hoje.
 let _areas = null;
 function areaDoMunicipio(ibge) {
-    if (!_areas) { const j = require("../data/ibge_area_vendedores_2026-11-17.json"); _areas = new Map(j.data.map(x => [String(x.ibge), x])); }
+    if (!_areas) { const j = require("../data/ibge_area_vendedores_2026-11-30.json"); _areas = new Map(j.data.map(x => [String(x.ibge), x])); }
     return ibge ? _areas.get(String(ibge)) || null : null;
 }
 
 // Análise completa de um card em MODO SOMBRA: o que o motor decidiria e o que o card tem hoje. Não escreve nada.
-function precosFinais(ctx, uf, segmentoOrigem = "Boxer") {
+function precosFinais(ctx, uf, segmentoOrigem = "Revenda") {
     const est = ctx.estadosImp.get(String(uf || "").toUpperCase()) || ctx.estadosImp.get("SP") || null;
     return ctx.precos.map(p => ({ modelo: p.modelo, pv_sp: M.precoFinalClasse6(p.pv_sp, est, ctx.multClasse6.get(`${segmentoOrigem}|${ctx.grupoDaCategoria.get(p.categoria_id) || "Máquinas"}`)) }));
 }
@@ -147,7 +147,7 @@ async function analisarCard(cardJson, ctx, { negociacaoPapel = null, negociacaoR
     const c = lerCard(cardJson);
     const prod = M.produtoDoCard({ segmento: c.segmento, maquina: c.maquina, titulo: c.titulo, campanha: c.campanha, fonte: c.fonte, origem: c.origemLead, recomendado: c.recomendado, produtos: c.produtosTxt, aplicacao: c.aplicacao, historico: c.historico, oportunidade: c.oportunidade, notas: c.notas, interesse: c.interesse });
     let valor = M.lerValor(c.valorTxt) || M.lerValor(c.investimento) || M.valorDaFaixa(c.faixa, ctx.cfg.nfCorte), valorFonte = valor ? "informado no card (valor ou faixa)" : null, valorConfianca = valor ? "alta" : null;
-    if (!valor && prod.produto === "maquina") { const est = M.estimarValor({ texto: [c.maquina, c.produtosTxt, c.aplicacao, c.historico, c.oportunidade, c.notas, c.titulo].filter(Boolean).join(" "), precos: precosFinais(ctx, /^[A-Za-z]{2}$/.test(String(c.estado || "").trim()) ? c.estado.trim() : "SP", "Boxer"), nfCorte: ctx.cfg.nfCorte }); if (est) { valor = est.valor; valorFonte = est.fonte; valorConfianca = est.confianca; } }
+    if (!valor && prod.produto === "maquina") { const est = M.estimarValor({ texto: [c.maquina, c.produtosTxt, c.aplicacao, c.historico, c.oportunidade, c.notas, c.titulo].filter(Boolean).join(" "), precos: precosFinais(ctx, /^[A-Za-z]{2}$/.test(String(c.estado || "").trim()) ? c.estado.trim() : "SP", "Revenda"), nfCorte: ctx.cfg.nfCorte }); if (est) { valor = est.valor; valorFonte = est.fonte; valorConfianca = est.confianca; } }
     // lead que quer virar REVENDA não é lead industrial: o agente não classifica
     const querRevenda = /revenda/i.test(c.interesse || "");
     const orig = origemDoCard({ etiquetas: c.etiquetas, negociacaoPapel, negociacaoRevenda });

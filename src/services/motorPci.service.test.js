@@ -167,7 +167,7 @@ describe("planilha de áreas (17/11/2026)", () => {
         const votorantim = D.areaDoMunicipio("3557006");
         expect(votorantim).toMatchObject({ municipio: "Votorantim", estado: "SP", vendedorTecnico: "Max", tecnicoAplicacao: "Marcos" });
         expect(D.areaDoMunicipio("0000000")).toBeNull();
-        expect(require("../data/ibge_area_vendedores_2026-11-17.json").count).toBe(5571);
+        expect(require("../data/ibge_area_vendedores_2026-11-30.json").count).toBe(5571);
     });
 });
 

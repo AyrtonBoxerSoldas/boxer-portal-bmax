@@ -30,7 +30,7 @@ metadata:
 - Tipos de login do Portal: **adm**, **representante**, **revenda**, **funcionario** (funcionário Boxer com o módulo do representante). Quem cria o card pelo Portal: revenda, representante ou adm; o responsável gravado vem de `RD_OWNERS` (constants) e da planilha.
 
 ## ATENÇÃO: o Portal ainda usa a planilha ANTIGA
-- `src/data/ibge_responsaveis.json` (set/2026) só tem o Vendedor Técnico e está **desatualizado em 248 municípios** em relação à planilha de 17/11: MG 157 (Lucas Ferreira → Carlos), SP 66 (Max → Carlos), SP 10 (Max → Lucas), SP 12 (Lucas → Max), 3 outros. O JSON novo (`src/data/ibge_area_vendedores_2026-11-17.json`) já foi gerado e **ainda não está ligado ao robô do PCI12**; trocar muda quem recebe os 12B nesses municípios (decisão do André).
+- `src/data/ibge_responsaveis.json` (set/2026) só tem o Vendedor Técnico e está **desatualizado em 248 municípios** em relação à planilha de 17/11: MG 157 (Lucas Ferreira → Carlos), SP 66 (Max → Carlos), SP 10 (Max → Lucas), SP 12 (Lucas → Max), 3 outros. O JSON novo (`src/data/ibge_area_vendedores_2026-11-30.json`) já foi gerado e **ainda não está ligado ao robô do PCI12**; trocar muda quem recebe os 12B nesses municípios (decisão do André).
 - A tabela `comercial_bmax_cobertura` (representante por município) tem **294 municípios sem representante que a planilha nova já tem**: PR 48 (Representacoes Patrick), GO 245 e DF 1 (Rodrigues Representacoes, que **não existe** em `comercial_representantes_bmax`). 103 municípios com DDD diferente. Diferenças em `Documentação/Planilha_Areas_Vendedores_diferencas_30-11-2026.xlsx`.
 
 ## Decisões do André em 30/11/2026 (Motor PCI)
@@ -50,3 +50,10 @@ metadata:
 - Lead de origem revenda (RD: BMAX, criado por revenda/representante ou pelo ADM em nome de revenda) e lead com interesse "revenda": o agente NÃO altera nada (PCI, revenda, representante, responsável).
 - Responsável: só para cards que chegarem DEPOIS de o agente entrar no ar; os existentes mantêm o responsável atual (decisão do André).
 - Município sem representante na cobertura: usar o representante da revenda escolhida.
+
+## Atualização 30/11/2026 (André)
+- **"Interno - Cris" na planilha = SEM representante.**
+- **Preço para estimar valor**: tabela BMax (`?t=2`), coluna "c/ desconto", SEMPRE classe 6 e origem **Revenda** (mesmo lead que chegou pela Boxer). UF do card (SP se não houver).
+- **Segmento sugerido** pelo produto (anúncio de laser → Laser).
+- **Vendedor técnico**: fonte única `src/data/ibge_area_vendedores_2026-11-30.json` (usada pelo robô PCI12B do Portal, `responsavel.service.js`, e pelo agente PCI). Base = planilha 17/11 + `Divisao_Cidades_DDD14_19_Marketing` (30/11: DDD 14/19 por cidade Lucas/Max; DDD 35 Sul de MG = Max; Carlão = Carlos). Planilha atualizada em `Documentação/Base IBGE_Area Vendedores Boxer_30-11-2026.xlsx`.
+- **Cobertura (boxer-sistemas)**: 294 municípios sem rep receberam Patrick (48, PR) e Weberson (246, GO/DF; "Rodrigues Representações" = Weberson). Backup: `Documentação/Backups_Banco/comercial_bmax_cobertura_ANTES_30-11-2026.json`. Pendente: Santa Isabel/GO (cobertura Caio P Mancini x planilha Weberson); tabela `comercial_bmax_vendedores` (DDD→Lucas/Max do Motor) ainda com a regra antiga (35→Lucas; 14/19→Max).

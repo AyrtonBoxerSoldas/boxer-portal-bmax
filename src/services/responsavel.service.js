@@ -2,7 +2,8 @@ const path = require("path");
 const fs = require("fs");
 const { ESTADOS } = require("../config/constants");
 
-const jsonPath = path.join(__dirname, "../data/ibge_responsaveis.json");
+// Fonte única do responsável (vendedor técnico) por município: planilha IBGE de 17/11/2026 + divisão dos DDDs 14/19/35 de 30/11/2026.
+const jsonPath = path.join(__dirname, "../data/ibge_area_vendedores_2026-11-30.json");
 const xlsxPath = path.join(__dirname, "../data/Base IBGE_Area Vendedores Boxer.xlsx");
 
 let cachedData = null;
@@ -12,7 +13,7 @@ function loadData() {
 
     if (fs.existsSync(jsonPath)) {
         const raw = fs.readFileSync(jsonPath, "utf-8");
-        cachedData = JSON.parse(raw).data;
+        cachedData = JSON.parse(raw).data.map(e => ({ municipio: e.municipio, estado: e.estado, responsavel: e.vendedorTecnico }));
         return cachedData;
     }
 

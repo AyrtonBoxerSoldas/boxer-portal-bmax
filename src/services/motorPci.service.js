@@ -78,7 +78,7 @@ function produtoDoCard(c) {
 }
 
 // PREÇO FINAL "c/ desconto" da página de preços BMax (tabela 2, "Automação"): pv_sp x multiplicador de ICMS do estado ÷ (1 − total de impostos/100) x multiplicador da
-// (origem do lead, classe, categoria). Regra do André (30/11/2026) para estimar o valor: sempre CLASSE 6 e a origem do lead (Boxer). Sem multiplicador cadastrado, vale o pv_sp.
+// (origem, classe, categoria). Regra do André (30/11/2026) para estimar o valor: sempre CLASSE 6 e origem REVENDA, mesmo que o lead tenha chegado pela Boxer. Sem multiplicador cadastrado, vale o pv_sp.
 // estado = { mult_4_icms, mult_total } da UF; mult = multiplicador de (segmento, classe 6, categoria_grupo).
 function precoFinalClasse6(pvSp, estado, mult) {
     const base = Number(pvSp);
@@ -144,7 +144,7 @@ function valorDaFaixa(txt, nfCorte = NF_CORTE_PADRAO) {
 //  - PCI 12 (a revenda ainda vai decidir 12A/12B) e 12A: André Coelho. No 12B, por escolha ou depois de 48 h úteis, o Portal devolve o card ao Vendedor Técnico do município;
 //  - PCI 1 a 11 (Boxer conduz): Vendedor Técnico do MUNICÍPIO (planilha "Base IBGE_Area Vendedores Boxer": Carlos, Lucas Ferreira ou Max);
 //  - lead de origem revenda (13 a 16): o Portal define; o agente não mexe.
-// area = { vendedorTecnico, tecnicoAplicacao, comercial } do município (src/data/ibge_area_vendedores_2026-11-17.json).
+// area = { vendedorTecnico, tecnicoAplicacao, comercial } do município (src/data/ibge_area_vendedores_2026-11-30.json).
 const RESPONSAVEL_PCI12 = "André Coelho";
 function responsavelDoCard({ codigo, area }) {
     if (codigo == null) return { nome: null, motivo: "sem PCI definido" };

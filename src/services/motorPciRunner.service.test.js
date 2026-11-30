@@ -23,11 +23,12 @@ function montaDeps(conf, fase = "Lead") {
 describe("Agente PCI: executor", () => {
     test("modo desligado não faz nada", async () => { expect((await R.rodar({ modo: "desligado" })).resumo).toMatch(/desligado/); });
     test("chave inválida cai em desligado", () => { expect(R.modoAtual({ AGENTE_PCI_MODO: "talvez" })).toBe("desligado"); expect(R.modoAtual({ AGENTE_PCI_MODO: "GRAVAR" })).toBe("gravar"); });
-    test("simulação: devolve plano e NÃO grava, NÃO registra, NÃO envia e-mail", async () => {
+    test("simulação: devolve plano, NÃO grava no Pipefy, só marca o card como simulado e manda o resumo SÓ para o André", async () => {
         const { deps, chamadas } = montaDeps("alta");
         const r = await R.rodar({ modo: "simulacao", deps });
         expect(r.resumo.gravar).toBe(1); expect(r.planos[0].campos.join(" ")).toMatch(/PCI: PCI 10 → PCI 11/);
-        expect(chamadas.campos).toEqual([]); expect(chamadas.regs).toEqual([]); expect(chamadas.emails).toEqual([]);
+        expect(chamadas.campos).toEqual([]); expect(chamadas.comentarios).toEqual([]); expect(chamadas.regs.map(r => r.action)).toEqual(["sim_agente_pci"]);
+        expect(chamadas.emails.length).toBe(1); expect(chamadas.emails[0][0]).toBe("andre.coelho@boxersoldas.com.br"); expect(chamadas.emails[0][1]).toMatch(/SIMULAÇÃO/); expect(chamadas.emails[0][2]).toContain("PCI: ");
     });
     test("gravar: escreve campos, comenta, registra o valor anterior para desfazer", async () => {
         const { deps, chamadas } = montaDeps("alta");

@@ -101,4 +101,22 @@ function montarEmailAviso(planos, { dataBr = "" } = {}) {
     };
 }
 
-module.exports = { ETIQUETA_INCOMPLETO, DESTINATARIOS_AVISO, opcaoDoPipefy, opcaoDoEstado, montarPlano, montarEmailAviso, linkDoCard };
+// E-mail da SIMULAÇÃO (só para o André, enquanto a chave estiver em "simulacao"): o que o agente TERIA feito em cada card, como está hoje x como ficaria.
+function montarEmailSimulacao(planos, { dataBr = "" } = {}) {
+    const itens = planos.filter(p => p.acao === "gravar" || p.acao === "avisar");
+    if (!itens.length) return null;
+    const esc = s => String(s == null ? "" : s).replace(/[&<>]/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[m]));
+    const td = "padding:6px 8px;border-bottom:1px solid #e5e7eb;vertical-align:top";
+    const linhas = itens.map(p => {
+        const mudancas = p.campos.map(c => `${esc(c.rotulo)}: <span style="color:#6b7280">${esc(c.de || "(vazio)")}</span> → <b>${esc(c.para == null ? "(vazio)" : c.para)}</b>`).join("<br>");
+        const extra = p.acao === "avisar" ? `<i>Em dúvida: ${esc(p.aviso.motivos.join("; "))}</i>${p.aviso.sugestao ? "<br>Sugestão (não aplicada): " + esc(p.aviso.sugestao) : ""}<br>Receberia a etiqueta ⚠ Incompleto.` : (p.responsavelSugerido ? `Responsável sugerido (card antigo, não seria alterado): ${esc(p.responsavelSugerido)}` : "");
+        return `<tr><td style="${td}"><a href="${p.link}">${esc(p.titulo)}</a></td><td style="${td}">${p.acao === "gravar" ? "Gravaria" : "Avisaria"}</td><td style="${td}">${[mudancas, extra].filter(Boolean).join("<br>")}</td></tr>`;
+    }).join("");
+    const ign = planos.length - itens.length;
+    return {
+        assunto: `[SIMULAÇÃO] Agente PCI: ${itens.length} card(s) analisados${dataBr ? " — " + dataBr : ""}`,
+        html: `<div style="font-family:Arial,sans-serif;font-size:14px"><p><b>Modo simulação:</b> nada foi gravado no Pipefy. Abaixo, o que o agente <b>teria feito</b>${ign ? ` (mais ${ign} card(s) que ele não alteraria: lead de revenda, 12A/12B ou já corretos)` : ""}.</p><table style="border-collapse:collapse;width:100%"><tr style="background:#1d327b;color:#fff"><th align="left" style="padding:6px 8px">Card</th><th align="left" style="padding:6px 8px">Ação</th><th align="left" style="padding:6px 8px">Hoje → ficaria</th></tr>${linhas}</table></div>`,
+    };
+}
+
+module.exports = { montarEmailSimulacao, ETIQUETA_INCOMPLETO, DESTINATARIOS_AVISO, opcaoDoPipefy, opcaoDoEstado, montarPlano, montarEmailAviso, linkDoCard };

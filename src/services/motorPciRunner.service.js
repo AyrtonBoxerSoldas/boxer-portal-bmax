@@ -24,14 +24,15 @@ async function opcoesDoPipefy(pipefyFetch) {
 
 // Cards da fase Lead (cache do Portal) que o agente ainda não tratou, mais os que ficaram EM DÚVIDA e foram alterados depois do aviso (reanálise).
 // Card já gravado/ignorado não volta nunca. Card em dúvida só volta quando alguém mexe nele (updated_at maior que o aviso).
-async function candidatos(sequelize, limite) {
+async function candidatos(sequelize, limite, modo) {
     return sequelize.query(`
         SELECT c.card, u.action AS ult_acao, u.metadata AS ult_meta FROM bmax_pipefy_cache_cards c
         LEFT JOIN LATERAL (SELECT a.action, a.metadata, a."createdAt" FROM "AuditLogs" a WHERE a.action LIKE 'agente_pci_%' AND a.entity_type = 'card' AND a.entity_id = c.card_id::text ORDER BY a."createdAt" DESC LIMIT 1) u ON true
         WHERE c.pipe = 'CRM BOXER SOLDAS' AND c.card->'current_phase'->>'name' = 'Lead'
           AND length(regexp_replace(COALESCE(NULLIF(btrim(jsonb_path_query_first(c.card, '$.fields[*] ? (@.field.id == "cnpj").value') #>> '{}', '[]" '), ''), ''), '\\D', '', 'g')) = 14
+          AND (:modo <> 'simulacao' OR NOT EXISTS (SELECT 1 FROM "AuditLogs" s WHERE s.action = 'sim_agente_pci' AND s.entity_type = 'card' AND s.entity_id = c.card_id::text))
           AND (u.action IS NULL OR (u.action = 'agente_pci_avisou' AND (c.card->>'updated_at')::timestamptz > u."createdAt"))
-        ORDER BY (c.card->>'created_at') DESC LIMIT :limite`, { replacements: { limite }, type: require("sequelize").QueryTypes.SELECT });
+        ORDER BY (c.card->>'created_at') DESC LIMIT :limite`, { replacements: { limite, modo }, type: require("sequelize").QueryTypes.SELECT });
 }
 
 const LER_VIVO = `query($id: ID!) { card(id: $id) { id current_phase { name } labels { id name } } }`;
@@ -91,7 +92,7 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
         createComment: require("./pipefy.service").createComment, motor: require("./motorPciDados.service"),
         registrar: require("./audit.service").registrarAgente, enviarEmail: require("./email.service").sendEmail, ...deps,
     };
-    const cards = await candidatos(d.sequelize, limite);
+    const cards = await candidatos(d.sequelize, limite, modo);
     if (!cards.length) return { modo, resumo: "nenhum card novo na fase Lead", planos: [] };
     const papeis = new Map((await d.sequelize.query(`SELECT DISTINCT ON (regexp_replace(n.cnpj, '\\D', '', 'g')) regexp_replace(n.cnpj, '\\D', '', 'g') AS cnpj, u.role, n.revenda FROM "Negociacoes" n JOIN "Users" u ON u.id = n.user_id ORDER BY regexp_replace(n.cnpj, '\\D', '', 'g'), n."createdAt" DESC`, { type: require("sequelize").QueryTypes.SELECT })).map(r => [r.cnpj, { papel: r.role, revenda: r.revenda }]));
     const ctx = await d.motor.carregarContexto();
@@ -132,13 +133,18 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
                     await d.registrar({ action: "agente_pci_ignorou", entityId: plano.cardId, status: "success", metadata: { titulo: plano.titulo, motivo: plano.motivo } });   // marca como tratado: não reanalisa a cada ciclo
                 }
             }
+            if (modo === "simulacao") await d.registrar({ action: "sim_agente_pci", entityId: plano.cardId, status: "simulacao", metadata: { acao: plano.acao } });   // marca só para não repetir o e-mail de simulação
             planos.push(plano);
         } catch (e) { erros.push({ card: card.id, erro: String(e.message || e).slice(0, 200) }); logger.error({ message: "Agente PCI: erro ao tratar card", card: card.id, error: e.message }); }
     }
     let email = null;
     const mail = A.montarEmailAviso(planos.filter(p => !p.semNovidade), { dataBr: new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) });
     if (mail && modo === "gravar") { try { await d.enviarEmail(mail.para.join(","), mail.assunto, mail.html); email = "enviado"; } catch (e) { email = "falhou: " + e.message; } }
-    else if (mail) email = "prévia (modo simulação, não enviado)";
+    if (modo === "simulacao") {
+        const sim = A.montarEmailSimulacao(planos, { dataBr: new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }) });
+        if (sim) { try { await d.enviarEmail(process.env.AGENTE_PCI_EMAIL_SIMULACAO || "andre.coelho@boxersoldas.com.br", sim.assunto, sim.html); email = "simulação enviada só para o André"; } catch (e) { email = "falhou: " + e.message; } }
+        else email = null;
+    } else if (mail && modo !== "gravar") email = null;
     const cont = a => planos.filter(p => p.acao === a).length;
     return { modo, resumo: { gravar: cont("gravar"), avisar: cont("avisar"), sem_mudanca: cont("sem_mudanca"), ignorar: cont("ignorar"), erros: erros.length }, email, erros, planos: modo === "simulacao" ? planos.map(p => ({ card: p.titulo, link: p.link, acao: p.acao, campos: p.campos.map(c => `${c.rotulo}: ${c.de || "(vazio)"} → ${c.para == null ? "(vazio)" : c.para}`), motivo: p.motivo || (p.aviso && p.aviso.motivos.join("; ")) || null })) : undefined };
 }

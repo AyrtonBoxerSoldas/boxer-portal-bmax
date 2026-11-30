@@ -30,7 +30,7 @@ function show(screen) {
   $("btnRegras").classList.toggle("hidden", screen === "login");
   $("btnExport").classList.toggle("hidden", !(session.role === "adm" && screen === "dash"));
   $("btnGestao").classList.toggle("hidden", !(session.role === "adm" && screen !== "login"));
-  $("btnSolicitarSaque").classList.toggle("hidden", !(session.role === "revenda" && screen === "extrato"));
+  $("btnSolicitarSaque").classList.toggle("hidden", !(["revenda", "representante", "adm"].includes(session.role) && screen === "extrato"));
   $("btnRecalcularComissoes").classList.toggle("hidden", !(session.role === "adm" && screen === "extrato"));
   $("btnAuditoriaComissoes").classList.toggle("hidden", !(session.role === "adm" && screen === "extrato"));
   $("blocoCamposRepresentante").classList.toggle("hidden", !(session.role === "representante" || session.role === "adm" || session.role === "funcionario"));

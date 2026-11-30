@@ -11,6 +11,7 @@ const { anexarNomeLead, getGrupoRevendas } = require("../services/saldo.service"
 const { QueryTypes } = require("sequelize");
 const { sequelize } = require("../database");
 const { sensitiveActionRateLimit } = require("../middlewares/rateLimit");
+const { AuditLog } = require("../services/audit.service");
 const { logger } = require("../logger");
 const { REVENDA_SEM_CREDITO } = require("../config/constants");
 
@@ -32,6 +33,15 @@ async function revendaConsultadaPeloAdmin(req) {
 router.get("/saldo", authenticate, authorize(["revenda", "representante", "adm"]), async (req, res) => {
     try {
         if (req.user.role === "representante") {
+            const alvoRev = typeof req.query.revenda === "string" ? req.query.revenda.trim() : "";
+            if (alvoRev) {
+                // saldo de UMA revenda do próprio representante (para solicitar saque em nome dela)
+                const minhas = await getRepRevendas(req.user.username);
+                if (!minhas.includes(alvoRev)) return res.status(403).json({ error: "Revenda não pertence a este representante" });
+                const grp = await sequelize.query("SELECT grupo FROM bmax_grupos WHERE revenda_rd = :nome LIMIT 1", { replacements: { nome: alvoRev }, type: QueryTypes.SELECT });
+                const grupo = grp.length ? grp[0].grupo : null;
+                return res.json({ revenda: grupo || alvoRev, saldo: await getSaldoGrupo(alvoRev, grupo) });
+            }
             const saldo = await getSaldoRep(req.user.username);
             return res.json({ revenda: req.user.username, saldo });
         }
@@ -77,6 +87,11 @@ router.get("/extrato", authenticate, authorize(["revenda", "representante", "adm
     }
 });
 
+router.get("/minhas-revendas", authenticate, authorize(["representante"]), async (req, res) => {
+    try { res.json({ revendas: (await getRepRevendas(req.user.username)).slice().sort((a, b) => a.localeCompare(b, "pt-BR")) }); }
+    catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 router.get("/saques", authenticate, async (req, res) => {
     try {
         let repRevendas = null;
@@ -99,16 +114,32 @@ router.get("/saques", authenticate, async (req, res) => {
     }
 });
 
-router.post("/saques", authenticate, authorize(["revenda"]), sensitiveActionRateLimit, async (req, res) => {
+router.post("/saques", authenticate, authorize(["revenda", "representante", "adm"]), sensitiveActionRateLimit, async (req, res) => {
     try {
         const { valor, tipo_uso } = req.body;
         if (!valor || !tipo_uso) return res.status(400).json({ error: "valor e tipo_uso obrigatorios" });
+
+        // Em nome de uma revenda (representante: só as dele; admin: qualquer uma). O saque nasce PENDENTE como sempre e depende de aprovação.
+        let emNomeDe = null, grupoAlvo = null;
+        if (req.user.role !== "revenda") {
+            emNomeDe = typeof req.body.revenda === "string" ? req.body.revenda.trim() : "";
+            if (!emNomeDe) return res.status(400).json({ error: "Informe a revenda em nome da qual o saque é solicitado" });
+            if (req.user.role === "representante") {
+                const minhas = await getRepRevendas(req.user.username);
+                if (!minhas.includes(emNomeDe)) return res.status(403).json({ error: "Revenda não pertence a este representante" });
+            } else {
+                const existe = await sequelize.query("SELECT 1 FROM bmax_saldo WHERE revenda = :nome AND tipo_agente = 'revenda' UNION SELECT 1 FROM bmax_grupos WHERE revenda_rd = :nome LIMIT 1", { replacements: { nome: emNomeDe }, type: QueryTypes.SELECT });
+                if (!existe.length) return res.status(400).json({ error: "Revenda não encontrada" });
+            }
+            const grp = await sequelize.query("SELECT grupo FROM bmax_grupos WHERE revenda_rd = :nome LIMIT 1", { replacements: { nome: emNomeDe }, type: QueryTypes.SELECT });
+            grupoAlvo = grp.length ? grp[0].grupo : null;
+        }
 
         let representante = null;
         try {
             const { QueryTypes } = require("sequelize");
             const allDeals = await getLeads("admin", "adm");
-            const revName = req.user.name;
+            const revName = emNomeDe || req.user.name;
             for (const d of allDeals) {
                 const rev = getCustomField(d, "REVENDA/LOJA");
                 if (rev === revName) {
@@ -118,7 +149,11 @@ router.post("/saques", authenticate, authorize(["revenda"]), sensitiveActionRate
             }
         } catch (e) { logger.error({ message: "Erro ao buscar representante do saque", error: e.message }); }
 
-        const result = await solicitarSaque(req.user.name, representante, Number(valor), tipo_uso, req.user.grupo || null);
+        const result = await solicitarSaque(emNomeDe || req.user.name, representante, Number(valor), tipo_uso, emNomeDe ? grupoAlvo : (req.user.grupo || null));
+        if (emNomeDe) {
+            const saqueId = Array.isArray(result) ? (result[0] && result[0].id) : (result && result.id);
+            try { await AuditLog(req, { action: "SAQUE_SOLICITADO_EM_NOME_DA_REVENDA", entityType: "saque", entityId: saqueId != null ? String(saqueId) : null, metadata: { revenda: emNomeDe, valor: Number(valor), tipo_uso, por: req.user.username, papel: req.user.role } }); } catch (_) {}
+        }
         res.json({ ok: true, saque: result });
     } catch (err) {
         res.status(400).json({ error: err.message });

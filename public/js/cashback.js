@@ -194,8 +194,41 @@ function renderSaques() {
     wrap.innerHTML = html;
 }
 
-function openSaqueModal() {
+// Saque em nome da revenda: o representante escolhe uma das SUAS revendas; o admin usa a revenda selecionada no filtro do extrato.
+let SAQUE_SALDO_REV = null;   // saldo da revenda escolhida (só no pedido em nome de revenda)
+
+async function carregarSaldoSaque(nome) {
+    SAQUE_SALDO_REV = null;
+    const info = $("saqueRevendaInfo");
+    if (!nome) { if (info) info.textContent = ""; return; }
+    try {
+        const res = await fetch(`${API_URL}/cashback/saldo?revenda=${encodeURIComponent(nome)}`, { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } });
+        const d = await res.json();
+        if (!res.ok) { if (info) info.textContent = d.error || "Erro ao consultar o saldo"; return; }
+        SAQUE_SALDO_REV = Number(d.saldo) || 0;
+        if (info) info.textContent = `Saldo disponível: R$ ${fmtBRL(SAQUE_SALDO_REV)}`;
+    } catch (_) { if (info) info.textContent = "Erro de conexão ao consultar o saldo"; }
+}
+
+async function openSaqueModal() {
     const modal = $("saqueModal");
+    const linha = $("saqueRevendaRow"), sel = $("saqueRevenda");
+    SAQUE_SALDO_REV = null;
+    if (session.role === "adm" && !EXTRATO_REVENDA_ALVO) { toast("Selecione a revenda no filtro do extrato para solicitar o saque em nome dela.", "warn"); return; }
+    if (linha) linha.classList.toggle("hidden", session.role === "revenda");
+    if (session.role === "representante" && sel) {
+        sel.innerHTML = '<option value="">Carregando revendas…</option>';
+        try {
+            const res = await fetch(`${API_URL}/cashback/minhas-revendas`, { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } });
+            const d = await res.json();
+            sel.innerHTML = '<option value="">Selecione a revenda</option>' + (d.revendas || []).map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join("");
+        } catch (_) { sel.innerHTML = '<option value="">Erro ao carregar revendas</option>'; }
+        sel.disabled = false; sel.onchange = () => carregarSaldoSaque(sel.value);
+        const info = $("saqueRevendaInfo"); if (info) info.textContent = "";
+    } else if (session.role === "adm" && sel) {
+        sel.innerHTML = `<option value="${esc(EXTRATO_REVENDA_ALVO)}">${esc(EXTRATO_REVENDA_ALVO)}</option>`; sel.disabled = true; sel.onchange = null;
+        carregarSaldoSaque(EXTRATO_REVENDA_ALVO);
+    }
     if (modal) modal.classList.add("show");
     $("saqueValor").value = "";
     $("saqueTipo").value = "desconto";
@@ -209,9 +242,13 @@ function closeSaqueModal() {
 async function submitSaque() {
     const valor = parseFloat($("saqueValor").value);
     const tipo = $("saqueTipo").value;
+    const emNome = session.role !== "revenda";
+    const revendaAlvo = emNome ? ($("saqueRevenda").value || "") : "";
 
+    if (emNome && !revendaAlvo) { toast("Selecione a revenda em nome da qual o saque será solicitado.", "warn"); return; }
     if (!valor || valor <= 0) { toast("Informe um valor valido", "warn"); return; }
-    if (valor > CASHBACK_SALDO) { toast(`Saldo insuficiente. Disponivel: R$ ${fmtBRL(CASHBACK_SALDO)}`, "error"); return; }
+    const saldoRef = emNome ? SAQUE_SALDO_REV : CASHBACK_SALDO;
+    if (saldoRef != null && valor > saldoRef) { toast(`Saldo insuficiente. Disponivel: R$ ${fmtBRL(saldoRef)}`, "error"); return; }
 
     const btn = $("btnSubmitSaque");
     btnLoading(btn, true);
@@ -220,11 +257,11 @@ async function submitSaque() {
         const res = await fetch(`${API_URL}/cashback/saques`, {
             method: "POST",
             headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-            body: JSON.stringify({ valor, tipo_uso: tipo })
+            body: JSON.stringify(emNome ? { valor, tipo_uso: tipo, revenda: revendaAlvo } : { valor, tipo_uso: tipo })
         });
         const data = await res.json();
         if (!res.ok) { toast(data.error || "Erro ao solicitar saque", "error"); return; }
-        toast("Saque solicitado! Aguarde aprovacao do representante.");
+        toast(emNome ? "Saque solicitado em nome da revenda! Aguarde a aprovação." : "Saque solicitado! Aguarde aprovacao do representante.");
         closeSaqueModal();
         await refreshCashback();
     } catch (e) {

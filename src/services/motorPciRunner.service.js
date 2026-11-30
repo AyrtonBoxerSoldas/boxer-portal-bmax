@@ -1,0 +1,104 @@
+// AGENTE PCI — etapa 2: EXECUTOR. Pega cards novos da fase Lead, monta o plano (motorPciAgente.service) e, conforme a CHAVE, só simula ou grava.
+// Chave AGENTE_PCI_MODO (variável de ambiente da Vercel):
+//   "desligado" (padrão)  → não faz nada;
+//   "simulacao"           → analisa e devolve o plano; NÃO grava no Pipefy, NÃO envia e-mail, NÃO registra auditoria (o card continua "novo" para a rodada real);
+//   "gravar"              → grava no Pipefy + comentário + etiqueta, registra em AuditLogs (valor anterior, para desfazer) e manda UM e-mail de aviso por rodada.
+// Cada card é tratado uma vez só (AuditLogs com action agente_pci_*). Antes de gravar, relê o card AO VIVO: se saiu da fase Lead, não mexe.
+// Responsável NÃO é gravado automaticamente nesta versão (o plano só o sugere).
+
+const { logger } = require("../logger");
+const A = require("./motorPciAgente.service");
+
+const MODOS = ["desligado", "simulacao", "gravar"];
+const LIMITE_POR_RODADA = 20;
+const CAMPOS_GRAVAVEIS = new Set(["perfil_pci", "revenda_loja", "representante", "segmento_de_produto", "estado", "cidade", "classe_de_pre_o"]);
+
+function modoAtual(env = process.env) { const m = String(env.AGENTE_PCI_MODO || "desligado").trim().toLowerCase(); return MODOS.includes(m) ? m : "desligado"; }
+
+async function opcoesDoPipefy(pipefyFetch) {
+    const r = await pipefyFetch(`query { pipe(id: 307242360) { start_form_fields { id options } } }`);
+    const f = id => ((r.pipe.start_form_fields.find(x => x.id === id) || {}).options) || [];
+    return { pci: f("perfil_pci"), revenda: f("revenda_loja"), representante: f("representante"), estado: f("estado"), segmento: f("segmento_de_produto"), classe: f("classe_de_pre_o") };
+}
+
+// Cards da fase Lead (cache do Portal) que o agente ainda não tratou
+async function candidatos(sequelize, limite) {
+    return sequelize.query(`
+        SELECT c.card FROM bmax_pipefy_cache_cards c
+        WHERE c.pipe = 'CRM BOXER SOLDAS' AND c.card->'current_phase'->>'name' = 'Lead'
+          AND length(regexp_replace(COALESCE(NULLIF(btrim(jsonb_path_query_first(c.card, '$.fields[*] ? (@.field.id == "cnpj").value') #>> '{}', '[]" '), ''), ''), '\\D', '', 'g')) = 14
+          AND NOT EXISTS (SELECT 1 FROM "AuditLogs" a WHERE a.action LIKE 'agente_pci_%' AND a.entity_type = 'card' AND a.entity_id = c.card_id::text)
+        ORDER BY (c.card->>'created_at') DESC LIMIT :limite`, { replacements: { limite }, type: require("sequelize").QueryTypes.SELECT });
+}
+
+const LER_VIVO = `query($id: ID!) { card(id: $id) { id current_phase { name } labels { id name } } }`;
+
+async function gravarPlano(plano, deps) {
+    const vivo = (await deps.pipefyFetch(LER_VIVO, { id: plano.cardId })).card;
+    if (!vivo || !vivo.current_phase || vivo.current_phase.name !== "Lead") return { gravou: false, motivo: "card não está mais na fase Lead" };
+    const feitos = [], falhas = [];
+    for (const c of plano.campos.filter(x => CAMPOS_GRAVAVEIS.has(x.campo))) {
+        try { await deps.updateCardField(plano.cardId, c.campo, c.para == null ? "" : c.para); feitos.push(c); }
+        catch (e) { falhas.push({ campo: c.campo, erro: String(e.message || e).slice(0, 200) }); }
+    }
+    if (plano.etiqueta) {
+        try {
+            const ids = [...new Set([...(vivo.labels || []).map(l => String(l.id)), String(plano.etiqueta.id)])];
+            await deps.pipefyFetch(`mutation($id: ID!, $labels: [ID]) { updateCard(input: { id: $id, label_ids: $labels }) { card { id } } }`, { id: plano.cardId, labels: ids });
+        } catch (e) { falhas.push({ campo: "etiqueta", erro: String(e.message || e).slice(0, 200) }); }
+    }
+    if (plano.comentario) { try { await deps.createComment(plano.cardId, plano.comentario); } catch (e) { falhas.push({ campo: "comentario", erro: String(e.message || e).slice(0, 200) }); } }
+    return { gravou: feitos.length > 0 || !!plano.etiqueta, feitos, falhas };
+}
+
+async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {} } = {}) {
+    if (modo === "desligado") return { modo, resumo: "agente desligado (AGENTE_PCI_MODO)" };
+    const d = {
+        sequelize: require("../database").sequelize, pipefyFetch: require("./pipefy.service").pipefyFetch, updateCardField: require("./pipefy.service").updateCardField,
+        createComment: require("./pipefy.service").createComment, motor: require("./motorPciDados.service"),
+        registrar: require("./audit.service").registrarAgente, enviarEmail: require("./email.service").sendEmail, ...deps,
+    };
+    const cards = await candidatos(d.sequelize, limite);
+    if (!cards.length) return { modo, resumo: "nenhum card novo na fase Lead", planos: [] };
+    const papeis = new Map((await d.sequelize.query(`SELECT DISTINCT ON (regexp_replace(n.cnpj, '\\D', '', 'g')) regexp_replace(n.cnpj, '\\D', '', 'g') AS cnpj, u.role, n.revenda FROM "Negociacoes" n JOIN "Users" u ON u.id = n.user_id ORDER BY regexp_replace(n.cnpj, '\\D', '', 'g'), n."createdAt" DESC`, { type: require("sequelize").QueryTypes.SELECT })).map(r => [r.cnpj, { papel: r.role, revenda: r.revenda }]));
+    const ctx = await d.motor.carregarContexto();
+    const opcoes = await opcoesDoPipefy(d.pipefyFetch);
+    const planos = [], erros = [];
+    for (const { card } of cards) {
+        try {
+            const cnpj = String((card.fields.find(f => f.field.id === "cnpj") || {}).value || "").replace(/\D/g, "");
+            const neg = papeis.get(cnpj) || {};
+            const a = await d.motor.analisarCard(card, ctx, { negociacaoPapel: neg.papel || null, negociacaoRevenda: neg.revenda || null });
+            const plano = A.montarPlano(a, opcoes, { goLive: process.env.AGENTE_PCI_GO_LIVE || "2026-11-30" });
+            if (modo === "gravar") {
+                if (plano.acao === "gravar" || plano.acao === "avisar") {
+                    const g = await gravarPlano(plano, d); plano.gravacao = g;
+                    await d.registrar({ action: plano.acao === "gravar" ? "agente_pci_gravou" : "agente_pci_avisou", entityId: plano.cardId, status: g.falhas && g.falhas.length ? "parcial" : "success", metadata: { titulo: plano.titulo, campos: plano.campos, desfazer: plano.acao === "gravar" ? plano.desfazer : plano.campos.map(c => ({ campo: c.campo, valorAnterior: c.de })), aviso: plano.aviso || null, falhas: g.falhas || [], motivoNaoGravou: g.motivo || null } });
+                } else {
+                    await d.registrar({ action: "agente_pci_ignorou", entityId: plano.cardId, status: "success", metadata: { titulo: plano.titulo, motivo: plano.motivo } });   // marca como tratado: não reanalisa a cada ciclo
+                }
+            }
+            planos.push(plano);
+        } catch (e) { erros.push({ card: card.id, erro: String(e.message || e).slice(0, 200) }); logger.error({ message: "Agente PCI: erro ao tratar card", card: card.id, error: e.message }); }
+    }
+    let email = null;
+    const mail = A.montarEmailAviso(planos, { dataBr: new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) });
+    if (mail && modo === "gravar") { try { await d.enviarEmail(mail.para.join(","), mail.assunto, mail.html); email = "enviado"; } catch (e) { email = "falhou: " + e.message; } }
+    else if (mail) email = "prévia (modo simulação, não enviado)";
+    const cont = a => planos.filter(p => p.acao === a).length;
+    return { modo, resumo: { gravar: cont("gravar"), avisar: cont("avisar"), sem_mudanca: cont("sem_mudanca"), ignorar: cont("ignorar"), erros: erros.length }, email, erros, planos: modo === "simulacao" ? planos.map(p => ({ card: p.titulo, link: p.link, acao: p.acao, campos: p.campos.map(c => `${c.rotulo}: ${c.de || "(vazio)"} → ${c.para == null ? "(vazio)" : c.para}`), motivo: p.motivo || (p.aviso && p.aviso.motivos.join("; ")) || null })) : undefined };
+}
+
+// Desfaz o que o agente gravou num card (usa o valor anterior guardado em AuditLogs). Só em modo "gravar" faz sentido; devolve o que restaurou.
+async function desfazer(cardId, { deps = {} } = {}) {
+    const d = { sequelize: require("../database").sequelize, updateCardField: require("./pipefy.service").updateCardField, registrar: require("./audit.service").registrarAgente, ...deps };
+    const [lin] = await d.sequelize.query(`SELECT metadata FROM "AuditLogs" WHERE entity_type = 'card' AND entity_id = :id AND action IN ('agente_pci_gravou','agente_pci_avisou') ORDER BY "createdAt" DESC LIMIT 1`, { replacements: { id: String(cardId) }, type: require("sequelize").QueryTypes.SELECT });
+    if (!lin) return { ok: false, motivo: "o agente não tratou este card" };
+    const md = typeof lin.metadata === "string" ? JSON.parse(lin.metadata) : lin.metadata;
+    const restaurados = [];
+    for (const x of md.desfazer || []) { await d.updateCardField(String(cardId), x.campo, x.valorAnterior == null ? "" : x.valorAnterior); restaurados.push(x.campo); }
+    await d.registrar({ action: "agente_pci_desfez", entityId: String(cardId), status: "success", metadata: { restaurados } });
+    return { ok: true, restaurados };
+}
+
+module.exports = { rodar, desfazer, modoAtual, gravarPlano, MODOS, CAMPOS_GRAVAVEIS };

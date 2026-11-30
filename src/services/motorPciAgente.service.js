@@ -44,7 +44,7 @@ function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30" } = {}) {
     }
 
     const novo = [];
-    const poe = (campo, rotulo, de, para) => { if (para == null) return; if (String(de || "") === String(para)) return; novo.push({ campo, rotulo, de: de || null, para }); };
+    const poe = (campo, rotulo, de, para) => { if (para == null) return; if (String(de || "") === String(para) || (campo === "cidade" && semAcento(de) === semAcento(para))) return; novo.push({ campo, rotulo, de: de || null, para }); };
     const avisosCampo = [];
     // PCI: a opção do Pipefy tem o mesmo texto do motor ("PCI 11")
     const pci = opcaoDoPipefy(opcoes.pci, r.pci); if (r.pci && !pci) avisosCampo.push(`PCI "${r.pci}" não existe nas opções do Pipefy`); poe("perfil_pci", "PCI", c.pci, pci);
@@ -68,7 +68,7 @@ function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30" } = {}) {
     const resp = analise.responsavel || null;
     const respNome = resp && (resp.nome || resp);
     const respAtual = c.responsavel || null;
-    if (respNome && novoCard && String(respAtual || "") !== String(respNome)) novo.push({ campo: "respons_vel", rotulo: "Responsável", de: respAtual, para: respNome, observacao: "gravado só em card criado após a entrada em produção" });
+    if (respNome && novoCard && semAcento(respAtual).indexOf(semAcento(respNome)) !== 0) novo.push({ campo: "respons_vel", rotulo: "Responsável", de: respAtual, para: respNome, observacao: "gravado só em card criado após a entrada em produção" });
     else if (respNome) base.responsavelSugerido = respNome;
 
     // Campo que o Pipefy não aceita (opção inexistente) vira aviso, sem gravar o resto "meio certo"

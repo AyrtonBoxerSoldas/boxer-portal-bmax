@@ -859,6 +859,8 @@ app.get("/api/cron/despachante", async (req, res) => {
     if (!valido) return res.status(401).json({ error: "unauthorized" });
     try {
         const r = await require("./services/despachante.service").despachar();
+        // Agente PCI (etapa 2): roda a cada ciclo do despachante (10 min) conforme a chave AGENTE_PCI_MODO (padrão: desligado)
+        try { const runner = require("./services/motorPciRunner.service"); if (runner.modoAtual() !== "desligado") r.agentePci = await runner.rodar(); } catch (e) { r.agentePci = { erro: e.message }; logger.error({ message: "Agente PCI falhou", error: e.message }); }
         if (r.acionados > 0) {
             const { sequelize } = require("./database");
             await sequelize.query(`INSERT INTO bmax_robo_execucoes (robo, status_http, ok, resumo) VALUES ('despachante', 200, :ok, CAST(:resumo AS jsonb))`,

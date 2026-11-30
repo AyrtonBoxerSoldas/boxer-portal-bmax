@@ -59,6 +59,13 @@ async function AuditLog(req, {
     }
 }
 
+// Registro feito por um ROBÔ (sem requisição de usuário), ex.: o agente PCI. Aparece na mesma tela de auditoria, com usuário "agente-pci".
+async function registrarAgente({ action, entityType = "card", entityId = null, status = "success", metadata = {}, username = "agente-pci" }) {
+    if (!(await isAuditTableAvailable())) return null;
+    try { return await AuditLogModel.create({ user_id: null, username, role: "robo", action, entity_type: entityType, entity_id: entityId == null ? null : String(entityId), status, ip_address: null, user_agent: "robo", metadata }); }
+    catch (error) { logger.error({ message: "Falha ao registrar log de auditoria do robô", error: error.message }); return null; }
+}
+
 async function listAuditLogs({ userId, page, pageSize }) {
     if (!(await isAuditTableAvailable())) {
         return { rows: [], count: 0 };
@@ -124,4 +131,4 @@ async function resumoAcessos(dias) {
     return { usuarios, falhasDesconhecidas: desconhecidas[0]?.n || 0, dias: replacements.dias };
 }
 
-module.exports = { AuditLog, listAuditLogs, listAuditUsers, resumoAcessos };
+module.exports = { registrarAgente, AuditLog, listAuditLogs, listAuditUsers, resumoAcessos };

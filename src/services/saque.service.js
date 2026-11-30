@@ -118,4 +118,13 @@ async function listarSaques(revenda, representante, role, repRevendas) {
     );
 }
 
-module.exports = { solicitarSaque, aprovarSaque, recusarSaque, marcarUtilizado, listarSaques };
+// Regra (André, 30/11/2026): saque pedido por representante/admin EM NOME da revenda só pode ser aprovado por OUTRO administrador (quem pediu não aprova o próprio pedido).
+// solicitante = { por, papel } do registro de auditoria do pedido (null = pedido normal, feito pela própria revenda). Devolve a mensagem de erro, ou null se pode aprovar.
+function erroAprovacaoEmNome(solicitante, usuario) {
+    if (!solicitante) return null;
+    if (!usuario || usuario.role !== "adm") return "Saque solicitado em nome da revenda: apenas outro administrador pode aprovar.";
+    if (String(solicitante.por || "").toLowerCase() === String(usuario.username || "").toLowerCase()) return "Quem solicitou o saque em nome da revenda não pode aprová-lo. Peça a outro administrador.";
+    return null;
+}
+
+module.exports = { erroAprovacaoEmNome, solicitarSaque, aprovarSaque, recusarSaque, marcarUtilizado, listarSaques };

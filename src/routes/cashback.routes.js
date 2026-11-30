@@ -1,7 +1,7 @@
 const express = require("express");
 const { authenticate, authorize } = require("../middlewares/auth");
 const { getSaldo, getSaldoGrupo, getExtrato, getExtratoGrupo, getCreditosProximosVencimento, getCreditosProximosVencimentoGrupo, processarExpirados, getExpirandoEm, creditarCashback, debitarCashback, getSaldoRep, getExtratoRep, getCreditosExpirandoRep, getRepRevendas, listarAgentes, getExtratoPorAgente, getExtratoTipoAgente } = require("../services/saldo.service");
-const { solicitarSaque, aprovarSaque, recusarSaque, listarSaques } = require("../services/saque.service");
+const { solicitarSaque, aprovarSaque, recusarSaque, listarSaques, erroAprovacaoEmNome } = require("../services/saque.service");
 const { sendEmail } = require("../services/email.service");
 const { getRepresentativeEmailByName } = require("../services/user.service");
 const { getLeads, mapDealToCard, getCustomField } = require("../services/rd.leads.service");
@@ -152,7 +152,8 @@ router.post("/saques", authenticate, authorize(["revenda", "representante", "adm
         const result = await solicitarSaque(emNomeDe || req.user.name, representante, Number(valor), tipo_uso, emNomeDe ? grupoAlvo : (req.user.grupo || null));
         if (emNomeDe) {
             const saqueId = Array.isArray(result) ? (result[0] && result[0].id) : (result && result.id);
-            try { await AuditLog(req, { action: "SAQUE_SOLICITADO_EM_NOME_DA_REVENDA", entityType: "saque", entityId: saqueId != null ? String(saqueId) : null, metadata: { revenda: emNomeDe, valor: Number(valor), tipo_uso, por: req.user.username, papel: req.user.role } }); } catch (_) {}
+            const reg = await AuditLog(req, { action: "SAQUE_SOLICITADO_EM_NOME_DA_REVENDA", entityType: "saque", entityId: saqueId != null ? String(saqueId) : null, metadata: { revenda: emNomeDe, valor: Number(valor), tipo_uso, por: req.user.username, papel: req.user.role } });
+            if (!reg) { try { await recusarSaque(saqueId, req.user.username, "Pedido cancelado: não foi possível registrar quem solicitou em nome da revenda"); } catch (_) {} return res.status(500).json({ error: "Não foi possível registrar o pedido em nome da revenda. Tente novamente." }); }
         }
         res.json({ ok: true, saque: result });
     } catch (err) {
@@ -162,6 +163,11 @@ router.post("/saques", authenticate, authorize(["revenda", "representante", "adm
 
 router.post("/saques/:id/aprovar", authenticate, authorize(["representante", "adm"]), sensitiveActionRateLimit, async (req, res) => {
     try {
+        // pedido feito em nome da revenda: só outro administrador aprova
+        const reg = await sequelize.query("SELECT metadata FROM \"AuditLogs\" WHERE action = 'SAQUE_SOLICITADO_EM_NOME_DA_REVENDA' AND entity_type = 'saque' AND entity_id = :id ORDER BY \"createdAt\" ASC LIMIT 1", { replacements: { id: String(req.params.id) }, type: QueryTypes.SELECT });
+        const solicitante = reg.length ? (typeof reg[0].metadata === "string" ? JSON.parse(reg[0].metadata) : reg[0].metadata) : null;
+        const bloqueio = erroAprovacaoEmNome(solicitante, req.user);
+        if (bloqueio) return res.status(403).json({ error: bloqueio });
         const saque = await aprovarSaque(req.params.id, req.user.username);
 
         try {

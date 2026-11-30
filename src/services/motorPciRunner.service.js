@@ -4,7 +4,8 @@
 //   "simulacao"           → analisa e devolve o plano; NÃO grava no Pipefy, NÃO envia e-mail, NÃO registra auditoria (o card continua "novo" para a rodada real);
 //   "gravar"              → grava no Pipefy + comentário + etiqueta, registra em AuditLogs (valor anterior, para desfazer) e manda UM e-mail de aviso por rodada.
 // Cada card é tratado uma vez só (AuditLogs com action agente_pci_*). Antes de gravar, relê o card AO VIVO: se saiu da fase Lead, não mexe.
-// Responsável NÃO é gravado automaticamente nesta versão (o plano só o sugere).
+// Responsável: gravado como ASSIGNEE do card (o mesmo caminho do robô PCI 12, updateCard assignee_ids), só em card criado depois da entrada em produção.
+// Os vendedores têm perfil "my_cards_only" no Pipefy: o card só aparece para eles quando é atribuído a eles — por isso gravar o responsável é o que faz o lead chegar.
 
 const { logger } = require("../logger");
 const A = require("./motorPciAgente.service");
@@ -33,6 +34,20 @@ async function candidatos(sequelize, limite) {
 
 const LER_VIVO = `query($id: ID!) { card(id: $id) { id current_phase { name } labels { id name } } }`;
 
+// nome do responsável (planilha: "Carlos", "Lucas Ferreira", "Max", "André Coelho") -> e-mail do membro no Pipefy
+function emailDoResponsavel(nome) {
+    const { PIPEFY_EMAIL_POR_DONO_RD } = require("../config/constants");
+    const k = String(nome || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+    if (/^andre/.test(k)) return PIPEFY_EMAIL_POR_DONO_RD["Revenda"];
+    const chave = Object.keys(PIPEFY_EMAIL_POR_DONO_RD).find(n => n !== "Revenda" && k.startsWith(n.toLowerCase()));
+    return chave ? PIPEFY_EMAIL_POR_DONO_RD[chave] : null;
+}
+async function idDoMembro(email, deps) {
+    if (!email) return null;
+    if (!deps._membros) { const r = await deps.pipefyFetch(`query { pipe(id: 307242360) { members { user { id email } } } }`); deps._membros = new Map((r.pipe.members || []).map(m => [String(m.user.email).toLowerCase(), String(m.user.id)])); }
+    return deps._membros.get(String(email).toLowerCase()) || null;
+}
+
 async function gravarPlano(plano, deps) {
     const vivo = (await deps.pipefyFetch(LER_VIVO, { id: plano.cardId })).card;
     if (!vivo || !vivo.current_phase || vivo.current_phase.name !== "Lead") return { gravou: false, motivo: "card não está mais na fase Lead" };
@@ -40,6 +55,16 @@ async function gravarPlano(plano, deps) {
     for (const c of plano.campos.filter(x => CAMPOS_GRAVAVEIS.has(x.campo))) {
         try { await deps.updateCardField(plano.cardId, c.campo, c.para == null ? "" : c.para); feitos.push(c); }
         catch (e) { falhas.push({ campo: c.campo, erro: String(e.message || e).slice(0, 200) }); }
+    }
+    // Responsável (assignee) — só aparece no plano para card novo
+    const resp = plano.campos.find(x => x.campo === "respons_vel");
+    if (resp) {
+        try {
+            const id = await idDoMembro(emailDoResponsavel(resp.para), deps);
+            if (!id) throw new Error(`não achei "${resp.para}" entre os membros do pipe`);
+            await deps.pipefyFetch(`mutation($card: ID!, $assignees: [ID]!) { updateCard(input: { id: $card, assignee_ids: $assignees }) { card { id } } }`, { card: plano.cardId, assignees: [id] });
+            feitos.push(resp);
+        } catch (e) { falhas.push({ campo: "respons_vel", erro: String(e.message || e).slice(0, 200) }); plano.etiqueta = plano.etiqueta || A.ETIQUETA_INCOMPLETO; plano.aviso = plano.aviso || { motivos: [], sugestao: null }; plano.aviso.motivos.push("não consegui atribuir o responsável: " + String(e.message || e).slice(0, 120)); plano.acao = plano.acao === "gravar" ? "avisar" : plano.acao; }
     }
     if (plano.etiqueta) {
         try {
@@ -101,4 +126,4 @@ async function desfazer(cardId, { deps = {} } = {}) {
     return { ok: true, restaurados };
 }
 
-module.exports = { rodar, desfazer, modoAtual, gravarPlano, MODOS, CAMPOS_GRAVAVEIS };
+module.exports = { emailDoResponsavel, rodar, desfazer, modoAtual, gravarPlano, MODOS, CAMPOS_GRAVAVEIS };

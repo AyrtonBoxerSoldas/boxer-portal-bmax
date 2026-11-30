@@ -51,3 +51,25 @@ describe("Agente PCI: executor", () => {
         expect(chamadas.campos).toEqual([]);
     });
 });
+
+describe("Agente PCI: responsável (assignee)", () => {
+    test("nome da planilha -> e-mail do membro", () => {
+        expect(R.emailDoResponsavel("Carlos")).toBe("vendas.2@boxersoldas.com.br");
+        expect(R.emailDoResponsavel("Lucas Ferreira")).toBe("lucas.ferreira@boxersoldas.com.br");
+        expect(R.emailDoResponsavel("Max")).toBe("max.santos@boxersoldas.com.br");
+        expect(R.emailDoResponsavel("André Coelho")).toBe("andre.coelho@boxersoldas.com.br");
+        expect(R.emailDoResponsavel("Fulano")).toBeNull();
+    });
+    test("grava o assignee do card novo pelo id do membro", async () => {
+        const mut = [];
+        const deps = { pipefyFetch: async (q, v) => /members/.test(q) ? { pipe: { members: [{ user: { id: "308413442", email: "vendas.2@boxersoldas.com.br" } }] } } : /current_phase/.test(q) ? { card: { current_phase: { name: "Lead" }, labels: [] } } : (mut.push(v), {}), updateCardField: async () => {}, createComment: async () => {} };
+        const r = await R.gravarPlano({ cardId: "9", campos: [{ campo: "respons_vel", rotulo: "Responsável", de: null, para: "Carlos" }], comentario: null, etiqueta: null }, deps);
+        expect(mut[0]).toEqual({ card: "9", assignees: ["308413442"] }); expect(r.falhas).toEqual([]);
+    });
+    test("responsável não encontrado vira falha + aviso (não fica calado)", async () => {
+        const deps = { pipefyFetch: async (q) => /members/.test(q) ? { pipe: { members: [] } } : /current_phase/.test(q) ? { card: { current_phase: { name: "Lead" }, labels: [] } } : {}, updateCardField: async () => {}, createComment: async () => {} };
+        const plano = { cardId: "9", acao: "gravar", campos: [{ campo: "respons_vel", para: "Carlos" }], etiqueta: null };
+        const r = await R.gravarPlano(plano, deps);
+        expect(r.falhas[0].campo).toBe("respons_vel"); expect(plano.acao).toBe("avisar"); expect(plano.etiqueta.name).toBe("⚠ Incompleto");
+    });
+});

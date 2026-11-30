@@ -1,0 +1,99 @@
+// AGENTE PCI — etapa 2: transforma a análise do motor (motorPciDados.analisarCard) em um PLANO de gravação para o card.
+// Este módulo é PURO (não lê nem escreve nada): quem chama decide se só mostra o plano (SIMULAÇÃO) ou se grava no Pipefy.
+// Regras (André, 30/11/2026):
+//  - só cards na fase "Lead";
+//  - lead de REVENDA (etiqueta "RD: BMAX", criado no Portal por revenda/representante ou pelo ADM em nome de revenda) NÃO é tocado;
+//  - pode sobrescrever campos já preenchidos nessa fase (PCI, Revenda/Loja, Representante, Segmento, Estado, Cidade);
+//  - dúvida ou confiança baixa: NÃO grava o PCI (fica vazio), põe a etiqueta "⚠ Incompleto" e avisa por e-mail com o link do card;
+//  - Responsável só é definido em card criado depois da entrada em produção (não mexe nos que já existem).
+
+const ETIQUETA_INCOMPLETO = { id: "318218387", name: "⚠ Incompleto" };
+const DESTINATARIOS_AVISO = ["andre.coelho@boxersoldas.com.br", "lucas.landriny@boxersoldas.com.br", "marketing@boxersoldas.com.br"];
+const semAcento = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const linkDoCard = id => `https://app.pipefy.com/open-cards/${id}`;
+
+// Acha, entre as opções reais do campo no Pipefy, a que corresponde ao nome (igual sem acento/caixa). null = não existe (não grava).
+function opcaoDoPipefy(opcoes, nome) {
+    const k = semAcento(nome); if (!k || !Array.isArray(opcoes)) return null;
+    return opcoes.find(o => semAcento(o) === k) || null;
+}
+// "Goiás (GO)" a partir da sigla
+function opcaoDoEstado(opcoes, uf) { return Array.isArray(opcoes) && uf ? opcoes.find(o => new RegExp(`\\(${uf}\\)$`).test(o)) || null : null; }
+
+// analise = retorno de analisarCard; opcoes = { pci:[], revenda:[], representante:[], estado:[], segmento:[] } (opções reais do Pipefy);
+// goLive = "AAAA-MM-DD" a partir de quando o Responsável também é definido.
+function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30" } = {}) {
+    const c = analise.card, r = analise.resultado || {};
+    const base = { cardId: c.id, titulo: c.titulo, link: linkDoCard(c.id), campos: [], etiqueta: null, comentario: null, aviso: null, responsavelSugerido: null, desfazer: [] };
+    if (c.fase !== "Lead") return { ...base, acao: "ignorar", motivo: `fase "${c.fase}" (o agente só atua na fase Lead)` };
+    if (analise.origem && analise.origem.origem === "revenda") return { ...base, acao: "ignorar", motivo: `lead de revenda (${analise.origem.motivo}): não é alterado` };
+    if (r.estado === "nao_se_aplica") return { ...base, acao: "ignorar", motivo: r.motivo || "não se aplica" };
+    if (r.estado === "erro") return { ...base, acao: "ignorar", motivo: "erro na análise: " + (r.faltando || []).join("; ") };
+
+    const duvida = r.estado === "duvida" || r.confianca === "baixa" || r.estado !== "definido";
+    if (duvida) {
+        const motivos = [...(r.faltando || []), ...(r.alertas || [])];
+        return {
+            ...base, acao: "avisar", etiqueta: ETIQUETA_INCOMPLETO,
+            // PCI fica vazio: só limpa se o card tinha um PCI (e guarda o antigo para desfazer)
+            campos: c.pci ? [{ campo: "perfil_pci", rotulo: "PCI", de: c.pci, para: null }] : [],
+            sugestao: r.pci ? { pci: r.pci, revenda: r.revenda ? r.revenda.nome : "Sem revenda", representante: r.representante || "Sem representante", confianca: r.confianca } : null,
+            aviso: { motivos: motivos.length ? motivos : ["classificação sem confiança suficiente"], sugestao: r.pci ? `${r.pci} (confiança ${r.confianca || "?"})` : null },
+            comentario: `🤖 Agente PCI: não consegui classificar este lead com segurança, então deixei o PCI em branco.\nMotivo: ${(motivos.length ? motivos : ["confiança insuficiente"]).join("; ")}.${r.pci ? `\nSugestão (não aplicada): ${r.pci}.` : ""}\nPor favor, confira e preencha manualmente.`,
+        };
+    }
+
+    const novo = [];
+    const poe = (campo, rotulo, de, para) => { if (para == null) return; if (String(de || "") === String(para)) return; novo.push({ campo, rotulo, de: de || null, para }); };
+    const avisosCampo = [];
+    // PCI: a opção do Pipefy tem o mesmo texto do motor ("PCI 11")
+    const pci = opcaoDoPipefy(opcoes.pci, r.pci); if (r.pci && !pci) avisosCampo.push(`PCI "${r.pci}" não existe nas opções do Pipefy`); poe("perfil_pci", "PCI", c.pci, pci);
+    // Revenda / Representante
+    const revNome = r.revenda ? r.revenda.nome : "Sem revenda";
+    const rev = opcaoDoPipefy(opcoes.revenda, revNome) || (opcoes.revenda || []).find(o => semAcento(o).includes(semAcento(revNome)) || semAcento(revNome).includes(semAcento(o)) && semAcento(o).length > 5) || null;
+    if (!rev) avisosCampo.push(`revenda "${revNome}" não encontrada nas opções do Pipefy`); else poe("revenda_loja", "Revenda/Loja", c.revenda, rev);
+    const repNome = r.representante || "Sem representante";
+    const rep = opcaoDoPipefy(opcoes.representante, repNome);
+    if (!rep) avisosCampo.push(`representante "${repNome}" não encontrado nas opções do Pipefy`); else poe("representante", "Representante", c.representante, rep);
+    // Segmento (só com produto identificado)
+    if (r.segmentoSugerido) { const seg = opcaoDoPipefy(opcoes.segmento, r.segmentoSugerido); if (seg) poe("segmento_de_produto", "Segmento de produto", c.segmento, seg); }
+    // Localização pelo CNPJ
+    const est = opcaoDoEstado(opcoes.estado, analise.geo && analise.geo.uf); if (est) poe("estado", "Estado", c.estado, est);
+    if (analise.geo && analise.geo.cidade) poe("cidade", "Cidade", c.cidade, analise.geo.cidade);
+    // Classe de preço sugerida (PCI 12 = classe 6, aguardando decisão da revenda)
+    if (r.classePrecoSugerida) { const cl = opcaoDoPipefy(opcoes.classe, `Classe ${r.classePrecoSugerida}`); if (cl) poe("classe_de_pre_o", "Classe de preço", c.classe, cl); }
+
+    // Responsável: só em card criado depois da entrada em produção
+    const novoCard = c.criadoEm && String(c.criadoEm).slice(0, 10) >= goLive;
+    const resp = analise.responsavel || null;
+    const respNome = resp && (resp.nome || resp);
+    const respAtual = c.responsavel || null;
+    if (respNome && novoCard && String(respAtual || "") !== String(respNome)) novo.push({ campo: "respons_vel", rotulo: "Responsável", de: respAtual, para: respNome, observacao: "gravado só em card criado após a entrada em produção" });
+    else if (respNome) base.responsavelSugerido = respNome;
+
+    // Campo que o Pipefy não aceita (opção inexistente) vira aviso, sem gravar o resto "meio certo"
+    if (avisosCampo.length) {
+        return { ...base, acao: "avisar", etiqueta: ETIQUETA_INCOMPLETO, campos: c.pci ? [{ campo: "perfil_pci", rotulo: "PCI", de: c.pci, para: null }] : [], aviso: { motivos: avisosCampo, sugestao: `${r.pci}` }, comentario: `🤖 Agente PCI: classifiquei como ${r.pci}, mas não consegui gravar com segurança (${avisosCampo.join("; ")}). Deixei o PCI em branco; por favor, confira.` };
+    }
+    if (!novo.length) return { ...base, acao: "sem_mudanca", motivo: "o card já está como o agente classificaria", campos: [] };
+    const linhas = novo.map(x => `• ${x.rotulo}: ${x.de ? `${x.de} → ` : ""}${x.para}`);
+    return {
+        ...base, acao: "gravar", campos: novo, desfazer: novo.map(x => ({ campo: x.campo, valorAnterior: x.de })),
+        comentario: `🤖 Agente PCI classificou este lead (${r.pci}, confiança ${r.confianca}).\n${linhas.join("\n")}\nOrigem: ${analise.origem.origem} (${analise.origem.motivo}). Raio de ${r.revenda ? `${r.revenda.km} km da revenda` : "nenhuma revenda"}.`,
+    };
+}
+
+// E-mail ÚNICO com todos os cards em dúvida da rodada (com link clicável)
+function montarEmailAviso(planos, { dataBr = "" } = {}) {
+    const itens = planos.filter(p => p.acao === "avisar");
+    if (!itens.length) return null;
+    const esc = s => String(s == null ? "" : s).replace(/[&<>]/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[m]));
+    const linhas = itens.map(p => `<tr><td style="padding:6px 8px;border-bottom:1px solid #e5e7eb"><a href="${p.link}">${esc(p.titulo)}</a></td><td style="padding:6px 8px;border-bottom:1px solid #e5e7eb">${esc(p.aviso.motivos.join("; "))}</td><td style="padding:6px 8px;border-bottom:1px solid #e5e7eb">${esc(p.aviso.sugestao || "—")}</td></tr>`).join("");
+    return {
+        para: DESTINATARIOS_AVISO,
+        assunto: `Agente PCI: ${itens.length} lead(s) para conferir manualmente${dataBr ? " — " + dataBr : ""}`,
+        html: `<div style="font-family:Arial,sans-serif;font-size:14px"><p>O agente PCI não conseguiu classificar com segurança os leads abaixo. O PCI ficou em branco e o card recebeu a etiqueta <b>⚠ Incompleto</b>.</p><table style="border-collapse:collapse;width:100%"><tr style="background:#1d327b;color:#fff"><th align="left" style="padding:6px 8px">Card</th><th align="left" style="padding:6px 8px">Por que</th><th align="left" style="padding:6px 8px">Sugestão (não aplicada)</th></tr>${linhas}</table></div>`,
+    };
+}
+
+module.exports = { ETIQUETA_INCOMPLETO, DESTINATARIOS_AVISO, opcaoDoPipefy, opcaoDoEstado, montarPlano, montarEmailAviso, linkDoCard };

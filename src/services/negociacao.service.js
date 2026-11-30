@@ -9,16 +9,6 @@ const { logger } = require("../logger");
 
 const { Negociacao, User, Representante } = db;
 
-// Faixa de valor da negociação (campo "Faixa de valor" do Pipefy; define o PCI das máquinas, corte de R$ 25 mil). Máquina exige "Até" ou "Acima de"; laser e robô = "Não se aplica".
-const FAIXA_ATE = "Até R$ 25 mil", FAIXA_ACIMA = "Acima de R$ 25 mil", FAIXA_NAO_SE_APLICA = "Não se aplica (robô ou laser)";
-function normalizarFaixaValor(segmento, faixa) {
-    if (segmento === "Laser" || segmento === "Robo") return FAIXA_NAO_SE_APLICA;
-    if (segmento === "Máquinas") {
-        return [FAIXA_ATE, FAIXA_ACIMA].includes(faixa) ? faixa : null;   // opcional: sem faixa, o agente PCI estima pelo modelo/tabela de preços
-    }
-    return [FAIXA_ATE, FAIXA_ACIMA, FAIXA_NAO_SE_APLICA].includes(faixa) ? faixa : null;
-}
-
 async function createNegociacao(data) {
 
     const expires_at = new Date();
@@ -73,7 +63,6 @@ async function createNegociacao(data) {
         if (!pciRevenda) throw new Error("Selecione o segmento do produto (Máquinas, Laser ou Robô).");
         if (!["BOX>REV", "BOX+REV>IND"].includes(data.caminho)) throw new Error("Selecione o Caminho de Venda.");
         data.pci = pciRevenda;
-        data.faixa_valor = normalizarFaixaValor(data.segmento, data.faixa_valor);
         // Revenda vende -> ela mesma atende; Boxer vende -> precisa dizer quem atende o cliente
         if (data.caminho === "BOX>REV") data.atendimento = "revenda";
         if (!["revenda", "boxer"].includes(data.atendimento)) throw new Error("Informe quem atenderá o cliente: a revenda ou um vendedor da Boxer.");
@@ -93,13 +82,11 @@ async function createNegociacao(data) {
         const pciLimpo = String(data.pci || "").replace(/\s/g, "").toUpperCase();
         if (/^PCI12/.test(pciLimpo)) {
             data.funil = "industria";
-            data.faixa_valor = FAIXA_ATE;   // PCI 12 = máquina de até R$ 25 mil, por definição
         } else {
             if (!["Máquinas", "Laser", "Robo"].includes(data.segmento)) throw new Error("Selecione o produto do lead (Máquinas, Laser ou Robô).");
             const esperado = { "PCI13": "Robo", "PCI14": "Laser", "PCI15": "Máquinas" }[pciLimpo];
             if (esperado && esperado !== data.segmento) throw new Error(`O PCI ${pciLimpo.slice(3)} é de ${esperado === "Robo" ? "Robô" : esperado}: o produto selecionado não confere.`);
             if (!["BOX>REV", "BOX+REV>IND"].includes(data.caminho)) throw new Error("Selecione o Caminho de Venda.");
-            data.faixa_valor = normalizarFaixaValor(data.segmento, data.faixa_valor);
             if (data.caminho === "BOX>REV") data.atendimento = "revenda";
             if (!["revenda", "boxer"].includes(data.atendimento)) throw new Error("Informe quem atenderá o cliente: a revenda ou um vendedor da Boxer.");
             data.funil = "bmax"; // nasce no BMAX; se a Boxer atende, é movido para Negociação (Indústria) pelo encaminhamento
@@ -261,7 +248,7 @@ async function listNegociacoes(user) {
     });
 }
 
-module.exports = { normalizarFaixaValor,
+module.exports = {
     createNegociacao,
     listNegociacoes
 }

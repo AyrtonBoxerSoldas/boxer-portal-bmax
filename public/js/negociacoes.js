@@ -185,7 +185,7 @@ function faixaDeValorNeg(segmento) {
 }
 function validaFaixaNeg(segmento) {
   const v = faixaDeValorNeg(segmento);
-  if (segmento === "Máquinas" && !["Até R$ 25 mil", "Acima de R$ 25 mil"].includes(v)) { toast("Informe a Faixa de valor (até ou acima de R$ 25 mil).", "warn"); return null; }
+  // opcional: o agente PCI estima o valor pelo modelo e pela tabela de preços quando a faixa não é informada
   return v;
 }
 $("negSegmento").addEventListener("change", () => {

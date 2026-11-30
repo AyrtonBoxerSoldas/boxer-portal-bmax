@@ -14,8 +14,7 @@ const FAIXA_ATE = "Até R$ 25 mil", FAIXA_ACIMA = "Acima de R$ 25 mil", FAIXA_NA
 function normalizarFaixaValor(segmento, faixa) {
     if (segmento === "Laser" || segmento === "Robo") return FAIXA_NAO_SE_APLICA;
     if (segmento === "Máquinas") {
-        if (![FAIXA_ATE, FAIXA_ACIMA].includes(faixa)) throw new Error("Informe a Faixa de valor da máquina (até ou acima de R$ 25 mil).");
-        return faixa;
+        return [FAIXA_ATE, FAIXA_ACIMA].includes(faixa) ? faixa : null;   // opcional: sem faixa, o agente PCI estima pelo modelo/tabela de preços
     }
     return [FAIXA_ATE, FAIXA_ACIMA, FAIXA_NAO_SE_APLICA].includes(faixa) ? faixa : null;
 }

@@ -37,3 +37,9 @@ describe("Agente PCI: plano de gravação (etapa 2, puro)", () => {
         expect(m.para).toEqual(["andre.coelho@boxersoldas.com.br", "lucas.landriny@boxersoldas.com.br", "marketing@boxersoldas.com.br"]);
     });
 });
+
+describe("Agente PCI: nunca grava 12A/12B", () => {
+    test("card que já está em 12A/12B não é tocado", () => { expect(A.montarPlano(base({ pci: "PCI 12B" }), opcoes).acao).toBe("ignorar"); expect(A.montarPlano(base({ pci: "PCI 12A" }), opcoes).acao).toBe("ignorar"); });
+    test("sugestão 12A/12B do motor vira aviso, não gravação", () => { expect(A.montarPlano(base({}, { pci: "PCI 12B" }), { ...opcoes, pci: [...opcoes.pci, "PCI 12B"] }).acao).toBe("avisar"); });
+    test("PCI 12 puro é gravado normalmente", () => { expect(A.montarPlano(base({}, { pci: "PCI 12" }), opcoes).acao).toBe("gravar"); });
+});

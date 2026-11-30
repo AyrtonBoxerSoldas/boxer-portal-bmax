@@ -26,6 +26,8 @@ function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30" } = {}) {
     const c = analise.card, r = analise.resultado || {};
     const base = { cardId: c.id, titulo: c.titulo, link: linkDoCard(c.id), campos: [], etiqueta: null, comentario: null, aviso: null, responsavelSugerido: null, desfazer: [] };
     if (c.fase !== "Lead") return { ...base, acao: "ignorar", motivo: `fase "${c.fase}" (o agente só atua na fase Lead)` };
+    // 12A/12B só nascem do fluxo da revenda (Portal); o agente nunca grava nem sobrescreve esses valores
+    if (/12s*[ab]/i.test(String(c.pci || ""))) return { ...base, acao: "ignorar", motivo: `PCI ${c.pci} já definido pelo fluxo da revenda: não é alterado` };
     if (analise.origem && analise.origem.origem === "revenda") return { ...base, acao: "ignorar", motivo: `lead de revenda (${analise.origem.motivo}): não é alterado` };
     if (r.estado === "nao_se_aplica") return { ...base, acao: "ignorar", motivo: r.motivo || "não se aplica" };
     if (r.estado === "erro") return { ...base, acao: "ignorar", motivo: "erro na análise: " + (r.faltando || []).join("; ") };
@@ -43,6 +45,7 @@ function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30" } = {}) {
         };
     }
 
+    if (/12s*[ab]/i.test(String(r.pci || ""))) return { ...base, acao: "avisar", etiqueta: ETIQUETA_INCOMPLETO, campos: [], aviso: { motivos: ["o motor sugeriu 12A/12B, que o agente nunca grava (só PCI 12)"], sugestao: r.pci }, comentario: "🤖 Agente PCI: classificação inesperada (12A/12B); deixei sem alteração para conferência manual." };
     const novo = [];
     const poe = (campo, rotulo, de, para) => { if (para == null) return; if (String(de || "") === String(para) || (campo === "cidade" && semAcento(de) === semAcento(para))) return; novo.push({ campo, rotulo, de: de || null, para }); };
     const avisosCampo = [];

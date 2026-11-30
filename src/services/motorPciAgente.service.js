@@ -60,6 +60,8 @@ function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30" } = {}) {
     if (!rep) avisosCampo.push(`representante "${repNome}" não encontrado nas opções do Pipefy`); else poe("representante", "Representante", c.representante, rep);
     // Segmento (só com produto identificado)
     if (r.segmentoSugerido) { const seg = opcaoDoPipefy(opcoes.segmento, r.segmentoSugerido); if (seg) poe("segmento_de_produto", "Segmento de produto", c.segmento, seg); }
+    // CEP: corrige o que veio torto (sem zero à esquerda, inexistente) e preenche o que faltou, usando o cadastro do CNPJ
+    if (analise.cep && analise.cep.usado && ["corrigido", "invalido", "vazio"].includes(analise.cep.status)) poe("cep", "CEP", c.cep, analise.cep.usado);
     // Localização pelo CNPJ
     const est = opcaoDoEstado(opcoes.estado, analise.geo && analise.geo.uf); if (est) poe("estado", "Estado", c.estado, est);
     if (analise.geo && analise.geo.cidade) poe("cidade", "Cidade", c.cidade, analise.geo.cidade);

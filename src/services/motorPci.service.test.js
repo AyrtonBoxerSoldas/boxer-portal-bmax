@@ -236,3 +236,23 @@ describe("preço final classe 6 (c/ desconto) e segmento sugerido", () => {
         expect(M2.precoFinalClasse6(0, null, 1)).toBeNull();
     });
 });
+
+describe("normalizarCep (campo numérico, qualquer formato)", () => {
+    const n = require("./motorPci.service").normalizarCep;
+    test("formatos válidos", () => {
+        expect(n("01310-100")).toMatchObject({ cep: "01310100", status: "ok" });
+        expect(n(" 01 310 100 ")).toMatchObject({ cep: "01310100", status: "ok" });
+        expect(n(13101000)).toMatchObject({ cep: "13101000", status: "ok" });
+    });
+    test("zero à esquerda perdido pelo campo numérico é recomposto", () => {
+        expect(n("1310100")).toMatchObject({ cep: "01310100", status: "corrigido" });
+        expect(n(1310100)).toMatchObject({ cep: "01310100", status: "corrigido" });
+        expect(n("1310100.0")).toMatchObject({ cep: "01310100", status: "corrigido" });
+        expect(n("1.310.100")).toMatchObject({ cep: "01310100", status: "corrigido" });
+    });
+    test("vazio e inválidos", () => {
+        expect(n("")).toMatchObject({ cep: null, status: "vazio" }); expect(n(null).status).toBe("vazio");
+        expect(n("00000000").status).toBe("invalido"); expect(n("11111111").status).toBe("invalido");
+        expect(n("123").status).toBe("invalido"); expect(n("013101000").status).toBe("invalido"); expect(n("1310100.5").status).toBe("invalido");
+    });
+});

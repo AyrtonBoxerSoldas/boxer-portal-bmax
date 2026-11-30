@@ -211,4 +211,18 @@ function classificar({ produto, valor, origem, geo, revendas, cfg = {} }) {
     };
 }
 
-module.exports = { precoFinalClasse6, haversineKm, revendasNoRaio, produtoDoCard, quantidadeDe, estimarValor, lerValor, valorDaFaixa, responsavelDoCard, RESPONSAVEL_PCI12, decidirPci, classificar, RAIO_KM_PADRAO, PROXIMIDADE_KM, NF_CORTE_PADRAO };
+// CEP digitado no campo NUMÉRICO do card (qualquer formato): "01310-100", "1310100" (o campo numérico come o zero à esquerda), "1310100.0", "01 310 100"...
+// Devolve { cep: "01310100"|null, status: "vazio"|"ok"|"corrigido"|"invalido", motivo }. Não consulta nada na internet (a existência do CEP é checada em motorPciDados).
+function normalizarCep(bruto) {
+    if (bruto == null || String(bruto).trim() === "") return { cep: null, status: "vazio" };
+    let s = String(bruto).trim();
+    if (/^\d+\.0+$/.test(s)) s = s.replace(/\.0+$/, "");                       // 1310100.0 -> 1310100
+    if (/^\d+\.\d*[1-9]\d*$/.test(s) && !/^\d{1,3}(\.\d{3})+$/.test(s)) return { cep: null, status: "invalido", motivo: `CEP "${bruto}" tem casa decimal` };
+    const d = s.replace(/\D/g, "");
+    if (!d || /^(\d)\1+$/.test(d)) return { cep: null, status: "invalido", motivo: `CEP "${bruto}" inválido` };
+    if (d.length === 8) return { cep: d, status: "ok" };
+    if (d.length === 7) return { cep: "0" + d, status: "corrigido", motivo: "faltava o zero à esquerda (campo numérico)" };
+    return { cep: null, status: "invalido", motivo: `CEP "${bruto}" não tem 8 dígitos` };
+}
+
+module.exports = { normalizarCep, precoFinalClasse6, haversineKm, revendasNoRaio, produtoDoCard, quantidadeDe, estimarValor, lerValor, valorDaFaixa, responsavelDoCard, RESPONSAVEL_PCI12, decidirPci, classificar, RAIO_KM_PADRAO, PROXIMIDADE_KM, NF_CORTE_PADRAO };

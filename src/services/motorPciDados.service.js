@@ -69,6 +69,36 @@ async function consultarCnpj(cnpj, ctx) {
     return info;
 }
 
+// O CEP existe? Cidade/UF dele. BrasilAPI v2 e, se falhar, ViaCEP. null = não deu para verificar (APIs fora do ar); { existe: false } = CEP inexistente.
+async function consultarCep(cep, ctx) {
+    const k = "v:" + cep; if (ctx.cache.cep.has(k)) return ctx.cache.cep.get(k);
+    let res = null;
+    try { const j = await getJson(`https://brasilapi.com.br/api/cep/v2/${cep}`, 10000); if (j && j.city) res = { existe: true, cidade: j.city, uf: j.state, rua: j.street || null }; }
+    catch (e) { if (/404/.test(String(e.message))) res = { existe: false }; }
+    if (!res) { try { const j = await getJson(`https://viacep.com.br/ws/${cep}/json/`, 10000); res = j && j.erro ? { existe: false } : (j && j.localidade ? { existe: true, cidade: j.localidade, uf: j.uf, rua: j.logradouro || null } : null); } catch { /* inconclusivo */ } }
+    ctx.cache.cep.set(k, res);
+    return res;
+}
+
+// Decide qual CEP usar: o do card (se existir e bater com a cidade do CNPJ), senão o do cadastro do CNPJ. status: ok | corrigido | invalido | vazio | diverge | nao_verificado
+async function resolverCep({ cepBruto, cnpj }, ctx) {
+    const n = M.normalizarCep(cepBruto);
+    const info = await consultarCnpj(cnpj, ctx);
+    const doCnpj = info && info.cep && info.cep.length === 8 ? info.cep : null;
+    const base = { informado: cepBruto == null ? null : String(cepBruto), cepCnpj: doCnpj, motivo: n.motivo || null };
+    if (n.cep) {
+        const api = await consultarCep(n.cep, ctx);
+        if (!api) return { ...base, status: "nao_verificado", usado: n.cep };                                        // APIs fora do ar: usa o que o card tem, sem afirmar
+        if (api.existe) {
+            const mesmaCidade = !info || !info.cidade || (semAcento(api.cidade) === semAcento(info.cidade) && String(api.uf).toUpperCase() === String(info.uf || api.uf).toUpperCase());
+            if (!mesmaCidade) return { ...base, status: "diverge", usado: doCnpj, cepApi: { cidade: api.cidade, uf: api.uf }, cidadeCnpj: info.cidade };
+            return { ...base, status: n.status, usado: n.cep, cepApi: { cidade: api.cidade, uf: api.uf } };
+        }
+        return { ...base, status: "invalido", usado: doCnpj, motivo: `CEP ${n.cep} não existe` };                    // inexistente: cai no CEP do CNPJ
+    }
+    return { ...base, status: n.status === "vazio" ? "vazio" : "invalido", usado: doCnpj };
+}
+
 // CEP -> coordenadas. Precisa (BrasilAPI CEP v2 com coordenadas) ou aproximada (centro da cidade, Nominatim).
 async function coordenadasDoCep(cep, cidade, uf, ctx) {
     const k = `${so(cep)}|${semAcento(cidade)}|${uf}`;
@@ -89,14 +119,15 @@ async function coordenadasDoCep(cep, cidade, uf, ctx) {
 }
 
 // Onde está o lead: CNPJ -> CEP -> coordenadas, mais município IBGE -> representante e DDD (cobertura). Se o CNPJ não resolver, usa Estado/Cidade do card.
-async function localizar({ cnpj, cidadeCard, ufCard }, ctx) {
+async function localizar({ cnpj, cidadeCard, ufCard, cepUsado = null }, ctx) {
     const info = await consultarCnpj(cnpj, ctx);
     const uf = (info && info.uf) || (String(ufCard || "").match(/\(([A-Z]{2})\)/) || [])[1] || String(ufCard || "").slice(0, 2).toUpperCase();
     const cidade = (info && info.cidade) || cidadeCard || null;
     const cob = (info && info.ibge && ctx.coberturaPorIbge.get(String(info.ibge))) || (cidade && uf ? ctx.coberturaPorCidade.get(`${semAcento(cidade)}|${uf}`) : null) || null;
-    const coords = (info || cidade) ? await coordenadasDoCep(info && info.cep, cidade, uf, ctx) : null;
+    const cepFinal = cepUsado || (info && info.cep) || null;
+    const coords = (info || cidade) ? await coordenadasDoCep(cepFinal, cidade, uf, ctx) : null;
     return {
-        coords: coords ? { lat: coords.lat, lng: coords.lng } : null, precisao: coords ? coords.precisao : null, cep: info ? info.cep : null, cidade, uf, ibge: cob ? String(cob.ibge_codigo) : (info && info.ibge) || null,
+        coords: coords ? { lat: coords.lat, lng: coords.lng } : null, precisao: coords ? coords.precisao : null, cep: cepFinal, cidade, uf, ibge: cob ? String(cob.ibge_codigo) : (info && info.ibge) || null,
         ddd: cob ? cob.ddd : null, repBmax: cob ? (cob.rep_bmax || null) : undefined, fonteCnpj: info ? info.fonte : null, cnpjInfo: info,
     };
 }
@@ -113,7 +144,7 @@ function lerCard(card) {
         id: String(card.id), titulo: card.title || "", fase: card.current_phase && card.current_phase.name, faseId: card.current_phase && card.current_phase.id,
         etiquetas: (card.labels || []).map(l => l.name), criadoEm: card.created_at, cnpj: so(campo("cnpj")),
         pci: campo("perfil_pci"), classe: campo("classe_de_pre_o"), revenda: campo("revenda_loja"), representante: campo("representante"), segmento: campo("segmento_de_produto"),
-        maquina: campo("m_quina_de_interesse"), valorTxt: campo("valor_total"), estado: campo("estado"), cidade: campo("cidade"), responsavel: campo("respons_vel"),
+        maquina: campo("m_quina_de_interesse"), cep: campo("cep"), valorTxt: campo("valor_total"), estado: campo("estado"), cidade: campo("cidade"), responsavel: campo("respons_vel"),
         faixa: campo("faixa_de_valor"), campanha: campo("campanha"), origemLead: campo("origem"), aplicacao: campo("aplica_o"), historico: campo("hist_rico_da_conversa"), oportunidade: campo("oportunidade_comercial"), notas: campo("notas"), interesse: campo("interesse_compra_ou_revenda"), produtosTxt: campo("produtos"), recomendado: campo("produto_recomendado"), investimento: campo("investimento"), fonte: campo("fonte"),
     };
 }
@@ -151,7 +182,8 @@ async function analisarCard(cardJson, ctx, { negociacaoPapel = null, negociacaoR
     // lead que quer virar REVENDA não é lead industrial: o agente não classifica
     const querRevenda = /revenda/i.test(c.interesse || "");
     const orig = origemDoCard({ etiquetas: c.etiquetas, negociacaoPapel, negociacaoRevenda });
-    const geo = c.cnpj.length === 14 ? await localizar({ cnpj: c.cnpj, cidadeCard: c.cidade, ufCard: c.estado }, ctx) : { coords: null, ibge: null, repBmax: undefined };
+    const cepRes = c.cnpj.length === 14 ? await resolverCep({ cepBruto: c.cep, cnpj: c.cnpj }, ctx) : null;
+    const geo = c.cnpj.length === 14 ? await localizar({ cnpj: c.cnpj, cidadeCard: c.cidade, ufCard: c.estado, cepUsado: cepRes && cepRes.usado }, ctx) : { coords: null, ibge: null, repBmax: undefined };
     const r = M.classificar({ produto: prod, valor, origem: orig.origem, geo, revendas: ctx.revendas, cfg: ctx.cfg });
     if (querRevenda) { r.estado = "nao_se_aplica"; r.pci = null; r.codigo = null; r.motivo = 'interesse "revenda": não é lead industrial'; }
     (prod.alertas || []).forEach(a => r.alertas.push(a));
@@ -164,8 +196,9 @@ async function analisarCard(cardJson, ctx, { negociacaoPapel = null, negociacaoR
         const kms = M.revendasNoRaio(geo.coords, ctx.revendas, 999).map(x => x.km);
         if (kms.some(k => Math.abs(k - ctx.cfg.raio) <= 10 || k <= M.PROXIMIDADE_KM + 5 && k >= M.PROXIMIDADE_KM - 3)) { r.estado = "duvida"; r.faltando = ["CEP exato do lead (a coordenada é só o centro da cidade e há revenda perto do limite do raio)"]; r.pci = null; r.codigo = null; }
     }
+    if (cepRes && cepRes.status === "diverge" && r.estado === "definido") { r.estado = "duvida"; r.pci = null; r.codigo = null; r.faltando = [...new Set([...(r.faltando || []), `CEP do card (${cepRes.cepApi.cidade}/${cepRes.cepApi.uf}) não bate com a cidade do CNPJ (${cepRes.cidadeCnpj}): confirmar o CEP do lead`])]; }
     if (!c.cnpj || c.cnpj.length !== 14) { r.estado = "duvida"; r.pci = null; r.codigo = null; r.faltando = [...new Set([...(r.faltando || []), "CNPJ válido no card"])]; }
-    return { card: c, produto: prod, valor, valorFonte, origem: orig, geo: { cep: geo.cep, cidade: geo.cidade, uf: geo.uf, ibge: geo.ibge, ddd: geo.ddd, precisao: geo.precisao, fonteCnpj: geo.fonteCnpj }, responsavel: M.responsavelDoCard({ codigo: r.codigo, area }), tecnicoAplicacao: area ? area.tecnicoAplicacao : null, resultado: r };
+    return { card: c, cep: cepRes, produto: prod, valor, valorFonte, origem: orig, geo: { cep: geo.cep, cidade: geo.cidade, uf: geo.uf, ibge: geo.ibge, ddd: geo.ddd, precisao: geo.precisao, fonteCnpj: geo.fonteCnpj }, responsavel: M.responsavelDoCard({ codigo: r.codigo, area }), tecnicoAplicacao: area ? area.tecnicoAplicacao : null, resultado: r };
 }
 
-module.exports = { precosFinais, areaDoMunicipio, carregarContexto, consultarCnpj, coordenadasDoCep, localizar, vendedorPorDdd, lerCard, origemDoCard, analisarCard };
+module.exports = { consultarCep, resolverCep, precosFinais, areaDoMunicipio, carregarContexto, consultarCnpj, coordenadasDoCep, localizar, vendedorPorDdd, lerCard, origemDoCard, analisarCard };

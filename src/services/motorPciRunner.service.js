@@ -12,7 +12,7 @@ const A = require("./motorPciAgente.service");
 
 const MODOS = ["desligado", "simulacao", "gravar"];
 const LIMITE_POR_RODADA = 20;
-const CAMPOS_GRAVAVEIS = new Set(["perfil_pci", "revenda_loja", "representante", "segmento_de_produto", "estado", "cidade", "classe_de_pre_o"]);
+const CAMPOS_GRAVAVEIS = new Set(["perfil_pci", "revenda_loja", "representante", "segmento_de_produto", "estado", "cidade", "classe_de_pre_o", "cep"]);
 
 function modoAtual(env = process.env) { const m = String(env.AGENTE_PCI_MODO || "desligado").trim().toLowerCase(); return MODOS.includes(m) ? m : "desligado"; }
 

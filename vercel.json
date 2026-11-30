@@ -115,7 +115,7 @@
     },
     {
       "path": "/api/cron/agente-pci-resumo",
-      "schedule": "0 21 * * *"
+      "schedule": "0 9 * * *"
     },
     {
       "path": "/api/cron/despachante",

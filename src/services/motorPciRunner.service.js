@@ -154,10 +154,10 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
     }
     let email = null;
     const mail = A.montarEmailAviso(planos.filter(p => !p.semNovidade), { dataBr: new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) });
-    if (mail && modo === "gravar") { try { await d.enviarEmail(mail.para.join(","), mail.assunto, mail.html); email = "enviado"; } catch (e) { email = "falhou: " + e.message; } }
+    if (mail && modo === "gravar") { try { const ok = await d.enviarEmail(mail.para, mail.assunto, mail.html); email = ok === false ? "falhou (Resend recusou)" : "enviado"; } catch (e) { email = "falhou: " + e.message; } }
     if (modo === "simulacao") {
         const sim = A.montarEmailSimulacao(planos, { dataBr: new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }) });
-        if (sim) { try { await d.enviarEmail(process.env.AGENTE_PCI_EMAIL_SIMULACAO || "andre.coelho@boxersoldas.com.br", sim.assunto, sim.html); email = "simulação enviada só para o André"; } catch (e) { email = "falhou: " + e.message; } }
+        if (sim) { try { const ok = await d.enviarEmail(process.env.AGENTE_PCI_EMAIL_SIMULACAO || "andre.coelho@boxersoldas.com.br", sim.assunto, sim.html); email = ok === false ? "falhou (Resend recusou)" : "simulação enviada só para o André"; } catch (e) { email = "falhou: " + e.message; } }
         else email = null;
     } else if (mail && modo !== "gravar") email = null;
     const cont = a => planos.filter(p => p.acao === a).length;

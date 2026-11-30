@@ -15,7 +15,7 @@ function montaDeps(conf, fase = "Lead") {
         sequelize, motor: { carregarContexto: async () => ({}), analisarCard: async () => analise(conf) },
         pipefyFetch: async (q) => /start_form_fields/.test(q) ? opcoes : /updateCard\(/.test(q) ? (chamadas.mutacoes.push(q), {}) : ({ card: { id: "9", current_phase: { name: fase }, labels: [{ id: "1", name: "RD: Indústria" }] } }),
         updateCardField: async (id, campo, v) => { chamadas.campos.push([campo, v]); }, createComment: async (id, t) => { chamadas.comentarios.push(t); },
-        registrar: async r => { chamadas.regs.push(r); }, enviarEmail: async (...a) => { chamadas.emails.push(a); },
+        registrar: async r => { chamadas.regs.push(r); }, enviarEmail: async (...a) => { chamadas.emails.push(a); return true; },
     };
     return { deps, chamadas };
 }

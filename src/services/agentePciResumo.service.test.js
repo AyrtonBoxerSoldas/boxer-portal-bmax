@@ -21,9 +21,10 @@ describe("Resumo diário do Agente PCI", () => {
     test("sem atividade não gera e-mail", () => { expect(S.montarEmailResumo([])).toBeNull(); });
     test("só envia se houver atividade", async () => {
         const enviados = [];
+        process.env.AGENTE_PCI_EMAIL_RESUMO = "";
         const sequelize = { query: async () => linhas };
         const r = await S.enviarResumoDiario({ sequelize, enviarEmail: async (...a) => enviados.push(a) });
-        expect(r.enviado).toBe(true); expect(enviados[0][0]).toBe("andre.coelho@boxersoldas.com.br");
+        expect(r.enviado).toBe(true); expect(enviados[0][0]).toEqual(["andre.coelho@boxersoldas.com.br", "marketing@boxersoldas.com.br", "lucas.landriny@boxersoldas.com.br"]);
         expect((await S.enviarResumoDiario({ sequelize: { query: async () => [] }, enviarEmail: async () => { throw new Error("não deveria"); } })).enviado).toBe(false);
     });
 });

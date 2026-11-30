@@ -1,7 +1,8 @@
-// RESUMO DIÁRIO DO AGENTE PCI: um e-mail por dia (18h de Brasília) com tudo que o agente fez nos cards da fase Lead — o que ALTEROU, o que INSERIU, o que ficou
+// RESUMO DIÁRIO DO AGENTE PCI: um e-mail por dia (06h de Brasília, junto da rodada da manhã do auditor; resume o DIA ANTERIOR) com tudo que o agente fez nos cards da fase Lead — o que ALTEROU, o que INSERIU, o que ficou
 // EM DÚVIDA por falta de informação, o que uma pessoa já resolveu e as falhas. A fonte é a tabela AuditLogs (actions agente_pci_*), que guarda o antes/depois de cada campo.
 // Sem atividade no dia, não envia nada.
 
+const DESTINATARIOS_RESUMO = ["andre.coelho@boxersoldas.com.br", "marketing@boxersoldas.com.br", "lucas.landriny@boxersoldas.com.br"];
 const esc = s => String(s == null ? "" : s).replace(/[&<>]/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[m]));
 const link = id => `https://app.pipefy.com/open-cards/${id}`;
 const meta = m => (typeof m === "string" ? JSON.parse(m) : m) || {};
@@ -46,7 +47,7 @@ function montarEmailResumo(linhas, { dataBr = "", limiteDia = 50 } = {}) {
     const kpi = (n, t) => `<td style="padding:10px 14px;background:#f3f4f6;border-radius:6px;text-align:center"><div style="font-size:22px;font-weight:bold">${n}</div><div style="font-size:12px;color:#4b5563">${t}</div></td><td style="width:8px"></td>`;
     const cardsTratados = r.gravados.length + r.duvidas.length + r.resolvidosManual.length;
     const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111827;max-width:900px">
-<p>Resumo do dia do <b>Agente PCI</b>${dataBr ? " — " + dataBr : ""}. Ele só atua em cards da fase <b>Lead</b>, e só nos campos: PCI, Revenda/Loja, Representante, Segmento, CEP, Estado, Cidade, Classe de preço, Responsável, etiqueta ⚠ Incompleto e comentário.</p>
+<p>Resumo do <b>Agente PCI</b> — dia${dataBr ? " — " + dataBr : ""}. Ele só atua em cards da fase <b>Lead</b>, e só nos campos: PCI, Revenda/Loja, Representante, Segmento, CEP, Estado, Cidade, Classe de preço, Responsável, etiqueta ⚠ Incompleto e comentário.</p>
 <table style="border-collapse:separate;margin-bottom:16px"><tr>${kpi(r.gravados.length, "cards classificados")}${kpi(r.duvidas.length, "em dúvida (PCI em branco)")}${kpi(r.resolvidosManual.length, "resolvidos à mão")}${kpi(r.falhas.length, "falhas de gravação")}${kpi(`${cardsTratados}/${limiteDia}`, "limite diário usado")}</tr></table>
 ${r.gravados.length ? `<h3>Classificados — o que foi inserido (campo estava vazio)</h3>${inseridos.length ? tabela(["Card", "Campo", "Valor inserido"], inseridos.map(linhaCampo).join("")) : "<p>Nada foi inserido em campo vazio.</p>"}
 <h3>Classificados — o que foi alterado (campo já tinha valor)</h3>${alterados.length ? tabela(["Card", "Campo", "Antes → Depois"], alterados.map(linhaCampo).join("")) : "<p>Nenhum valor existente foi alterado.</p>"}` : ""}
@@ -63,11 +64,12 @@ ${r.ignorados.length ? `<h3>Não alterados (${r.ignorados.length})</h3>${tabela(
 
 async function enviarResumoDiario({ sequelize, enviarEmail, agora = new Date() } = {}) {
     const { QueryTypes } = require("sequelize");
-    const linhas = await sequelize.query(`SELECT action, entity_id, status, metadata, "createdAt" FROM "AuditLogs" WHERE action LIKE 'agente\\_pci\\_%' ESCAPE '\\' AND action <> 'agente_pci_desfez' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = (:agora::timestamptz AT TIME ZONE 'America/Sao_Paulo')::date ORDER BY "createdAt"`, { replacements: { agora: agora.toISOString() }, type: QueryTypes.SELECT });
-    const mail = montarEmailResumo(linhas, { dataBr: agora.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }), limiteDia: Number(process.env.AGENTE_PCI_LIMITE_DIA) || 50 });
-    if (!mail) return { enviado: false, motivo: "sem atividade hoje" };
-    await enviarEmail(process.env.AGENTE_PCI_EMAIL_RESUMO || "andre.coelho@boxersoldas.com.br", mail.assunto, mail.html);
-    return { enviado: true, ...mail.contagem };
+    const linhas = await sequelize.query(`SELECT action, entity_id, status, metadata, "createdAt" FROM "AuditLogs" WHERE action LIKE 'agente\\_pci\\_%' ESCAPE '\\' AND action <> 'agente_pci_desfez' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = ((:agora::timestamptz AT TIME ZONE 'America/Sao_Paulo') - interval '1 day')::date ORDER BY "createdAt"`, { replacements: { agora: agora.toISOString() }, type: QueryTypes.SELECT });
+    const mail = montarEmailResumo(linhas, { dataBr: new Date(agora.getTime() - 86400000).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }), limiteDia: Number(process.env.AGENTE_PCI_LIMITE_DIA) || 50 });
+    if (!mail) return { enviado: false, motivo: "sem atividade no dia anterior" };
+    const para = (process.env.AGENTE_PCI_EMAIL_RESUMO ? process.env.AGENTE_PCI_EMAIL_RESUMO.split(",").map(s => s.trim()).filter(Boolean) : DESTINATARIOS_RESUMO);
+    const ok = await enviarEmail(para, mail.assunto, mail.html);
+    return { enviado: ok !== false, para, ...mail.contagem };
 }
 
-module.exports = { resumir, montarEmailResumo, enviarResumoDiario };
+module.exports = { DESTINATARIOS_RESUMO, resumir, montarEmailResumo, enviarResumoDiario };

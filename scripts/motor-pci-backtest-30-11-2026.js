@@ -19,9 +19,9 @@ const PAUSA = ms => new Promise(r => setTimeout(r, ms));
   const campo = id => `NULLIF(btrim(jsonb_path_query_first(card, '$.fields[*] ? (@.field.id == "${id}").value') #>> '{}', '[]" '), '')`;
   const base = `FROM bmax_pipefy_cache_cards WHERE pipe = 'CRM BOXER SOLDAS' AND length(regexp_replace(COALESCE(${campo("cnpj")}, ''), '\\D', '', 'g')) = 14`;
   // A) cards já trabalhados (fora da etapa Lead), com PCI de 1 a 12, da Indústria, desde maio: o "gabarito" que as pessoas deixaram
-  const A = await q(`SELECT card ${base} AND card->'current_phase'->>'name' <> 'Lead' AND card->'labels' @> '[{"name":"RD: Indústria"}]'::jsonb AND ${campo("perfil_pci")} ~ '^PCI (1|2|3|4|5|6|7|8|9|10|11|12)[ab]?$' AND (card->>'created_at')::timestamptz >= '2026-05-01' ORDER BY random() LIMIT 45`);
+  const A = await q(`SELECT card ${base} AND card->'current_phase'->>'name' <> 'Lead' AND card->'labels' @> '[{"name":"RD: Indústria"}]'::jsonb AND ${campo("perfil_pci")} ~ '^PCI (1|2|3|4|5|6|7|8|9|10|11|12)[ab]?$' AND (card->>'created_at')::timestamptz >= '2026-05-01' ORDER BY md5(card_id) LIMIT 45`);
   // B) cards na etapa Lead que JÁ têm PCI (preenchido pelo SDR-IA ou por pessoa)
-  const B = await q(`SELECT card ${base} AND card->'current_phase'->>'name' = 'Lead' AND ${campo("perfil_pci")} IS NOT NULL ORDER BY random() LIMIT 30`);
+  const B = await q(`SELECT card ${base} AND card->'current_phase'->>'name' = 'Lead' AND ${campo("perfil_pci")} IS NOT NULL ORDER BY md5(card_id) LIMIT 30`);
   // C) cards na etapa Lead SEM PCI, os que o agente teria de atender
   const Cc = await q(`SELECT card ${base} AND card->'current_phase'->>'name' = 'Lead' AND ${campo("perfil_pci")} IS NULL ORDER BY (card->>'created_at') DESC LIMIT 45`);
   const lotes = [["A: já trabalhado (gabarito)", A], ["B: Lead com PCI", B], ["C: Lead sem PCI", Cc]];
@@ -36,13 +36,14 @@ const PAUSA = ms => new Promise(r => setTimeout(r, ms));
     for (const { card } of lista) {
       const cnpj = String((card.fields.find(f => f.field.id === "cnpj") || {}).value || "").replace(/\D/g, "");
       let a;
-      try { const neg = papeis.get(cnpj) || {}; a = await D.analisarCard(card, ctx, { negociacaoPapel: neg.papel || null, negociacaoRevenda: neg.revenda || null }); } catch (e) { a = { erro: e.message, card: D.lerCard(card), resultado: { estado: "erro", faltando: [e.message] }, produto: {}, origem: {}, geo: {} }; }
+      try { const neg = papeis.get(cnpj) || {}; const ctxCard = { ...ctx, revendas: ctx.revendas.filter(r => !r.criado_em || String(r.criado_em).slice(0, 10) <= String(card.created_at).slice(0, 10)) }; a = await D.analisarCard(card, ctxCard, { negociacaoPapel: neg.papel || null, negociacaoRevenda: neg.revenda || null }); } catch (e) { a = { erro: e.message, card: D.lerCard(card), resultado: { estado: "erro", faltando: [e.message] }, produto: {}, origem: {}, geo: {} }; }
       const c = a.card, r = a.resultado;
       const atual = codigoPci(c.pci), sug = r.codigo ? { codigo: r.codigo } : null;
       let veredito;
       if (r.estado === "nao_se_aplica") veredito = "fora do alcance (lead de revenda)";
       else if (r.estado === "duvida") veredito = "dúvida (PCI vazio + aviso)";
       else if (r.estado === "erro") veredito = "erro";
+      else if (r.confianca === "baixa") veredito = "SUGESTÃO de baixa confiança (não gravaria; avisa)";
       else if (!atual) veredito = "PREENCHERIA (card sem PCI)";
       else veredito = atual.codigo === sug.codigo ? "IGUAL ao card" : "DIFERENTE do card";
       const revSug = r.revenda ? r.revenda.nome : "Sem revenda";

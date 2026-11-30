@@ -42,3 +42,11 @@ metadata:
 
 **Why:** o André pediu que a regra de responsável ficasse clara na memória, por tipo de usuário e funcionalidade, incluindo o André no PCI 12.
 **How to apply:** ao tocar em responsável de card, ler esta nota; confirmar no código (`responsavel.service.js`, `pci12Tracking.service.js`) antes de afirmar. Não ligar o JSON novo ao robô sem aprovação.
+
+## Motor PCI no servidor: resultados do teste em modo sombra (30/11/2026) e política de confiança
+- Amostra fixa de 120 cards reais (45 já trabalhados, 30 em Lead com PCI, 45 em Lead sem PCI), só com revendas que já existiam na data do card. **Confiança alta/média: 51 iguais de 57 (89%)**. Os 6 diferentes são plausíveis (revenda ou representante cadastrado diferente, CNPJ, campanha x segmento).
+- **Confiança baixa (produto deduzido só do texto livre da aplicação/conversa): onde já havia PCI humano, o motor bateu em 6 de 11 (55%)**: lasers viraram "máquina". Política recomendada: confiança baixa NÃO grava; deixa PCI vazio, põe a etiqueta "⚠ Incompleto" e manda a sugestão por e-mail com link do card.
+- Produto é deduzido nesta ordem: modelo citado, campanha/fonte/origem do lead, segmento do card, texto livre, título. Valor: valor/faixa do card, depois modelo x quantidade pela Tabela de Preços (pv_sp, tabela 2), depois "2 máquinas ou mais = acima de R$ 25 mil; 1 = até".
+- Lead de origem revenda (RD: BMAX, criado por revenda/representante ou pelo ADM em nome de revenda) e lead com interesse "revenda": o agente NÃO altera nada (PCI, revenda, representante, responsável).
+- Responsável: só para cards que chegarem DEPOIS de o agente entrar no ar; os existentes mantêm o responsável atual (decisão do André).
+- Município sem representante na cobertura: usar o representante da revenda escolhida.

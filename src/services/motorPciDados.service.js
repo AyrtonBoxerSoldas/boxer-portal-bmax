@@ -24,7 +24,7 @@ async function paginar(tabela, select, ordem) {
 async function carregarContexto({ forcar = false } = {}) {
     if (_ctx && !forcar && Date.now() - _ctx.ts < 3600000) return _ctx;
     const [revendas, cobertura, vendedores, cfgRows, reps, precos] = await Promise.all([
-        paginar("comercial_revendas_bmax", "id,nome,nome_fantasia,nome_rd,cidade,estado,cep,lat,lng,classe,ativo,grupo,cnpj,rep", "id"),
+        paginar("comercial_revendas_bmax", "id,nome,nome_fantasia,nome_rd,cidade,estado,cep,lat,lng,classe,ativo,grupo,cnpj,rep,criado_em", "id"),
         paginar("comercial_bmax_cobertura", "ibge_codigo,cidade,estado,rep_bmax,ddd,ativo", "ibge_codigo"),
         sbSistemasService("/comercial_bmax_vendedores?select=nome,tipo,ddds,fallback,ativo"),
         sbSistemasService("/comercial_bmax_config?chave=in.(raio_km,nf_threshold,vinculo_dias)&select=chave,valor"),

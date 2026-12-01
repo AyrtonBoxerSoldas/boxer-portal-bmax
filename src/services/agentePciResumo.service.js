@@ -116,10 +116,10 @@ async function enviarAvisosRepresentantes({ linhas, enviarEmail, emails = null, 
 }
 
 // dia: "anterior" (padrão, o resumo das 06h) ou "hoje" (resumo parcial do dia corrente, sob demanda). O aviso aos representantes só vai no resumo das 06h.
-async function enviarResumoDiario({ sequelize, enviarEmail, agora = new Date(), dia = "anterior", para: paraManual = null, emailsReps = null } = {}) {
+async function enviarResumoDiario({ sequelize, enviarEmail, agora = new Date(), dia = "anterior", para: paraManual = null, emailsReps = null, desde = null } = {}) {
     const { QueryTypes } = require("sequelize");
     const ref = dia === "hoje" ? agora : new Date(agora.getTime() - 86400000);
-    const linhas = await sequelize.query(`SELECT action, entity_id, status, metadata, "createdAt" FROM "AuditLogs" WHERE action LIKE 'agente\\_pci\\_%' ESCAPE '\\' AND action <> 'agente_pci_desfez' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = (CAST(:ref AS timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date ORDER BY "createdAt"`, { replacements: { ref: ref.toISOString() }, type: QueryTypes.SELECT });
+    const linhas = await sequelize.query(`SELECT action, entity_id, status, metadata, "createdAt" FROM "AuditLogs" WHERE action LIKE 'agente\\_pci\\_%' ESCAPE '\\' AND action <> 'agente_pci_desfez' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = (CAST(:ref AS timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date AND (CAST(:desde AS timestamptz) IS NULL OR "createdAt" >= CAST(:desde AS timestamptz)) ORDER BY "createdAt"`, { replacements: { ref: ref.toISOString(), desde }, type: QueryTypes.SELECT });
     const dataBr = ref.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
     const mail = montarEmailResumo(linhas, { dataBr: dataBr + (dia === "hoje" ? " (parcial de hoje)" : ""), limiteDia: Number(process.env.AGENTE_PCI_LIMITE_DIA) || 50 });
     let resultado = { enviado: false, motivo: "sem atividade no dia anterior" };

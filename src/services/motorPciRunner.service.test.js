@@ -85,10 +85,10 @@ describe("Agente PCI: reanálise de cards em dúvida", () => {
         deps.pipefyFetch = async (q, v) => /current_phase/.test(q) ? { card: { id: "9", current_phase: { name: "Lead" }, labels: [{ id: "1", name: "RD: Indústria" }, INCOMPLETO] } } : base(q, v);
         return { deps, chamadas };
     }
-    test("alguém preencheu o PCI à mão: não sobrescreve, só tira a etiqueta ⚠ Incompleto", async () => {
+    test("alguém preencheu o PCI à mão: mantém o PCI, completa os demais campos e tira a etiqueta ⚠ Incompleto", async () => {
         const { deps, chamadas } = deps2({ conf: "alta", linha: { aviso: { motivos: ["x"] } }, pciAtual: "PCI 10", etiquetasCard: ["⚠ Incompleto"] });
         await R.rodar({ modo: "gravar", deps });
-        expect(chamadas.campos).toEqual([]); expect(chamadas.mutacoes.length).toBe(1); expect(chamadas.regs[0].action).toBe("agente_pci_resolvido");
+        expect(chamadas.campos.map(c => c[0])).not.toContain("perfil_pci"); expect(chamadas.mutacoes.length).toBe(1); expect(chamadas.regs[0].action).toBe("agente_pci_gravou");
     });
     test("em dúvida pelos mesmos motivos: não repete comentário nem e-mail", async () => {
         const { deps, chamadas } = deps2({ conf: "baixa", linha: { aviso: { motivos: ["classificação sem confiança suficiente"] } } });
@@ -157,7 +157,7 @@ describe("Agente PCI: reanálise de card em dúvida que mantém o PCI antigo", (
         deps.motor.lerCard = () => ({ pci: "PCI 7", etiquetas: ["⚠ Incompleto"] });
         deps.pipefyFetch = async (q, v) => /start_form_fields/.test(q) ? opcoes : /current_phase/.test(q) ? { card: { current_phase: { name: "Lead" }, labels: [{ id: "318218387", name: "⚠ Incompleto" }] } } : (chamadas.mutacoes.push(v), {});
         await R.rodar({ modo: "gravar", deps });
-        expect(chamadas.regs[0].action).toBe("agente_pci_resolvido"); expect(chamadas.campos).toEqual([]);
+        expect(chamadas.regs[0].action).toBe("agente_pci_gravou"); expect(chamadas.campos.map(c => c[0])).not.toContain("perfil_pci");
     });
 });
 
@@ -193,5 +193,32 @@ describe("Agente PCI: teto do dia", () => {
         expect(R.tetoDoDia(env, new Date("2026-12-02T03:00:01Z"))).toBe(50);
         expect(R.tetoDoDia({}, new Date())).toBe(50);
         expect(R.tetoDoDia({ AGENTE_PCI_LIMITE_DIA: "80" }, new Date())).toBe(80);
+    });
+});
+
+describe("Agente PCI: card em dúvida que alguém mexeu (PCI à mão) — completa os demais campos", () => {
+    function deps3({ conf = "baixa", estadoRes = "definido", atualPci = "PCI 7", etiquetasCard = ["⚠ Incompleto"] }) {
+        const { deps, chamadas } = montaDeps(conf);
+        deps.sequelize.query = jest.fn(async (sql) => /LATERAL/.test(sql) ? [{ card: { id: "9", title: "Cliente Y", fields: [{ field: { id: "cnpj" }, value: "11222333000181" }] }, ult_acao: "agente_pci_avisou", ult_status: "success", ult_meta: { aviso: { motivos: ["x"], pciAtual: null } } }] : []);
+        deps.motor.lerCard = () => ({ pci: atualPci, etiquetas: etiquetasCard });
+        const ana = deps.motor.analisarCard;
+        deps.motor.analisarCard = async (...a) => { const r = await ana(...a); r.card.pci = atualPci; r.resultado.estado = estadoRes; return r; };
+        const base = deps.pipefyFetch;
+        deps.pipefyFetch = async (q, v) => /current_phase/.test(q) ? { card: { id: "9", current_phase: { name: "Lead" }, labels: [{ id: "318218387", name: "⚠ Incompleto" }] } } : base(q, v);
+        return { deps, chamadas };
+    }
+    test("PCI preenchido à mão é MANTIDO; revenda, representante e demais campos são completados; etiqueta sai; comentário explica", async () => {
+        const { deps, chamadas } = deps3({});
+        await R.rodar({ modo: "gravar", deps });
+        const campos = chamadas.campos.map(c => c[0]);
+        expect(campos).not.toContain("perfil_pci"); expect(campos).toEqual(expect.arrayContaining(["revenda_loja", "representante"]));
+        expect(chamadas.comentarios[0]).toContain("PCI foi preenchido manualmente (PCI 7)"); expect(chamadas.comentarios[0]).toContain("completei os demais campos");
+        expect(chamadas.mutacoes.length).toBe(1);   // tira a etiqueta ⚠ Incompleto
+        expect(chamadas.regs[0].action).toBe("agente_pci_gravou");
+    });
+    test("se ainda falta dado para completar, só tira a etiqueta (como antes)", async () => {
+        const { deps, chamadas } = deps3({ estadoRes: "duvida" });
+        await R.rodar({ modo: "gravar", deps });
+        expect(chamadas.campos).toEqual([]); expect(chamadas.regs[0].action).toBe("agente_pci_resolvido");
     });
 });

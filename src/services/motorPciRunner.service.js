@@ -152,14 +152,16 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
             const metaAnt = typeof ultMeta === "string" ? JSON.parse(ultMeta) : (ultMeta || {});
             const tentativas = tentativaAnterior ? (Number(metaAnt.tentativas) || 1) + 1 : 1;
             // reanálise: se uma pessoa já preencheu o PCI depois do aviso, respeita o que ela fez (não sobrescreve) e só tira a etiqueta ⚠ Incompleto
+            let pciManual = null, resolvidoManual = null;
             if (reanalise) {
                 const atual = d.motor.lerCard(card);
                 // "preenchido à mão" = o PCI de hoje é DIFERENTE do que o card tinha quando o agente avisou (como o agente não apaga PCI, card em dúvida pode ter PCI desde o início)
                 const pciAoAvisar = (metaAnt.aviso && metaAnt.aviso.pciAtual) || ((metaAnt.campos || []).find(c => c.campo === "perfil_pci") || {}).de || null;
                 if (atual.pci && atual.pci !== pciAoAvisar) {
-                    const plano = { cardId: String(card.id), titulo: card.title, link: A.linkDoCard(card.id), acao: "resolvido_manual", campos: [], removerEtiqueta: atual.etiquetas.includes(A.ETIQUETA_INCOMPLETO.name), comentario: "🤖 Agente PCI: vi que o PCI foi preenchido manualmente, então tirei a etiqueta ⚠ Incompleto e não alterei mais nada." };
-                    if (modo === "gravar") { const g = plano.removerEtiqueta ? await gravarPlano(plano, d) : { gravou: false }; await d.registrar({ action: "agente_pci_resolvido", entityId: plano.cardId, status: "success", metadata: { titulo: plano.titulo, falhas: g.falhas || [] } }); }
-                    planos.push(plano); continue;
+                    // Alguém preencheu o PCI à mão: o agente MANTÉM esse PCI, mas ainda revisa o card e completa os demais campos (revenda, representante, CEP…).
+                    // Se não der para completar (continua faltando dado), só tira a etiqueta ⚠ Incompleto, como antes.
+                    pciManual = atual.pci;
+                    resolvidoManual = { cardId: String(card.id), titulo: card.title, link: A.linkDoCard(card.id), acao: "resolvido_manual", campos: [], removerEtiqueta: atual.etiquetas.includes(A.ETIQUETA_INCOMPLETO.name), comentario: "🤖 Agente PCI: vi que o PCI foi preenchido manualmente, então tirei a etiqueta ⚠ Incompleto e não alterei mais nada." };
                 }
             }
             const cnpj = String((card.fields.find(f => f.field.id === "cnpj") || {}).value || "").replace(/\D/g, "");
@@ -168,7 +170,16 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
             const nasceuDaNeg = !!(neg.em && Math.abs(new Date(card.created_at) - new Date(neg.em)) <= 3 * 86400000);
             const blindagem = await d.blindagem(d.sequelize, cnpj, card.id);
             const a = await d.motor.analisarCard(card, ctx, { negociacaoPapel: nasceuDaNeg ? (neg.papel || null) : null, negociacaoRevenda: nasceuDaNeg ? (neg.revenda || null) : null, blindagem });
-            const plano = A.montarPlano(a, opcoes, { goLive: process.env.AGENTE_PCI_GO_LIVE || "2026-11-30" });
+            const plano = A.montarPlano(a, opcoes, { goLive: process.env.AGENTE_PCI_GO_LIVE || "2026-11-30", preservarPci: !!pciManual });
+            if (pciManual) {
+                if (plano.acao === "gravar") {
+                    plano.pciManual = pciManual; plano.removerEtiqueta = resolvidoManual.removerEtiqueta;
+                    plano.comentario = "🤖 Agente PCI: vi que o PCI foi preenchido manualmente (" + pciManual + ") e o mantive. Revisei o card e completei os demais campos:\n" + (plano.comentario || "").split("\n").slice(1).join("\n");
+                } else {
+                    if (modo === "gravar") { const g = resolvidoManual.removerEtiqueta ? await gravarPlano(resolvidoManual, d) : { gravou: false }; await d.registrar({ action: "agente_pci_resolvido", entityId: resolvidoManual.cardId, status: "success", metadata: { titulo: resolvidoManual.titulo, falhas: g.falhas || [] } }); }
+                    planos.push(resolvidoManual); continue;
+                }
+            }
             if (reanalise) {
                 plano.reanalise = true;
                 // continua em dúvida pelos MESMOS motivos: não repete comentário nem e-mail (só renova o registro para esperar a próxima mudança do card)
@@ -177,7 +188,7 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
                     if (modo === "gravar") await d.registrar({ action: "agente_pci_avisou", entityId: plano.cardId, status: "success", metadata: { ...metaAnt, reanalisadoSemMudanca: true } });
                     planos.push(plano); continue;
                 }
-                if (plano.acao === "gravar") { plano.removerEtiqueta = true; plano.comentario = "🤖 Agente PCI: reanalisei este lead depois da atualização do card e agora consegui classificar.\n" + (plano.comentario || "").split("\n").slice(1).join("\n"); }
+                if (plano.acao === "gravar" && !pciManual) { plano.removerEtiqueta = true; plano.comentario = "🤖 Agente PCI: reanalisei este lead depois da atualização do card e agora consegui classificar.\n" + (plano.comentario || "").split("\n").slice(1).join("\n"); }
             }
             if (modo === "gravar") {
                 // já blindado antes e continua blindado (revisão geral): não repete comentário

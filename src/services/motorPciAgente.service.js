@@ -27,7 +27,8 @@ function opcaoDoEstado(opcoes, uf) { return Array.isArray(opcoes) && uf ? opcoes
 
 // analise = retorno de analisarCard; opcoes = { pci:[], revenda:[], representante:[], estado:[], segmento:[] } (opções reais do Pipefy);
 // goLive = "AAAA-MM-DD" a partir de quando o Responsável também é definido.
-function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30" } = {}) {
+// preservarPci: alguém preencheu o PCI à mão (reanálise de card em dúvida): o PCI do card é MANTIDO e o agente só completa os demais campos.
+function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30", preservarPci = false } = {}) {
     const c = analise.card, r = analise.resultado || {};
     const base = { cardId: c.id, titulo: c.titulo, link: linkDoCard(c.id), campos: [], etiqueta: null, comentario: null, aviso: null, responsavelSugerido: null, desfazer: [] };
     if (c.fase !== "Lead") return { ...base, acao: "ignorar", motivo: `fase "${c.fase}" (o agente só atua na fase Lead)` };
@@ -57,7 +58,8 @@ function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30" } = {}) {
     if (r.estado === "nao_se_aplica") return { ...base, acao: "ignorar", motivo: r.motivo || "não se aplica" };
     if (r.estado === "erro") return { ...base, acao: "ignorar", motivo: "erro na análise: " + (r.faltando || []).join("; ") };
 
-    const duvida = r.estado === "duvida" || r.confianca === "baixa" || r.estado !== "definido";
+    // com PCI preenchido à mão, a confiança baixa na classificação do PCI deixa de importar (o PCI é da pessoa); só falta de dado (estado diferente de definido) mantém a dúvida
+    const duvida = r.estado === "duvida" || (!preservarPci && r.confianca === "baixa") || r.estado !== "definido";
     if (duvida) {
         const motivos = [...(r.faltando || []), ...(r.alertas || [])];
         return {
@@ -77,11 +79,11 @@ function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30" } = {}) {
     // PCI: a opção do Pipefy tem o mesmo texto do motor ("PCI 11")
     const pci = opcaoDoPipefy(opcoes.pci, r.pci); if (r.pci && !pci) avisosCampo.push(`PCI "${r.pci}" não existe nas opções do Pipefy`);
     // POLÍTICA (André, 01/12/2026): PCI que já existe só é trocado quando o agente tem confiança ALTA. Divergência com confiança média = mantém o PCI do card, não altera NADA e avisa.
-    if (c.pci && pci && String(c.pci) !== String(pci) && r.confianca !== "alta") {
+    if (!preservarPci && c.pci && pci && String(c.pci) !== String(pci) && r.confianca !== "alta") {
         return { ...base, acao: "avisar", etiqueta: ETIQUETA_INCOMPLETO, campos: [], aviso: { motivos: [`o PCI do card (${c.pci}) difere da sugestão do agente (${pci}, confiança ${r.confianca || "?"}): mantido, nada foi alterado`], sugestao: `${pci} (confiança ${r.confianca || "?"})`, pciAtual: c.pci },
             comentario: `🤖 Agente PCI: o PCI atual do card (${c.pci}) difere da minha sugestão (${pci}, confiança ${r.confianca || "?"}). Mantive o PCI atual e não alterei nada. Por favor, confira.` };
     }
-    poe("perfil_pci", "PCI", c.pci, pci);
+    if (!preservarPci) poe("perfil_pci", "PCI", c.pci, pci);
     // Revenda / Representante
     const revNome = r.revenda ? r.revenda.nome : "Sem revenda";
     const rev = opcaoDoPipefy(opcoes.revenda, revNome) || (opcoes.revenda || []).find(o => semAcento(o).includes(semAcento(revNome)) || semAcento(revNome).includes(semAcento(o)) && semAcento(o).length > 5) || null;

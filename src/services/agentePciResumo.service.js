@@ -31,10 +31,37 @@ function resumir(linhas) {
     return r;
 }
 
-function montarEmailResumo(linhas, { dataBr = "", limiteDia = 50 } = {}) {
+// Cards da fase Lead que o agente NÃO consegue classificar por falta de CNPJ válido (vazio, incompleto ou com dígito verificador errado): precisam de ação manual da equipe de cadastro.
+function cnpjValido(raw) {
+    const d = String(raw || "").replace(/\D/g, "");
+    if (d.length !== 14 || /^(\d)\1+$/.test(d)) return false;
+    const dv = (base, pesos) => { const s = base.split("").reduce((a, n, i) => a + Number(n) * pesos[i], 0); const r = s % 11; return r < 2 ? 0 : 11 - r; };
+    const d1 = dv(d.slice(0, 12), [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+    const d2 = dv(d.slice(0, 12) + d1, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+    return d.endsWith(String(d1) + String(d2));
+}
+
+async function listarLeadsSemCnpj(sequelize, { agora = new Date() } = {}) {
+    const { QueryTypes } = require("sequelize");
+    const rows = await sequelize.query("SELECT card_id::text AS id, card FROM bmax_pipefy_cache_cards WHERE pipe = 'CRM BOXER SOLDAS' AND card->'current_phase'->>'name' = 'Lead' ORDER BY (card->>'created_at') DESC", { type: QueryTypes.SELECT });
+    const campo = (card, id) => { const x = (card.fields || []).find(y => y.field && y.field.id === id); return x && x.value != null ? String(x.value).replace(/^\[\s*"?|"?\s*\]$/g, "").replace(/\\"/g, '"').trim() : ""; };
+    const out = [];
+    for (const { id, card } of rows) {
+        const bruto = campo(card, "cnpj"), d = bruto.replace(/\D/g, "");
+        let problema = null;
+        if (!d) problema = "CNPJ vazio"; else if (d.length !== 14) problema = "CNPJ incompleto (" + d.length + " dígitos)"; else if (!cnpjValido(d)) problema = "CNPJ com dígito verificador errado";
+        if (!problema) continue;
+        out.push({ id, titulo: card.title || id, link: link(id), problema, cnpj: bruto, criadoEm: card.created_at, dias: Math.floor((agora.getTime() - new Date(card.created_at).getTime()) / 86400000),
+            responsavel: campo(card, "respons_vel"), etiquetas: (card.labels || []).map(l => l.name).join(", "), contato: [campo(card, "nome_do_contato"), campo(card, "telefone"), campo(card, "e_mail")].filter(Boolean).join(" · "),
+            origem: [campo(card, "origem"), campo(card, "campanha"), campo(card, "fonte")].filter(Boolean).join(" / "), aplicacao: campo(card, "aplica_o") });
+    }
+    return out;
+}
+
+function montarEmailResumo(linhas, { dataBr = "", limiteDia = 50, semCnpj = [] } = {}) {
     const r = resumir(linhas);
     const atuou = r.gravados.length + r.duvidas.length + r.blindados.length + r.resolvidosManual.length + r.falhas.length;
-    if (!atuou && !r.ignorados.length) return null;
+    if (!atuou && !r.ignorados.length && !semCnpj.length) return null;
     const th = "padding:6px 8px;text-align:left", td = "padding:6px 8px;border-bottom:1px solid #e5e7eb;vertical-align:top";
     const tabela = (cab, linhasHtml) => `<table style="border-collapse:collapse;width:100%;margin-bottom:18px"><tr style="background:#1d327b;color:#fff">${cab.map(c => `<th style="${th}">${c}</th>`).join("")}</tr>${linhasHtml}</table>`;
     const a = (c) => `<a href="${link(c.cardId)}">${esc(c.titulo)}</a>`;
@@ -64,9 +91,10 @@ ${tabela(["Card", "O que falta / por quê", "Sugestão (não aplicada)"], r.duvi
 ${r.blindados.length ? `<h3>Leads blindados pela revenda (${r.blindados.length}): a Boxer não deve atender</h3>${tabela(["Card", "Por que está blindado", "Responsável hoje"], r.blindados.map(b => `<tr><td style="${td}">${a(b)}</td><td style="${td}">${esc((b.blindado && b.blindado.motivo) || "")}${b.blindado && b.blindado.cardId ? ` — <a href="${link(b.blindado.cardId)}">card da revenda</a>` : ""}</td><td style="${td}">${esc(b.responsavelAtual || "—")}</td></tr>`).join(""))}<p style="color:#4b5563">Se o responsável for um vendedor Boxer, vale tirar o card dele. Possível duplicado: juntar ou fechar com a revenda.</p>` : ""}
 ${r.resolvidosManual.length ? `<h3>Cards em dúvida que uma pessoa já resolveu</h3><p>${r.resolvidosManual.map(a).join(" · ")}</p>` : ""}
 ${r.falhas.length ? `<h3>Falhas de gravação</h3>${tabela(["Card", "Campo", "Erro"], r.falhas.map(f => `<tr><td style="${td}">${a(f)}</td><td style="${td}">${esc(f.campo)}</td><td style="${td}">${esc(f.erro)}</td></tr>`).join(""))}` : ""}
+${semCnpj.length ? `<h3>⚠ Ação manual: ${semCnpj.length} card(s) em Lead sem CNPJ válido</h3><p>O agente não consegue classificar estes cards sem o CNPJ. Preencher ou corrigir o CNPJ no Pipefy; no ciclo seguinte o agente classifica.</p>${tabela(["Card", "Problema", "Em Lead há", "Responsável"], semCnpj.map(s => `<tr><td style="${td}"><a href="${s.link}">${esc(s.titulo)}</a></td><td style="${td}">${esc(s.problema)}${s.cnpj ? " (" + esc(s.cnpj) + ")" : ""}</td><td style="${td}">${s.dias} dia(s)</td><td style="${td}">${esc(s.responsavel || "—")}</td></tr>`).join(""))}` : ""}
 ${r.ignorados.length ? `<h3>Não alterados (${r.ignorados.length})</h3>${tabela(["Motivo", "Cards"], [...ignPorMotivo.entries()].map(([m, n]) => `<tr><td style="${td}">${esc(m)}</td><td style="${td}">${n}</td></tr>`).join(""))}` : ""}
 <p style="color:#6b7280;font-size:12px">Tudo que o agente grava fica registrado (antes e depois) na auditoria do Portal e pode ser desfeito card a card.</p></div>`;
-    return { assunto: `Agente PCI — resumo do dia: ${r.gravados.length} classificado(s), ${r.duvidas.length} em dúvida${dataBr ? " — " + dataBr : ""}`, html, contagem: { gravados: r.gravados.length, duvidas: r.duvidas.length, resolvidos: r.resolvidosManual.length, ignorados: r.ignorados.length, falhas: r.falhas.length } };
+    return { assunto: `Agente PCI — resumo do dia: ${r.gravados.length} classificado(s), ${r.duvidas.length} em dúvida${dataBr ? " — " + dataBr : ""}`, html, contagem: { semCnpj: semCnpj.length, gravados: r.gravados.length, duvidas: r.duvidas.length, resolvidos: r.resolvidosManual.length, ignorados: r.ignorados.length, falhas: r.falhas.length } };
 }
 
 // AVISO AO REPRESENTANTE (André, 01/12/2026): um e-mail por representante por dia, no mesmo horário do resumo, com os clientes que tentaram comprar direto da Boxer e foram
@@ -121,7 +149,8 @@ async function enviarResumoDiario({ sequelize, enviarEmail, agora = new Date(), 
     const ref = dia === "hoje" ? agora : new Date(agora.getTime() - 86400000);
     const linhas = await sequelize.query(`SELECT action, entity_id, status, metadata, "createdAt" FROM "AuditLogs" WHERE action LIKE 'agente\\_pci\\_%' ESCAPE '\\' AND action <> 'agente_pci_desfez' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = (CAST(:ref AS timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date AND (CAST(:desde AS timestamptz) IS NULL OR "createdAt" >= CAST(:desde AS timestamptz)) ORDER BY "createdAt"`, { replacements: { ref: ref.toISOString(), desde }, type: QueryTypes.SELECT });
     const dataBr = ref.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
-    const mail = montarEmailResumo(linhas, { dataBr: dataBr + (dia === "hoje" ? " (parcial de hoje)" : ""), limiteDia: Number(process.env.AGENTE_PCI_LIMITE_DIA) || 50 });
+    let semCnpj = []; try { semCnpj = await listarLeadsSemCnpj(sequelize, { agora }); } catch (_) { /* a lista é complementar */ }
+    const mail = montarEmailResumo(linhas, { semCnpj, dataBr: dataBr + (dia === "hoje" ? " (parcial de hoje)" : ""), limiteDia: Number(process.env.AGENTE_PCI_LIMITE_DIA) || 50 });
     let resultado = { enviado: false, motivo: "sem atividade no dia anterior" };
     if (mail) {
         const para = paraManual || (process.env.AGENTE_PCI_EMAIL_RESUMO ? process.env.AGENTE_PCI_EMAIL_RESUMO.split(",").map(s => s.trim()).filter(Boolean) : DESTINATARIOS_RESUMO);
@@ -135,4 +164,4 @@ async function enviarResumoDiario({ sequelize, enviarEmail, agora = new Date(), 
     return resultado;
 }
 
-module.exports = { montarEmailRepresentante, enviarAvisosRepresentantes, DESTINATARIOS_RESUMO, resumir, montarEmailResumo, enviarResumoDiario };
+module.exports = { listarLeadsSemCnpj, cnpjValido, montarEmailRepresentante, enviarAvisosRepresentantes, DESTINATARIOS_RESUMO, resumir, montarEmailResumo, enviarResumoDiario };

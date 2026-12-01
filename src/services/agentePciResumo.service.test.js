@@ -53,3 +53,18 @@ describe("Aviso ao representante (leads blindados)", () => {
         expect(hoje.representantes).toBeUndefined();
     });
 });
+
+describe("Leads sem CNPJ válido no resumo", () => {
+    test("cnpjValido confere o dígito verificador", () => {
+        expect(S.cnpjValido("11.222.333/0001-81")).toBe(true);
+        expect(S.cnpjValido("11222333000182")).toBe(false);
+        expect(S.cnpjValido("00000000000000")).toBe(false);
+        expect(S.cnpjValido("123")).toBe(false);
+    });
+    test("lista de ação manual aparece no e-mail mesmo sem atividade do agente, com link do card", () => {
+        const semCnpj = [{ id: "1479773618", titulo: "MARCELO CUSTODIO PEREIRA", link: "https://app.pipefy.com/open-cards/1479773618", problema: "CNPJ vazio", cnpj: "", dias: 13, responsavel: "André Coelho" }];
+        const m = S.montarEmailResumo([], { semCnpj });
+        expect(m).not.toBeNull(); expect(m.html).toContain("Ação manual"); expect(m.html).toContain("open-cards/1479773618"); expect(m.html).toContain("CNPJ vazio"); expect(m.contagem.semCnpj).toBe(1);
+    });
+    test("sem atividade e sem cards sem CNPJ: não envia", () => { expect(S.montarEmailResumo([], { semCnpj: [] })).toBeNull(); });
+});

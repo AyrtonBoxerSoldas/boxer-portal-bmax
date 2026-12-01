@@ -28,3 +28,28 @@ describe("Resumo diário do Agente PCI", () => {
         expect((await S.enviarResumoDiario({ sequelize: { query: async () => [] }, enviarEmail: async () => { throw new Error("não deveria"); } })).enviado).toBe(false);
     });
 });
+
+describe("Aviso ao representante (leads blindados)", () => {
+    const linhas = [
+        { action: "agente_pci_blindou", entity_id: "7", metadata: { titulo: "Duplicado SA", lead: { cnpj: "11222333000181", cidade: "Bauru", estado: "SP", contato: "Maria", telefone: "14999990000", aplicacao: "Inox 304 1,5 mm" }, blindado: { revenda: "Mil Máquinas", representante: "Victor VLM", cardId: "500" } } },
+        { action: "agente_pci_blindou", entity_id: "8", metadata: { titulo: "Outro", blindado: { revenda: "X", representante: "Sem Email Rep", cardId: "501" } } },
+        { action: "agente_pci_blindou", entity_id: "9", metadata: { titulo: "Renovado", reanalisadoSemMudanca: true, blindado: { representante: "Victor VLM" } } },
+        { action: "agente_pci_gravou", entity_id: "1", metadata: { titulo: "Normal" } },
+    ];
+    test("um e-mail por representante, só dele, com cliente, pedido e link da revenda; sem e-mail cadastrado vai para a lista", async () => {
+        const enviados = [];
+        const r = await S.enviarAvisosRepresentantes({ linhas, enviarEmail: async (...a) => { enviados.push(a); return true; }, emails: new Map([["victor vlm", "victor@rep.com"]]), dataBr: "01/12/2026" });
+        expect(r).toEqual({ enviados: 1, semEmail: ["Sem Email Rep"] });
+        expect(enviados[0][0]).toEqual(["victor@rep.com"]);
+        expect(enviados[0][2]).toContain("Duplicado SA"); expect(enviados[0][2]).toContain("Mil Máquinas"); expect(enviados[0][2]).toContain("open-cards/500"); expect(enviados[0][2]).toContain("Inox 304");
+        expect(enviados[0][2]).not.toContain("Renovado");
+    });
+    test("resumo diário também dispara os avisos aos representantes (só no resumo das 06h)", async () => {
+        const enviados = [];
+        const sequelize = { query: async () => linhas };
+        const r = await S.enviarResumoDiario({ sequelize, enviarEmail: async (...a) => { enviados.push(a); return true; }, emailsReps: new Map([["victor vlm", "victor@rep.com"]]) });
+        expect(r.representantes.enviados).toBe(1);
+        const hoje = await S.enviarResumoDiario({ sequelize, enviarEmail: async () => true, dia: "hoje", emailsReps: new Map([["victor vlm", "victor@rep.com"]]) });
+        expect(hoje.representantes).toBeUndefined();
+    });
+});

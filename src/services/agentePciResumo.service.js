@@ -69,16 +69,70 @@ ${r.ignorados.length ? `<h3>Não alterados (${r.ignorados.length})</h3>${tabela(
     return { assunto: `Agente PCI — resumo do dia: ${r.gravados.length} classificado(s), ${r.duvidas.length} em dúvida${dataBr ? " — " + dataBr : ""}`, html, contagem: { gravados: r.gravados.length, duvidas: r.duvidas.length, resolvidos: r.resolvidosManual.length, ignorados: r.ignorados.length, falhas: r.falhas.length } };
 }
 
-// dia: "anterior" (padrão, o resumo das 06h) ou "hoje" (resumo parcial do dia corrente, sob demanda). Parâmetros extras: para (lista de destinatários) e ate (data limite não usada).
-async function enviarResumoDiario({ sequelize, enviarEmail, agora = new Date(), dia = "anterior", para: paraManual = null } = {}) {
-    const ref = dia === "hoje" ? agora : new Date(agora.getTime() - 86400000);
-    const { QueryTypes } = require("sequelize");
-    const linhas = await sequelize.query(`SELECT action, entity_id, status, metadata, "createdAt" FROM "AuditLogs" WHERE action LIKE 'agente\\_pci\\_%' ESCAPE '\\' AND action <> 'agente_pci_desfez' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = (CAST(:ref AS timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date ORDER BY "createdAt"`, { replacements: { ref: ref.toISOString() }, type: QueryTypes.SELECT });
-    const mail = montarEmailResumo(linhas, { dataBr: ref.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) + (dia === "hoje" ? " (parcial de hoje)" : ""), limiteDia: Number(process.env.AGENTE_PCI_LIMITE_DIA) || 50 });
-    if (!mail) return { enviado: false, motivo: "sem atividade no dia anterior" };
-    const para = paraManual || (process.env.AGENTE_PCI_EMAIL_RESUMO ? process.env.AGENTE_PCI_EMAIL_RESUMO.split(",").map(s => s.trim()).filter(Boolean) : DESTINATARIOS_RESUMO);
-    const ok = await enviarEmail(para, mail.assunto, mail.html);
-    return { enviado: ok !== false, para, ...mail.contagem };
+// AVISO AO REPRESENTANTE (André, 01/12/2026): um e-mail por representante por dia, no mesmo horário do resumo, com os clientes que tentaram comprar direto da Boxer e foram
+// encaminhados à revenda dele (leads blindados). Só vai para o representante (não para marketing/Lucas; eles veem a seção "Leads blindados" do resumo).
+const semAc = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+
+function montarEmailRepresentante(rep, itens, { dataBr = "" } = {}) {
+    const td = "padding:6px 8px;border-bottom:1px solid #e5e7eb;vertical-align:top";
+    const linhas = itens.map(i => {
+        const l = i.lead || {}, b = i.blindado || {};
+        const det = [l.cnpj && "CNPJ " + l.cnpj, [l.cidade, l.estado].filter(Boolean).join("/"), l.contato, l.telefone, l.email].filter(Boolean).map(esc).join(" · ");
+        const pediu = [l.maquina, l.aplicacao, l.interesse].filter(Boolean).map(x => esc(String(x).slice(0, 220))).join("<br>");
+        return '<tr><td style="' + td + '"><a href="' + link(i.cardId) + '">' + esc(i.titulo) + "</a><br>" + det + '</td><td style="' + td + '">' + (pediu || "—") + '</td><td style="' + td + '">' + esc(b.revenda || "—") + (b.cardId ? ' — <a href="' + link(b.cardId) + '">card da revenda</a>' : "") + "</td></tr>";
+    }).join("");
+    return {
+        assunto: "Lead(s) que tentaram comprar direto da Boxer foram encaminhados à sua revenda" + (dataBr ? " — " + dataBr : ""),
+        html: '<div style="font-family:Arial,sans-serif;font-size:14px;max-width:900px"><p>Olá, ' + esc(rep) + '.</p><p>Os clientes abaixo procuraram a Boxer para comprar direto. Por política comercial a Boxer não vende ao consumidor final: eles já são atendidos por uma revenda BMAX/BPartner e foram <b>encaminhados a ela</b>. Vale acompanhar com a revenda.</p><table style="border-collapse:collapse;width:100%"><tr style="background:#1d327b;color:#fff"><th align="left" style="padding:6px 8px">Cliente</th><th align="left" style="padding:6px 8px">O que pediu</th><th align="left" style="padding:6px 8px">Revenda que atende</th></tr>' + linhas + "</table></div>",
+    };
 }
 
-module.exports = { DESTINATARIOS_RESUMO, resumir, montarEmailResumo, enviarResumoDiario };
+async function emailsDosRepresentantes() {
+    const { sbSistemasService } = require("../config/supabaseSistemas");
+    const rows = await sbSistemasService("/comercial_representantes_bmax?select=nome,email,ativo");
+    return new Map((Array.isArray(rows) ? rows : []).filter(r => r.email && r.ativo !== false).map(r => [semAc(r.nome), r.email]));
+}
+
+async function enviarAvisosRepresentantes({ linhas, enviarEmail, emails = null, dataBr = "" } = {}) {
+    const porRep = new Map();
+    for (const l of linhas) {
+        if (l.action !== "agente_pci_blindou") continue;
+        const m = meta(l.metadata); if (m.reanalisadoSemMudanca) continue;
+        const rep = m.blindado && m.blindado.representante; if (!rep) continue;
+        if (!porRep.has(rep)) porRep.set(rep, []);
+        porRep.get(rep).push({ cardId: l.entity_id, titulo: m.titulo || l.entity_id, lead: m.lead || {}, blindado: m.blindado || {} });
+    }
+    if (!porRep.size) return { enviados: 0, semEmail: [] };
+    const mapa = emails || await emailsDosRepresentantes();
+    let enviados = 0; const semEmail = [];
+    for (const [rep, itens] of porRep) {
+        const para = mapa.get(semAc(rep));
+        if (!para) { semEmail.push(rep); continue; }
+        const mail = montarEmailRepresentante(rep, itens, { dataBr });
+        const ok = await enviarEmail([para], mail.assunto, mail.html);
+        if (ok !== false) enviados++;
+    }
+    return { enviados, semEmail };
+}
+
+// dia: "anterior" (padrão, o resumo das 06h) ou "hoje" (resumo parcial do dia corrente, sob demanda). O aviso aos representantes só vai no resumo das 06h.
+async function enviarResumoDiario({ sequelize, enviarEmail, agora = new Date(), dia = "anterior", para: paraManual = null, emailsReps = null } = {}) {
+    const { QueryTypes } = require("sequelize");
+    const ref = dia === "hoje" ? agora : new Date(agora.getTime() - 86400000);
+    const linhas = await sequelize.query(`SELECT action, entity_id, status, metadata, "createdAt" FROM "AuditLogs" WHERE action LIKE 'agente\\_pci\\_%' ESCAPE '\\' AND action <> 'agente_pci_desfez' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = (CAST(:ref AS timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date ORDER BY "createdAt"`, { replacements: { ref: ref.toISOString() }, type: QueryTypes.SELECT });
+    const dataBr = ref.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
+    const mail = montarEmailResumo(linhas, { dataBr: dataBr + (dia === "hoje" ? " (parcial de hoje)" : ""), limiteDia: Number(process.env.AGENTE_PCI_LIMITE_DIA) || 50 });
+    let resultado = { enviado: false, motivo: "sem atividade no dia anterior" };
+    if (mail) {
+        const para = paraManual || (process.env.AGENTE_PCI_EMAIL_RESUMO ? process.env.AGENTE_PCI_EMAIL_RESUMO.split(",").map(s => s.trim()).filter(Boolean) : DESTINATARIOS_RESUMO);
+        const ok = await enviarEmail(para, mail.assunto, mail.html);
+        resultado = { enviado: ok !== false, para, ...mail.contagem };
+    }
+    if (dia !== "hoje") {
+        try { resultado.representantes = await enviarAvisosRepresentantes({ linhas, enviarEmail, emails: emailsReps, dataBr }); }
+        catch (e) { resultado.representantes = { erro: String(e.message || e).slice(0, 160) }; }
+    }
+    return resultado;
+}
+
+module.exports = { montarEmailRepresentante, enviarAvisosRepresentantes, DESTINATARIOS_RESUMO, resumir, montarEmailResumo, enviarResumoDiario };

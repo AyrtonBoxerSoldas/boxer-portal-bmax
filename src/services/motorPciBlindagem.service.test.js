@@ -43,6 +43,12 @@ describe("plano do lead blindado (v2: Perdidos + Sem PCI + André)", () => {
         expect(p.moverPara).toMatchObject({ id: "343661000" }); expect(p.faseOrigem.id).toBe("343660995");
         expect(p.comentario).toContain("BLINDADO"); expect(p.comentario).toContain("open-cards/500"); expect(p.mensagemCliente).toMatch(/não vende direto ao consumidor/);
     });
+    test("o comentário vem bem preenchido: empresa, CNPJ, contato, máquina, aplicação, link da revenda e mensagem ao cliente", () => {
+        const a = analise({ titulo: "Duplicado SA", cnpj: "11222333000181", cidade: "Bauru", estado: "SP", contato: "Maria", telefone: "14999990000", email: "m@x.com", maquina: "TIG 300", aplicacao: "Inox 304 1,5 mm", interesse: "Compra", oportunidade: "Quer orçamento" });
+        const p = A.montarPlano(a, opcoes);
+        for (const trecho of ["O que o cliente pediu", "Duplicado SA", "11222333000181", "Bauru/SP", "Maria", "TIG 300", "Inox 304", "Quer orçamento", "open-cards/500", "Mensagem sugerida ao cliente"]) expect(p.comentario).toContain(trecho);
+        expect(p.lead).toMatchObject({ cnpj: "11222333000181", contato: "Maria", aplicacao: "Inox 304 1,5 mm" });
+    });
     test("sobrescreve revenda/PCI errados do card (marcação clara) e guarda o valor anterior para desfazer", () => {
         const p = A.montarPlano(analise({ revenda: "Outra", pci: "PCI 10" }), opcoes);
         expect(p.desfazer.find(d => d.campo === "revenda_loja").valorAnterior).toBe("Outra");

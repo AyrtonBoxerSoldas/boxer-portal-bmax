@@ -1,31 +1,30 @@
-// RESUMO DIÁRIO DO AGENTE PCI: um e-mail por dia (06h de Brasília, junto da rodada da manhã do auditor; resume o DIA ANTERIOR) com tudo que o agente fez nos cards da fase Lead — o que ALTEROU, o que INSERIU, o que ficou
-// EM DÚVIDA por falta de informação, o que uma pessoa já resolveu e as falhas. A fonte é a tabela AuditLogs (actions agente_pci_*), que guarda o antes/depois de cada campo.
-// Sem atividade no dia, não envia nada.
+// RESUMO DIÁRIO DO AGENTE PCI: um e-mail por dia (06h de Brasília, junto da rodada da manhã do auditor; resume o DIA ANTERIOR) com tudo que o agente fez nos cards da fase Lead.
+// Formato (André, 01/12/2026): e-mail CURTO, em tabelas (um card por linha, campos marcados ✔ preencheu / ✎ alterou / — não mexeu) + planilha Excel anexa com o detalhe completo
+// (antes e depois de cada campo, dúvidas, blindados, sem CNPJ, ignorados e falhas). A fonte é a tabela AuditLogs (actions agente_pci_*), que guarda o antes/depois de cada campo.
+// Cada card aparece UMA vez (o último registro do dia); tentativa que falhou e foi refeita não vira falha no resumo. Sem atividade e sem pendência manual, não envia nada.
 
 const DESTINATARIOS_RESUMO = ["andre.coelho@boxersoldas.com.br", "marketing@boxersoldas.com.br", "lucas.landriny@boxersoldas.com.br"];
 const esc = s => String(s == null ? "" : s).replace(/[&<>]/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[m]));
 const link = id => `https://app.pipefy.com/open-cards/${id}`;
 const meta = m => (typeof m === "string" ? JSON.parse(m) : m) || {};
 
-// linhas = registros de AuditLogs do dia (action, entity_id, status, metadata, createdAt). Função pura.
+// colunas da matriz "card x campo" (campo do Pipefy -> título)
+const COLUNAS = [["perfil_pci", "PCI"], ["revenda_loja", "Revenda"], ["representante", "Rep."], ["segmento_de_produto", "Segmento"], ["cep", "CEP"], ["cidade", "Cidade"], ["estado", "UF"], ["classe_de_pre_o", "Classe"], ["respons_vel", "Responsável"]];
+
+// linhas = registros de AuditLogs do dia (action, entity_id, status, metadata, createdAt), em ordem cronológica. Função pura.
 function resumir(linhas) {
-    const r = { blindados: [], gravados: [], duvidas: [], resolvidosManual: [], ignorados: [], falhas: [], reanalisados: 0 };
-    for (const l of linhas) {
-        const m = meta(l.metadata); const base = { cardId: l.entity_id, titulo: m.titulo || l.entity_id };
-        if (l.action === "agente_pci_gravou") {
-            r.gravados.push({ ...base, campos: m.campos || [] });
-            (m.falhas || []).forEach(f => r.falhas.push({ ...base, ...f }));
-        } else if (l.action === "agente_pci_avisou") {
-            if (m.reanalisadoSemMudanca) continue;                       // renovação silenciosa: não é novidade
-            r.duvidas.push({ ...base, motivos: (m.aviso && m.aviso.motivos) || [], sugestao: m.aviso && m.aviso.sugestao, pciLimpo: (m.campos || []).some(c => c.campo === "perfil_pci" && c.para == null) });
-            (m.falhas || []).forEach(f => r.falhas.push({ ...base, ...f }));
-        } else if (l.action === "agente_pci_blindou") {
-            if (m.reanalisadoSemMudanca) continue;
-            r.blindados.push({ ...base, blindado: m.blindado || {}, responsavelAtual: m.responsavelAtual || null, campos: m.campos || [] });
-            (m.falhas || []).forEach(f => r.falhas.push({ ...base, ...f }));
-        } else if (l.action === "agente_pci_falhou") {   // gravação que falhou por inteiro (será tentada de novo)
-            (m.falhas || []).forEach(f => r.falhas.push({ ...base, ...f }));
-        } else if (l.action === "agente_pci_resolvido") r.resolvidosManual.push(base);
+    const r = { blindados: [], gravados: [], duvidas: [], resolvidosManual: [], ignorados: [], falhas: [] };
+    // um card = um registro (o último do dia, ignorando as renovações silenciosas)
+    const ultimo = new Map();
+    for (const l of linhas) { if (meta(l.metadata).reanalisadoSemMudanca) continue; ultimo.set(String(l.entity_id), l); }
+    for (const l of ultimo.values()) {
+        const m = meta(l.metadata); const base = { cardId: l.entity_id, titulo: m.titulo || l.entity_id, hora: l.createdAt };
+        const falhasDe = () => (m.falhas || []).forEach(f => r.falhas.push({ ...base, ...f }));
+        if (l.action === "agente_pci_gravou") { r.gravados.push({ ...base, campos: m.campos || [] }); falhasDe(); }
+        else if (l.action === "agente_pci_avisou") { r.duvidas.push({ ...base, motivos: (m.aviso && m.aviso.motivos) || [], sugestao: m.aviso && m.aviso.sugestao, pciAtual: (m.aviso && m.aviso.pciAtual) || null }); falhasDe(); }
+        else if (l.action === "agente_pci_blindou") { r.blindados.push({ ...base, blindado: m.blindado || {}, responsavelAtual: m.responsavelAtual || null, campos: m.campos || [], moveu: !!m.moveu }); falhasDe(); }
+        else if (l.action === "agente_pci_falhou") falhasDe();   // gravação que falhou por inteiro e ainda não foi refeita
+        else if (l.action === "agente_pci_resolvido") r.resolvidosManual.push(base);
         else if (l.action === "agente_pci_ignorou") r.ignorados.push({ ...base, motivo: m.motivo || "" });
     }
     return r;
@@ -58,48 +57,79 @@ async function listarLeadsSemCnpj(sequelize, { agora = new Date() } = {}) {
     return out;
 }
 
-function montarEmailResumo(linhas, { dataBr = "", limiteDia = 50, semCnpj = [] } = {}) {
+const marca = (campos, campo) => { const c = (campos || []).find(x => x.campo === campo); return c ? (c.de ? "alterou" : "preencheu") : null; };
+const hora = d => { try { return new Date(d).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); } catch (_) { return ""; } };
+
+function montarEmailResumo(linhas, { dataBr = "", limiteDia = 50, semCnpj = [], temPlanilha = true } = {}) {
     const r = resumir(linhas);
     const atuou = r.gravados.length + r.duvidas.length + r.blindados.length + r.resolvidosManual.length + r.falhas.length;
     if (!atuou && !r.ignorados.length && !semCnpj.length) return null;
-    const th = "padding:6px 8px;text-align:left", td = "padding:6px 8px;border-bottom:1px solid #e5e7eb;vertical-align:top";
-    const tabela = (cab, linhasHtml) => `<table style="border-collapse:collapse;width:100%;margin-bottom:18px"><tr style="background:#1d327b;color:#fff">${cab.map(c => `<th style="${th}">${c}</th>`).join("")}</tr>${linhasHtml}</table>`;
-    const a = (c) => `<a href="${link(c.cardId)}">${esc(c.titulo)}</a>`;
+    const th = "padding:5px 7px;text-align:left;font-size:12px", td = "padding:5px 7px;border-bottom:1px solid #e5e7eb;vertical-align:top;font-size:12px", tdc = td + ";text-align:center";
+    const tabela = (cab, linhasHtml) => `<table style="border-collapse:collapse;width:100%;margin-bottom:16px"><tr style="background:#1d327b;color:#fff">${cab.map(c => `<th style="${th}">${c}</th>`).join("")}</tr>${linhasHtml}</table>`;
+    const a = c => `<a href="${link(c.cardId)}">${esc(c.titulo)}</a>`;
+    const kpi = (n, t) => `<td style="padding:8px 12px;background:#f3f4f6;border-radius:6px;text-align:center"><div style="font-size:20px;font-weight:bold">${n}</div><div style="font-size:11px;color:#4b5563">${t}</div></td><td style="width:6px"></td>`;
+    const cell = m => m === "preencheu" ? '<span style="color:#15803d;font-weight:bold">✔</span>' : m === "alterou" ? '<span style="color:#b45309;font-weight:bold">✎</span>' : '<span style="color:#9ca3af">—</span>';
+    const cardsTratados = r.gravados.length + r.duvidas.length + r.blindados.length + r.resolvidosManual.length;
+    const curto = (s, n) => { const x = String(s || ""); return x.length > n ? x.slice(0, n - 1) + "…" : x; };
 
-    // alterado = campo que já tinha valor; inserido = campo que estava vazio
-    const alterados = [], inseridos = [];
-    for (const g of r.gravados) for (const c of g.campos) (c.de ? alterados : inseridos).push({ ...g, ...c });
-    const linhaCampo = x => `<tr><td style="${td}">${a(x)}</td><td style="${td}">${esc(x.rotulo)}</td><td style="${td}">${x.de ? esc(x.de) + " → " : ""}<b>${esc(x.para == null ? "(vazio)" : x.para)}</b></td></tr>`;
-
-    // falta de informação: motivos agregados
-    const porMotivo = new Map();
-    for (const d of r.duvidas) for (const m of (d.motivos.length ? d.motivos : ["sem motivo informado"])) porMotivo.set(m, (porMotivo.get(m) || 0) + 1);
-    const motivosOrd = [...porMotivo.entries()].sort((x, y) => y[1] - x[1]);
     const ignPorMotivo = new Map(); for (const i of r.ignorados) { const k = String(i.motivo).replace(/\(.*?\)/g, "").trim() || "outro"; ignPorMotivo.set(k, (ignPorMotivo.get(k) || 0) + 1); }
+    const porMotivo = new Map(); for (const d of r.duvidas) { const k = curto((d.motivos[0] || "sem motivo informado").replace(/".*?"/g, "…"), 80); porMotivo.set(k, (porMotivo.get(k) || 0) + 1); }
 
-    const kpi = (n, t) => `<td style="padding:10px 14px;background:#f3f4f6;border-radius:6px;text-align:center"><div style="font-size:22px;font-weight:bold">${n}</div><div style="font-size:12px;color:#4b5563">${t}</div></td><td style="width:8px"></td>`;
-    const cardsTratados = r.gravados.length + r.duvidas.length + r.resolvidosManual.length;
-    const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111827;max-width:900px">
-<p>Resumo do <b>Agente PCI</b> — dia${dataBr ? " — " + dataBr : ""}. Ele só atua em cards da fase <b>Lead</b>, e só nos campos: PCI, Revenda/Loja, Representante, Segmento, CEP, Estado, Cidade, Classe de preço, Responsável, etiqueta ⚠ Incompleto e comentário.</p>
-<table style="border-collapse:separate;margin-bottom:16px"><tr>${kpi(r.gravados.length, "cards classificados")}${kpi(r.duvidas.length, "em dúvida (PCI em branco)")}${kpi(r.blindados.length, "blindados (revenda)")}${kpi(r.resolvidosManual.length, "resolvidos à mão")}${kpi(r.falhas.length, "falhas de gravação")}${kpi(`${cardsTratados}/${limiteDia}`, "limite diário usado")}</tr></table>
-${r.gravados.length ? `<h3>Classificados — o que foi inserido (campo estava vazio)</h3>${inseridos.length ? tabela(["Card", "Campo", "Valor inserido"], inseridos.map(linhaCampo).join("")) : "<p>Nada foi inserido em campo vazio.</p>"}
-<h3>Classificados — o que foi alterado (campo já tinha valor)</h3>${alterados.length ? tabela(["Card", "Campo", "Antes → Depois"], alterados.map(linhaCampo).join("")) : "<p>Nenhum valor existente foi alterado.</p>"}` : ""}
-${r.duvidas.length ? `<h3>Informação que faltou para classificar (${r.duvidas.length} card(s) em dúvida)</h3>
-${tabela(["Motivo", "Cards"], motivosOrd.map(([m, n]) => `<tr><td style="${td}">${esc(m)}</td><td style="${td}">${n}</td></tr>`).join(""))}
-${tabela(["Card", "O que falta / por quê", "Sugestão (não aplicada)"], r.duvidas.map(d => `<tr><td style="${td}">${a(d)}</td><td style="${td}">${esc(d.motivos.join("; "))}${d.pciLimpo ? "<br><i>PCI antigo foi limpo</i>" : ""}</td><td style="${td}">${esc(d.sugestao || "—")}</td></tr>`).join(""))}
-<p style="color:#4b5563">Cada card em dúvida recebeu a etiqueta ⚠ Incompleto e um comentário. Quando alguém corrigir o card, o agente reanalisa sozinho e tira a etiqueta.</p>` : ""}
-${r.blindados.length ? `<h3>Leads blindados pela revenda (${r.blindados.length}): a Boxer não deve atender</h3>${tabela(["Card", "Por que está blindado", "Responsável hoje"], r.blindados.map(b => `<tr><td style="${td}">${a(b)}</td><td style="${td}">${esc((b.blindado && b.blindado.motivo) || "")}${b.blindado && b.blindado.cardId ? ` — <a href="${link(b.blindado.cardId)}">card da revenda</a>` : ""}</td><td style="${td}">${esc(b.responsavelAtual || "—")}</td></tr>`).join(""))}<p style="color:#4b5563">Se o responsável for um vendedor Boxer, vale tirar o card dele. Possível duplicado: juntar ou fechar com a revenda.</p>` : ""}
-${r.resolvidosManual.length ? `<h3>Cards em dúvida que uma pessoa já resolveu</h3><p>${r.resolvidosManual.map(a).join(" · ")}</p>` : ""}
-${r.falhas.length ? `<h3>Falhas de gravação</h3>${tabela(["Card", "Campo", "Erro"], r.falhas.map(f => `<tr><td style="${td}">${a(f)}</td><td style="${td}">${esc(f.campo)}</td><td style="${td}">${esc(f.erro)}</td></tr>`).join(""))}` : ""}
-${semCnpj.length ? `<h3>⚠ Ação manual: ${semCnpj.length} card(s) em Lead sem CNPJ válido</h3><p>O agente não consegue classificar estes cards sem o CNPJ. Preencher ou corrigir o CNPJ no Pipefy; no ciclo seguinte o agente classifica.</p>${tabela(["Card", "Problema", "Em Lead há", "Responsável"], semCnpj.map(s => `<tr><td style="${td}"><a href="${s.link}">${esc(s.titulo)}</a></td><td style="${td}">${esc(s.problema)}${s.cnpj ? " (" + esc(s.cnpj) + ")" : ""}</td><td style="${td}">${s.dias} dia(s)</td><td style="${td}">${esc(s.responsavel || "—")}</td></tr>`).join(""))}` : ""}
-${r.ignorados.length ? `<h3>Não alterados (${r.ignorados.length})</h3>${tabela(["Motivo", "Cards"], [...ignPorMotivo.entries()].map(([m, n]) => `<tr><td style="${td}">${esc(m)}</td><td style="${td}">${n}</td></tr>`).join(""))}` : ""}
-<p style="color:#6b7280;font-size:12px">Tudo que o agente grava fica registrado (antes e depois) na auditoria do Portal e pode ser desfeito card a card.</p></div>`;
-    return { assunto: `Agente PCI — resumo do dia: ${r.gravados.length} classificado(s), ${r.duvidas.length} em dúvida${dataBr ? " — " + dataBr : ""}`, html, contagem: { semCnpj: semCnpj.length, gravados: r.gravados.length, duvidas: r.duvidas.length, resolvidos: r.resolvidosManual.length, ignorados: r.ignorados.length, falhas: r.falhas.length } };
+    const html = `<div style="font-family:Arial,sans-serif;font-size:13px;color:#111827;max-width:920px">
+<p>Resumo do <b>Agente PCI</b>${dataBr ? " — " + dataBr : ""}. Só atua em cards da fase <b>Lead</b>.${temPlanilha ? " O <b>detalhe completo</b> (antes e depois de cada campo) está na <b>planilha em anexo</b>." : ""}</p>
+<table style="border-collapse:separate;margin-bottom:14px"><tr>${kpi(r.gravados.length, "classificados")}${kpi(r.duvidas.length, "em dúvida")}${kpi(r.blindados.length, "blindados")}${kpi(r.resolvidosManual.length, "resolvidos à mão")}${kpi(r.falhas.length, "falhas")}${kpi(semCnpj.length, "sem CNPJ (ação manual)")}${kpi(`${cardsTratados}/${limiteDia}`, "limite do dia")}</tr></table>
+${r.gravados.length ? `<h3 style="margin:14px 0 4px">Classificados (${r.gravados.length})</h3><p style="margin:0 0 6px;color:#4b5563;font-size:12px"><span style="color:#15803d;font-weight:bold">✔</span> preencheu campo vazio &nbsp; <span style="color:#b45309;font-weight:bold">✎</span> alterou valor que já existia &nbsp; <span style="color:#9ca3af">—</span> não mexeu</p>
+${tabela(["Card", ...COLUNAS.map(c => c[1])], r.gravados.map(g => `<tr><td style="${td}">${a(g)}</td>${COLUNAS.map(([k]) => `<td style="${tdc}">${cell(marca(g.campos, k))}</td>`).join("")}</tr>`).join(""))}` : ""}
+${r.duvidas.length ? `<h3 style="margin:14px 0 4px">Em dúvida — falta informação (${r.duvidas.length})</h3>
+${tabela(["Card", "Motivo", "PCI do card", "Sugestão (não aplicada)"], r.duvidas.map(d => `<tr><td style="${td}">${a(d)}</td><td style="${td}">${esc(curto((d.motivos[0] || "—").replace(/".*?"/g, "…"), 90))}${d.motivos.length > 1 ? " <i>(+" + (d.motivos.length - 1) + ")</i>" : ""}</td><td style="${td}">${esc(d.pciAtual || "—")}</td><td style="${td}">${esc(d.sugestao || "—")}</td></tr>`).join(""))}
+<p style="margin:0 0 14px;color:#4b5563;font-size:12px">Motivos mais comuns: ${[...porMotivo.entries()].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([m, n]) => esc(m) + " (" + n + ")").join("; ")}. Esses cards ficam com a etiqueta ⚠ Incompleto; ao serem corrigidos, o agente reanalisa.</p>` : ""}
+${r.blindados.length ? `<h3 style="margin:14px 0 4px">Blindados pela revenda (${r.blindados.length}) — a Boxer não atende</h3>${tabela(["Card", "Revenda", "Card da revenda", "Responsável antes", "Perdidos"], r.blindados.map(b => `<tr><td style="${td}">${a(b)}</td><td style="${td}">${esc((b.blindado && b.blindado.revenda) || "—")}</td><td style="${td}">${b.blindado && b.blindado.cardId ? `<a href="${link(b.blindado.cardId)}">abrir</a>` : "—"}</td><td style="${td}">${esc(b.responsavelAtual || "—")}</td><td style="${tdc}">${b.moveu ? "Sim" : "Não"}</td></tr>`).join(""))}` : ""}
+${r.resolvidosManual.length ? `<h3 style="margin:14px 0 4px">Resolvidos à mão (${r.resolvidosManual.length})</h3><p style="margin:0 0 14px">${r.resolvidosManual.map(a).join(" · ")}</p>` : ""}
+${r.falhas.length ? `<h3 style="margin:14px 0 4px">Falhas de gravação (${r.falhas.length})</h3>${tabela(["Card", "Campo", "Erro"], r.falhas.slice(0, 15).map(f => `<tr><td style="${td}">${a(f)}</td><td style="${td}">${esc(f.rotulo || f.campo)}</td><td style="${td}">${esc(f.erro)}</td></tr>`).join(""))}${r.falhas.length > 15 ? `<p style="margin:0 0 14px;color:#4b5563;font-size:12px">Mais ${r.falhas.length - 15} na planilha.</p>` : ""}` : ""}
+${semCnpj.length ? `<h3 style="margin:14px 0 4px">⚠ Ação manual: ${semCnpj.length} card(s) em Lead sem CNPJ válido</h3><p style="margin:0 0 6px;color:#4b5563;font-size:12px">O agente não classifica sem o CNPJ. Preencher/corrigir no Pipefy; no ciclo seguinte ele classifica.</p>${tabela(["Card", "Problema", "Em Lead há", "Responsável"], semCnpj.map(s => `<tr><td style="${td}"><a href="${s.link}">${esc(s.titulo)}</a></td><td style="${td}">${esc(s.problema)}</td><td style="${td}">${s.dias} dia(s)</td><td style="${td}">${esc(s.responsavel || "—")}</td></tr>`).join(""))}` : ""}
+${r.ignorados.length ? `<p style="margin:0 0 10px;color:#4b5563;font-size:12px"><b>Não alterados (${r.ignorados.length}):</b> ${[...ignPorMotivo.entries()].map(([m, n]) => esc(m) + " (" + n + ")").join("; ")}.</p>` : ""}
+<p style="color:#6b7280;font-size:11px">Tudo que o agente grava fica registrado (antes e depois) na auditoria do Portal e pode ser desfeito card a card.</p></div>`;
+    return { assunto: `Agente PCI — resumo do dia: ${r.gravados.length} classificado(s), ${r.duvidas.length} em dúvida${r.blindados.length ? ", " + r.blindados.length + " blindado(s)" : ""}${dataBr ? " — " + dataBr : ""}`, html, contagem: { semCnpj: semCnpj.length, gravados: r.gravados.length, duvidas: r.duvidas.length, blindados: r.blindados.length, resolvidos: r.resolvidosManual.length, ignorados: r.ignorados.length, falhas: r.falhas.length } };
+}
+
+// PLANILHA com o detalhe completo (anexo do resumo). Devolve um Buffer .xlsx.
+async function gerarPlanilhaResumo(linhas, { semCnpj = [], dataBr = "" } = {}) {
+    const ExcelJS = require("exceljs");
+    const r = resumir(linhas);
+    const wb = new ExcelJS.Workbook();
+    const aba = (nome, cols, rows, linkCol = null) => {
+        const w = wb.addWorksheet(nome);
+        w.columns = cols.map(([h, wd]) => ({ header: h, width: wd }));
+        rows.forEach(x => { const row = w.addRow(x.map(v => (v && v.hyperlink ? { text: v.text, hyperlink: v.hyperlink } : v))); row.alignment = { vertical: "top", wrapText: true }; row.eachCell(c => { if (c.value && c.value.hyperlink) c.font = { color: { argb: "FF0563C1" }, underline: true }; }); });
+        w.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } }; w.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1D327B" } };
+        w.views = [{ state: "frozen", ySplit: 1 }]; if (rows.length) w.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cols.length } };
+        return w;
+    };
+    const L = id => ({ text: "Abrir card", hyperlink: link(id) });
+    const tipo = c => (c.de ? "Alterou" : "Preencheu");
+    // 1) todas as alterações, campo a campo
+    const alt = [];
+    for (const g of r.gravados) for (const c of g.campos) alt.push([hora(g.hora), g.titulo, L(g.cardId), "Classificou", c.rotulo, tipo(c), c.de || "", c.para == null ? "" : c.para]);
+    for (const b of r.blindados) for (const c of b.campos) alt.push([hora(b.hora), b.titulo, L(b.cardId), "Blindou", c.rotulo, tipo(c), c.de || "", c.para == null ? "" : c.para]);
+    aba("Alterações", [["Hora", 14], ["Card", 40], ["Link", 14], ["Ação", 12], ["Campo", 22], ["Tipo", 12], ["Antes", 32], ["Depois", 36]], alt);
+    // 2) matriz card x campo
+    aba("Cards x campos", [["Card", 40], ["Link", 14], ["Ação", 12], ...COLUNAS.map(c => [c[1], 12])],
+        [...r.gravados.map(g => [g.titulo, L(g.cardId), "Classificou", ...COLUNAS.map(([k]) => ({ preencheu: "Preencheu", alterou: "Alterou" }[marca(g.campos, k)] || "Não"))]),
+         ...r.blindados.map(b => [b.titulo, L(b.cardId), "Blindou", ...COLUNAS.map(([k]) => ({ preencheu: "Preencheu", alterou: "Alterou" }[marca(b.campos, k)] || "Não"))])]);
+    aba("Em dúvida", [["Card", 40], ["Link", 14], ["Motivos", 70], ["PCI do card", 14], ["Sugestão (não aplicada)", 30]], r.duvidas.map(d => [d.titulo, L(d.cardId), d.motivos.join("; "), d.pciAtual || "", d.sugestao || ""]));
+    aba("Blindados", [["Card", 40], ["Link", 14], ["Revenda", 24], ["Representante", 22], ["Card da revenda", 14], ["Motivo", 60], ["Responsável antes", 24], ["Movido para Perdidos", 14]],
+        r.blindados.map(b => [b.titulo, L(b.cardId), (b.blindado || {}).revenda || "", (b.blindado || {}).representante || "", (b.blindado || {}).cardId ? L(b.blindado.cardId) : "", (b.blindado || {}).motivo || "", b.responsavelAtual || "", b.moveu ? "Sim" : "Não"]));
+    aba("Sem CNPJ (ação manual)", [["Card", 40], ["Link", 14], ["Problema", 28], ["CNPJ informado", 20], ["Em Lead há (dias)", 12], ["Responsável", 24], ["Contato", 40], ["Origem", 30], ["CNPJ corrigido (preencher)", 26]],
+        semCnpj.map(s => [s.titulo, { text: "Abrir card", hyperlink: s.link }, s.problema, s.cnpj, s.dias, s.responsavel, s.contato, s.origem, ""]));
+    aba("Resolvidos à mão", [["Card", 40], ["Link", 14]], r.resolvidosManual.map(x => [x.titulo, L(x.cardId)]));
+    aba("Não alterados", [["Card", 40], ["Link", 14], ["Motivo", 70]], r.ignorados.map(x => [x.titulo, L(x.cardId), x.motivo]));
+    aba("Falhas", [["Card", 40], ["Link", 14], ["Campo", 22], ["Erro", 60]], r.falhas.map(f => [f.titulo, L(f.cardId), f.rotulo || f.campo, f.erro]));
+    return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
 // AVISO AO REPRESENTANTE (André, 01/12/2026): um e-mail por representante por dia, no mesmo horário do resumo, com os clientes que tentaram comprar direto da Boxer e foram
-// encaminhados à revenda dele (leads blindados). Só vai para o representante (não para marketing/Lucas; eles veem a seção "Leads blindados" do resumo).
-const semAc = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+// encaminhados à revenda dele (leads blindados). Só vai para o representante (não para marketing/Lucas; eles veem a seção "Blindados" do resumo).
+const semAc = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 
 function montarEmailRepresentante(rep, itens, { dataBr = "" } = {}) {
     const td = "padding:6px 8px;border-bottom:1px solid #e5e7eb;vertical-align:top";
@@ -127,16 +157,16 @@ async function enviarAvisosRepresentantes({ linhas, enviarEmail, emails = null, 
         if (l.action !== "agente_pci_blindou") continue;
         const m = meta(l.metadata); if (m.reanalisadoSemMudanca) continue;
         const rep = m.blindado && m.blindado.representante; if (!rep) continue;
-        if (!porRep.has(rep)) porRep.set(rep, []);
-        porRep.get(rep).push({ cardId: l.entity_id, titulo: m.titulo || l.entity_id, lead: m.lead || {}, blindado: m.blindado || {} });
+        if (!porRep.has(rep)) porRep.set(rep, new Map());
+        porRep.get(rep).set(String(l.entity_id), { cardId: l.entity_id, titulo: m.titulo || l.entity_id, lead: m.lead || {}, blindado: m.blindado || {} });   // um card = um item
     }
     if (!porRep.size) return { enviados: 0, semEmail: [] };
     const mapa = emails || await emailsDosRepresentantes();
     let enviados = 0; const semEmail = [];
-    for (const [rep, itens] of porRep) {
+    for (const [rep, itensMap] of porRep) {
         const para = mapa.get(semAc(rep));
         if (!para) { semEmail.push(rep); continue; }
-        const mail = montarEmailRepresentante(rep, itens, { dataBr });
+        const mail = montarEmailRepresentante(rep, [...itensMap.values()], { dataBr });
         const ok = await enviarEmail([para], mail.assunto, mail.html);
         if (ok !== false) enviados++;
     }
@@ -150,12 +180,15 @@ async function enviarResumoDiario({ sequelize, enviarEmail, agora = new Date(), 
     const linhas = await sequelize.query(`SELECT action, entity_id, status, metadata, "createdAt" FROM "AuditLogs" WHERE action LIKE 'agente\\_pci\\_%' ESCAPE '\\' AND action <> 'agente_pci_desfez' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = (CAST(:ref AS timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date AND (CAST(:desde AS timestamptz) IS NULL OR "createdAt" >= CAST(:desde AS timestamptz)) ORDER BY "createdAt"`, { replacements: { ref: ref.toISOString(), desde }, type: QueryTypes.SELECT });
     const dataBr = ref.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
     let semCnpj = []; try { semCnpj = await listarLeadsSemCnpj(sequelize, { agora }); } catch (_) { /* a lista é complementar */ }
-    const mail = montarEmailResumo(linhas, { semCnpj, dataBr: dataBr + (dia === "hoje" ? " (parcial de hoje)" : ""), limiteDia: Number(process.env.AGENTE_PCI_LIMITE_DIA) || 50 });
+    const rotulo = dataBr + (dia === "hoje" ? " (parcial de hoje)" : "");
+    const mail = montarEmailResumo(linhas, { semCnpj, dataBr: rotulo, limiteDia: Number(process.env.AGENTE_PCI_LIMITE_DIA) || 50 });
     let resultado = { enviado: false, motivo: "sem atividade no dia anterior" };
     if (mail) {
         const para = paraManual || (process.env.AGENTE_PCI_EMAIL_RESUMO ? process.env.AGENTE_PCI_EMAIL_RESUMO.split(",").map(s => s.trim()).filter(Boolean) : DESTINATARIOS_RESUMO);
-        const ok = await enviarEmail(para, mail.assunto, mail.html);
-        resultado = { enviado: ok !== false, para, ...mail.contagem };
+        let anexos = [];
+        try { anexos = [{ filename: `Agente_PCI_detalhe_${dataBr.replace(/\//g, "-")}.xlsx`, content: await gerarPlanilhaResumo(linhas, { semCnpj, dataBr: rotulo }) }]; } catch (e) { /* sem planilha o e-mail ainda sai */ }
+        const ok = await enviarEmail(para, mail.assunto, mail.html, anexos.length ? { anexos } : {});
+        resultado = { enviado: ok !== false, para, planilha: anexos.length > 0, ...mail.contagem };
     }
     if (dia !== "hoje") {
         try { resultado.representantes = await enviarAvisosRepresentantes({ linhas, enviarEmail, emails: emailsReps, dataBr }); }
@@ -164,4 +197,4 @@ async function enviarResumoDiario({ sequelize, enviarEmail, agora = new Date(), 
     return resultado;
 }
 
-module.exports = { listarLeadsSemCnpj, cnpjValido, montarEmailRepresentante, enviarAvisosRepresentantes, DESTINATARIOS_RESUMO, resumir, montarEmailResumo, enviarResumoDiario };
+module.exports = { gerarPlanilhaResumo, listarLeadsSemCnpj, cnpjValido, montarEmailRepresentante, enviarAvisosRepresentantes, DESTINATARIOS_RESUMO, resumir, montarEmailResumo, enviarResumoDiario };

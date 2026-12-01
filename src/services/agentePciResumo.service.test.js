@@ -10,13 +10,32 @@ describe("Resumo diário do Agente PCI", () => {
         L("agente_pci_ignorou", "5", { titulo: "Cliente E", motivo: "lead de revenda (etiqueta RD: BMAX): não é alterado" }),
         L("agente_pci_gravou", "6", { titulo: "Cliente F", campos: [], falhas: [{ campo: "respons_vel", erro: "membro não achado" }] }),
     ];
-    test("separa inserido (campo vazio) de alterado (já tinha valor) e conta as dúvidas sem a renovação silenciosa", () => {
+    test("e-mail curto: matriz card x campo (✔ preencheu / ✎ alterou / — não mexeu), dúvidas sem a renovação silenciosa e falhas", () => {
         const m = S.montarEmailResumo(linhas, { dataBr: "30/11/2026", limiteDia: 50 });
-        expect(m.contagem).toEqual({ semCnpj: 0, gravados: 2, duvidas: 1, resolvidos: 1, ignorados: 1, falhas: 1 });
-        expect(m.html).toContain("PCI 10"); expect(m.html).toContain("Ipanema Soldas (LT)");
+        expect(m.contagem).toEqual({ semCnpj: 0, gravados: 2, duvidas: 1, blindados: 0, resolvidos: 1, ignorados: 1, falhas: 1 });
+        expect(m.html).toContain("✔"); expect(m.html).toContain("✎"); expect(m.html).toContain("planilha em anexo");
+        expect(m.html).not.toContain("Ipanema Soldas (LT)");   // o valor de cada campo vai só na planilha
         expect(m.html).toContain("https://app.pipefy.com/open-cards/2"); expect(m.html).toContain("CEP exato do lead");
         expect(m.html).toContain("membro não achado"); expect(m.html).toContain("4/50");
         expect(m.html).not.toContain("Cliente C");
+    });
+    test("cada card aparece uma vez: tentativa que falhou e foi refeita no mesmo dia não vira falha", () => {
+        const ls = [
+            { action: "agente_pci_gravou", entity_id: "9", status: "parcial", metadata: { titulo: "Refeito", campos: [{ campo: "perfil_pci", rotulo: "PCI", de: null, para: "PCI 6" }], falhas: [{ campo: "perfil_pci", erro: "Acesso negado" }] } },
+            { action: "agente_pci_gravou", entity_id: "9", status: "success", metadata: { titulo: "Refeito", campos: [{ campo: "perfil_pci", rotulo: "PCI", de: null, para: "PCI 6" }], falhas: [] } },
+        ];
+        const r = S.resumir(ls);
+        expect(r.gravados.length).toBe(1); expect(r.falhas.length).toBe(0);
+    });
+    test("a planilha traz o detalhe completo: alterações campo a campo, matriz, dúvidas e sem CNPJ", async () => {
+        const ExcelJS = require("exceljs");
+        const buf = await S.gerarPlanilhaResumo(linhas, { semCnpj: [{ titulo: "Sem CNPJ SA", link: "https://app.pipefy.com/open-cards/77", problema: "CNPJ vazio", cnpj: "", dias: 13, responsavel: "André" }] });
+        const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf);
+        expect(wb.worksheets.map(w => w.name)).toEqual(expect.arrayContaining(["Alterações", "Cards x campos", "Em dúvida", "Blindados", "Sem CNPJ (ação manual)", "Não alterados", "Falhas"]));
+        const alt = wb.getWorksheet("Alterações"); const valores = []; alt.eachRow(r => valores.push(r.values.map(v => (v && v.text) || v)));
+        const linhaRev = valores.find(v => v.includes("Revenda/Loja")); expect(linhaRev).toContain("Preencheu"); expect(linhaRev).toContain("Ipanema Soldas (LT)");
+        expect(valores.find(v => v.includes("PCI"))).toContain("Alterou");
+        const m = wb.getWorksheet("Cards x campos"); const cab = m.getRow(1).values; expect(cab).toContain("PCI"); expect(cab).toContain("Revenda");
     });
     test("sem atividade não gera e-mail", () => { expect(S.montarEmailResumo([])).toBeNull(); });
     test("só envia se houver atividade", async () => {
@@ -25,6 +44,7 @@ describe("Resumo diário do Agente PCI", () => {
         const sequelize = { query: async () => linhas };
         const r = await S.enviarResumoDiario({ sequelize, enviarEmail: async (...a) => enviados.push(a) });
         expect(r.enviado).toBe(true); expect(enviados[0][0]).toEqual(["andre.coelho@boxersoldas.com.br", "marketing@boxersoldas.com.br", "lucas.landriny@boxersoldas.com.br"]);
+        expect(r.planilha).toBe(true); expect(enviados[0][3].anexos[0].filename).toMatch(/^Agente_PCI_detalhe_.*\.xlsx$/); expect(Buffer.isBuffer(enviados[0][3].anexos[0].content)).toBe(true);
         expect((await S.enviarResumoDiario({ sequelize: { query: async () => [] }, enviarEmail: async () => { throw new Error("não deveria"); } })).enviado).toBe(false);
     });
 });

@@ -160,3 +160,28 @@ describe("Agente PCI: reanálise de card em dúvida que mantém o PCI antigo", (
         expect(chamadas.regs[0].action).toBe("agente_pci_resolvido"); expect(chamadas.campos).toEqual([]);
     });
 });
+
+describe("Agente PCI: lead blindado no executor", () => {
+    test("grava os campos, comenta e MOVE para Perdidos | Sem Perfil (por último); registra para desfazer", async () => {
+        const ordem = [];
+        const { deps, chamadas } = montaDeps("alta");
+        const plano = { cardId: "9", acao: "blindado", campos: [{ campo: "perfil_pci", rotulo: "PCI", de: "PCI 10", para: "Sem PCI" }, { campo: "motivo_de_perda", rotulo: "Motivo de perda", de: null, para: "CONSUMIDOR FINAL/ INDICADO A REVENDA" }, { campo: "nome_fantasia", rotulo: "X", de: "a", para: "b" }],
+            comentario: "BLINDADO", moverPara: { id: "343661000", nome: "Perdidos | Sem Perfil" } };
+        const d = { ...deps, updateCardField: async (id, campo) => { ordem.push("campo:" + campo); }, createComment: async () => { ordem.push("comentario"); }, moveCardToPhase: async (id, fase) => { ordem.push("mover:" + fase); } };
+        const r = await R.gravarPlano(plano, d);
+        expect(ordem).toEqual(["campo:perfil_pci", "campo:motivo_de_perda", "comentario", "mover:343661000"]);   // nome_fantasia nunca é gravado
+        expect(plano.moveu).toBe(true); expect(r.falhas).toEqual([]);
+    });
+    test("só o lead blindado pode mover de fase ou gravar motivo de perda", async () => {
+        const { deps } = montaDeps("alta"); const mov = [], grav = [];
+        const d = { ...deps, updateCardField: async (id, campo) => { grav.push(campo); }, moveCardToPhase: async (id, fase) => { mov.push(fase); } };
+        await R.gravarPlano({ cardId: "9", acao: "gravar", campos: [{ campo: "motivo_de_perda", para: "OUTROS" }, { campo: "perfil_pci", para: "PCI 11" }], moverPara: { id: "343661000" } }, d);
+        expect(mov).toEqual([]); expect(grav).toEqual(["perfil_pci"]);
+    });
+    test("falha ao mover é registrada (sem esconder)", async () => {
+        const { deps } = montaDeps("alta");
+        const d = { ...deps, updateCardField: async () => {}, createComment: async () => {}, moveCardToPhase: async () => { throw new Error("Acesso negado"); } };
+        const r = await R.gravarPlano({ cardId: "9", acao: "blindado", campos: [{ campo: "perfil_pci", rotulo: "PCI", para: "Sem PCI" }], comentario: "x", moverPara: { id: "343661000" } }, d);
+        expect(r.falhas.find(f => f.campo === "fase")).toBeTruthy();
+    });
+});

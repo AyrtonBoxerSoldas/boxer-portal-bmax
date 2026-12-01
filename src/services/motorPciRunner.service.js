@@ -19,6 +19,8 @@ async function tratadosHoje(sequelize) {
     const [r] = await sequelize.query(`SELECT count(*)::int AS n FROM "AuditLogs" WHERE action IN ('agente_pci_gravou','agente_pci_avisou','agente_pci_resolvido','agente_pci_blindou') AND (metadata::jsonb->>'reanalisadoSemMudanca') IS DISTINCT FROM 'true' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = (now() AT TIME ZONE 'America/Sao_Paulo')::date`, { type: require("sequelize").QueryTypes.SELECT });
     return r ? r.n : 0;
 }
+// campos que SÓ o lead blindado grava (motivo/observação da perda), além dos de sempre
+const CAMPOS_BLINDADO = new Set(["motivo_de_perda", "observa_o_da_perda"]);
 const CAMPOS_GRAVAVEIS = new Set(["perfil_pci", "revenda_loja", "representante", "segmento_de_produto", "estado", "cidade", "classe_de_pre_o", "cep"]);
 
 function modoAtual(env = process.env) { const m = String(env.AGENTE_PCI_MODO || "desligado").trim().toLowerCase(); return MODOS.includes(m) ? m : "desligado"; }
@@ -26,7 +28,7 @@ function modoAtual(env = process.env) { const m = String(env.AGENTE_PCI_MODO || 
 async function opcoesDoPipefy(pipefyFetch) {
     const r = await pipefyFetch(`query { pipe(id: 307242360) { start_form_fields { id options } } }`);
     const f = id => ((r.pipe.start_form_fields.find(x => x.id === id) || {}).options) || [];
-    return { pci: f("perfil_pci"), revenda: f("revenda_loja"), representante: f("representante"), estado: f("estado"), segmento: f("segmento_de_produto"), classe: f("classe_de_pre_o") };
+    return { motivo: f("motivo_de_perda"), pci: f("perfil_pci"), revenda: f("revenda_loja"), representante: f("representante"), estado: f("estado"), segmento: f("segmento_de_produto"), classe: f("classe_de_pre_o") };
 }
 
 // Cards da fase Lead (cache do Portal) que o agente ainda não tratou, mais os que ficaram EM DÚVIDA e foram alterados depois do aviso (reanálise).
@@ -69,13 +71,14 @@ async function gravarPlano(plano, deps) {
     if (!vivo || !vivo.current_phase || vivo.current_phase.name !== "Lead") return { gravou: false, motivo: "card não está mais na fase Lead" };
     const feitos = [], falhas = [];
     // TRAVA DE ESCOPO: o agente só mexe nestes campos (CAMPOS_GRAVAVEIS), no responsável, na etiqueta ⚠ Incompleto e em comentário. Nada além disso, nunca muda de fase.
-    for (const c of plano.campos.filter(x => CAMPOS_GRAVAVEIS.has(x.campo))) {
+    const permitido = x => CAMPOS_GRAVAVEIS.has(x.campo) || (plano.acao === "blindado" && CAMPOS_BLINDADO.has(x.campo));
+    for (const c of plano.campos.filter(permitido)) {
         try { await deps.updateCardField(plano.cardId, c.campo, c.para == null ? "" : c.para); feitos.push(c); }
         catch (e) { falhas.push({ campo: c.campo, rotulo: c.rotulo, erro: String(e.message || e).slice(0, 200) }); }
     }
     // Falha TOTAL na gravação dos campos (ex.: "Acesso negado", 01/12/2026): não comenta "classificou", não põe etiqueta e não marca o card como tratado
     // (o chamador registra "agente_pci_falhou" e tenta de novo depois). Antes, 69 cards receberam o comentário sem que nenhum campo fosse gravado.
-    const querGravar = plano.campos.filter(x => CAMPOS_GRAVAVEIS.has(x.campo));
+    const querGravar = plano.campos.filter(permitido);
     if (querGravar.length && !feitos.length) return { gravou: false, falhaTotal: true, feitos, falhas };
     // Falha parcial: o comentário diz só o que foi gravado de verdade
     if (falhas.length && feitos.length) plano.comentario = `🤖 Agente PCI: gravei ${feitos.map(x => x.rotulo).join(", ")}, mas não consegui gravar ${falhas.map(x => x.rotulo || x.campo).join(", ")}. Por favor, confira esses campos.`;
@@ -102,6 +105,13 @@ async function gravarPlano(plano, deps) {
             await deps.pipefyFetch(`mutation($id: ID!, $labels: [ID]) { updateCard(input: { id: $id, label_ids: $labels }) { card { id } } }`, { id: plano.cardId, labels: ids });
         } catch (e) { falhas.push({ campo: "etiqueta", erro: String(e.message || e).slice(0, 200) }); }
     }
+    // Lead blindado: por último (depois dos campos e do comentário), move o card para Perdidos | Sem Perfil. Única mudança de fase que o agente faz.
+    let moveu = false;
+    if (plano.acao === "blindado" && plano.moverPara && String(plano.moverPara.id) === String(A.FASE_PERDIDOS.id)) {
+        try { if (plano.comentario) { await deps.createComment(plano.cardId, plano.comentario); plano.comentario = null; } await deps.moveCardToPhase(plano.cardId, plano.moverPara.id); moveu = true; }
+        catch (e) { falhas.push({ campo: "fase", rotulo: "Mudança de fase", erro: String(e.message || e).slice(0, 200) }); }
+    }
+    plano.moveu = moveu;
     if (plano.comentario) { try { await deps.createComment(plano.cardId, plano.comentario); } catch (e) { falhas.push({ campo: "comentario", erro: String(e.message || e).slice(0, 200) }); } }
     return { gravou: feitos.length > 0 || !!plano.etiqueta || !!plano.removerEtiqueta, feitos, falhas };
 }
@@ -110,7 +120,7 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
     if (modo === "desligado") return { modo, resumo: "agente desligado (AGENTE_PCI_MODO)" };
     const d = {
         sequelize: require("../database").sequelize, pipefyFetch: require("./pipefy.service").pipefyFetch, updateCardField: require("./pipefy.service").updateCardField,
-        createComment: require("./pipefy.service").createComment, motor: require("./motorPciDados.service"),
+        createComment: require("./pipefy.service").createComment, moveCardToPhase: require("./pipefy.service").moveCardToPhase, motor: require("./motorPciDados.service"),
         registrar: require("./audit.service").registrarAgente, enviarEmail: require("./email.service").sendEmail, blindagem: require("./motorPciBlindagem.service").verificar, ...deps,
     };
     // limite diário (só vale para gravação real)
@@ -173,7 +183,7 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
                         await d.registrar({ action: "agente_pci_falhou", entityId: plano.cardId, status: "falha", metadata: { titulo: plano.titulo, campos: plano.campos, falhas: g.falhas, tentativas } });
                         plano.acao = "falhou"; planos.push(plano); continue;
                     }
-                    await d.registrar({ action: plano.acao === "gravar" ? "agente_pci_gravou" : plano.acao === "blindado" ? "agente_pci_blindou" : "agente_pci_avisou", entityId: plano.cardId, status: g.falhas && g.falhas.length ? "parcial" : "success", metadata: { titulo: plano.titulo, campos: plano.campos, desfazer: plano.acao === "gravar" ? plano.desfazer : plano.campos.map(c => ({ campo: c.campo, valorAnterior: c.de })), aviso: plano.aviso || null, blindado: plano.blindado || null, responsavelAtual: plano.responsavelAtual || null, falhas: g.falhas || [], motivoNaoGravou: g.motivo || null, tentativas } });
+                    await d.registrar({ action: plano.acao === "gravar" ? "agente_pci_gravou" : plano.acao === "blindado" ? "agente_pci_blindou" : "agente_pci_avisou", entityId: plano.cardId, status: g.falhas && g.falhas.length ? "parcial" : "success", metadata: { titulo: plano.titulo, campos: plano.campos, desfazer: plano.acao === "gravar" ? plano.desfazer : plano.campos.map(c => ({ campo: c.campo, valorAnterior: c.de })), aviso: plano.aviso || null, blindado: plano.blindado || null, moveu: !!plano.moveu, faseOrigem: plano.faseOrigem || null, mensagemCliente: plano.mensagemCliente || null, responsavelAtual: plano.responsavelAtual || null, falhas: g.falhas || [], motivoNaoGravou: g.motivo || null, tentativas } });
                 } else {
                     await d.registrar({ action: "agente_pci_ignorou", entityId: plano.cardId, status: "success", metadata: { titulo: plano.titulo, motivo: plano.motivo } });   // marca como tratado: não reanalisa a cada ciclo
                 }
@@ -196,11 +206,12 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
 // Desfaz o que o agente gravou num card (usa o valor anterior guardado em AuditLogs). Só em modo "gravar" faz sentido; devolve o que restaurou.
 async function desfazer(cardId, { deps = {} } = {}) {
     const d = { sequelize: require("../database").sequelize, updateCardField: require("./pipefy.service").updateCardField, registrar: require("./audit.service").registrarAgente, ...deps };
-    const [lin] = await d.sequelize.query(`SELECT metadata FROM "AuditLogs" WHERE entity_type = 'card' AND entity_id = :id AND action IN ('agente_pci_gravou','agente_pci_avisou') ORDER BY "createdAt" DESC LIMIT 1`, { replacements: { id: String(cardId) }, type: require("sequelize").QueryTypes.SELECT });
+    const [lin] = await d.sequelize.query(`SELECT metadata FROM "AuditLogs" WHERE entity_type = 'card' AND entity_id = :id AND action IN ('agente_pci_gravou','agente_pci_avisou','agente_pci_blindou') ORDER BY "createdAt" DESC LIMIT 1`, { replacements: { id: String(cardId) }, type: require("sequelize").QueryTypes.SELECT });
     if (!lin) return { ok: false, motivo: "o agente não tratou este card" };
     const md = typeof lin.metadata === "string" ? JSON.parse(lin.metadata) : lin.metadata;
     const restaurados = [];
-    for (const x of md.desfazer || []) { await d.updateCardField(String(cardId), x.campo, x.valorAnterior == null ? "" : x.valorAnterior); restaurados.push(x.campo); }
+    for (const x of md.desfazer || []) { if (x.campo === "respons_vel") continue; await d.updateCardField(String(cardId), x.campo, x.valorAnterior == null ? "" : x.valorAnterior); restaurados.push(x.campo); }
+    if (md.moveu && md.faseOrigem) { await (d.moveCardToPhase || require("./pipefy.service").moveCardToPhase)(String(cardId), md.faseOrigem.id); restaurados.push("fase"); }
     await d.registrar({ action: "agente_pci_desfez", entityId: String(cardId), status: "success", metadata: { restaurados } });
     return { ok: true, restaurados };
 }

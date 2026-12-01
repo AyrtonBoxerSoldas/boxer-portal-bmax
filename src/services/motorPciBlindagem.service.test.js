@@ -31,19 +31,25 @@ describe("decidirBlindagem (prazo de 60 dias)", () => {
     });
 });
 
-describe("plano do lead blindado", () => {
-    const opcoes = { pci: ["PCI 10"], revenda: ["Mil Máquinas", "Sem revenda"], representante: ["Victor VLM", "Sem representante"], estado: [], segmento: [], classe: [] };
-    const analise = (c = {}) => ({ card: { id: "7", titulo: "Duplicado", fase: "Lead", pci: null, revenda: null, representante: null, responsavel: "Carlos Alberto", ...c }, origem: { origem: "revenda", motivo: "x", blindado: { blindado: true, cardId: "500", revenda: "Mil Máquinas", representante: "Victor VLM", motivo: "CNPJ já está no funil BMAX (card 500, fase Negociação, revenda Mil Máquinas)" } }, geo: {}, resultado: { estado: "nao_se_aplica" } });
-    test("preenche Revenda/Representante da dona onde está vazio, NÃO mexe no PCI, não atribui vendedor", () => {
+describe("plano do lead blindado (v2: Perdidos + Sem PCI + André)", () => {
+    const opcoes = { pci: ["PCI 10", "Sem PCI"], revenda: ["Mil Máquinas", "Sem revenda"], representante: ["Victor VLM", "Sem representante"], estado: [], segmento: [], classe: [], motivo: ["CONSUMIDOR FINAL/ INDICADO A REVENDA", "OUTROS"] };
+    const analise = (c = {}) => ({ card: { id: "7", titulo: "Duplicado", fase: "Lead", pci: "PCI 10", revenda: null, representante: null, responsavel: "Carlos Alberto", ...c }, origem: { origem: "revenda", motivo: "x", blindado: { blindado: true, cardId: "500", revenda: "Mil Máquinas", representante: "Victor VLM", motivo: "CNPJ já está no funil BMAX (card 500, fase Negociação, revenda Mil Máquinas)" } }, geo: {}, resultado: { estado: "nao_se_aplica" } });
+    test("marca Sem PCI, revenda e representante da dona, responsável André, motivo de perda e move para Perdidos", () => {
         const p = A.montarPlano(analise(), opcoes);
         expect(p.acao).toBe("blindado");
-        expect(p.campos.map(c => c.campo).sort()).toEqual(["representante", "revenda_loja"]);
-        expect(p.campos.some(c => c.campo === "perfil_pci" || c.campo === "respons_vel")).toBe(false);
-        expect(p.comentario).toContain("BLINDADO"); expect(p.comentario).toContain("open-cards/500");
+        const por = Object.fromEntries(p.campos.map(c => [c.campo, c.para]));
+        expect(por.perfil_pci).toBe("Sem PCI"); expect(por.revenda_loja).toBe("Mil Máquinas"); expect(por.representante).toBe("Victor VLM");
+        expect(por.respons_vel).toBe("André Coelho"); expect(por.motivo_de_perda).toBe("CONSUMIDOR FINAL/ INDICADO A REVENDA"); expect(por.observa_o_da_perda).toMatch(/Mil Máquinas/);
+        expect(p.moverPara).toMatchObject({ id: "343661000" }); expect(p.faseOrigem.id).toBe("343660995");
+        expect(p.comentario).toContain("BLINDADO"); expect(p.comentario).toContain("open-cards/500"); expect(p.mensagemCliente).toMatch(/não vende direto ao consumidor/);
     });
-    test("não sobrescreve Revenda/Representante já preenchidos", () => {
-        const p = A.montarPlano(analise({ revenda: "Outra", representante: "Victor VLM" }), opcoes);
-        expect(p.campos).toEqual([]);
+    test("sobrescreve revenda/PCI errados do card (marcação clara) e guarda o valor anterior para desfazer", () => {
+        const p = A.montarPlano(analise({ revenda: "Outra", pci: "PCI 10" }), opcoes);
+        expect(p.desfazer.find(d => d.campo === "revenda_loja").valorAnterior).toBe("Outra");
+        expect(p.desfazer.find(d => d.campo === "perfil_pci").valorAnterior).toBe("PCI 10");
+    });
+    test("responsável já é o André: não regrava", () => {
+        expect(A.montarPlano(analise({ responsavel: "André Coelho" }), opcoes).campos.some(c => c.campo === "respons_vel")).toBe(false);
     });
     test("etiqueta de blindado só existe se configurada", () => {
         delete process.env.AGENTE_PCI_ETIQUETA_BLINDADO_ID;

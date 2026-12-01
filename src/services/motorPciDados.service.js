@@ -183,7 +183,14 @@ async function analisarCard(cardJson, ctx, { negociacaoPapel = null, negociacaoR
     const querRevenda = /revenda/i.test(c.interesse || "");
     let orig = origemDoCard({ etiquetas: c.etiquetas, negociacaoPapel, negociacaoRevenda });
     // BLINDAGEM (01/12/2026): o CNPJ já tem card da revenda no funil BMAX (ver motorPciBlindagem.service) -> não é lead da Boxer
-    if (orig.origem === "boxer" && blindagem && blindagem.blindado) orig = { origem: "revenda", motivo: blindagem.motivo, blindado: blindagem };
+    if (orig.origem === "boxer" && blindagem && blindagem.blindado) {
+        orig = { origem: "revenda", motivo: blindagem.motivo, blindado: { ...blindagem } };
+        if (orig.blindado.revenda && !orig.blindado.representante) {   // o card BMAX não traz o representante: usa o do cadastro da revenda
+            const k = semAcento(orig.blindado.revenda);
+            const rv = ctx.revendas.find(r => [r.nome_rd, r.nome, r.nome_fantasia].some(x => semAcento(x) === k));
+            if (rv && rv.rep) orig.blindado.representante = ctx.aliasRep.get(semAcento(rv.rep)) || rv.rep;
+        }
+    }
     const cepRes = c.cnpj.length === 14 ? await resolverCep({ cepBruto: c.cep, cnpj: c.cnpj }, ctx) : null;
     const geo = c.cnpj.length === 14 ? await localizar({ cnpj: c.cnpj, cidadeCard: c.cidade, ufCard: c.estado, cepUsado: cepRes && cepRes.usado }, ctx) : { coords: null, ibge: null, repBmax: undefined };
     const r = M.classificar({ produto: prod, valor, origem: orig.origem, geo, revendas: ctx.revendas, cfg: ctx.cfg });

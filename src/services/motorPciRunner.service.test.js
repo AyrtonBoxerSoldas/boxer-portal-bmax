@@ -43,7 +43,7 @@ describe("Agente PCI: executor", () => {
         const r = await R.rodar({ modo: "gravar", deps });
         expect(chamadas.campos).toEqual([]);
         expect(chamadas.mutacoes.length).toBe(1);
-        expect(r.email).toBe("enviado"); expect(chamadas.emails[0][2]).toContain("open-cards/9");
+        expect(r.email).toBeNull(); expect(chamadas.emails).toEqual([]);   // sem e-mail por rodada: só o resumo das 06h
         expect(chamadas.regs[0].action).toBe("agente_pci_avisou");
     });
     test("card que saiu da fase Lead no Pipefy não é tocado", async () => {
@@ -139,5 +139,24 @@ describe("Agente PCI: gravação que falha (Acesso negado)", () => {
         deps.sequelize.query = jest.fn(async (sql) => /LATERAL/.test(sql) ? [{ card: { id: "9", title: "Cliente Y", fields: [{ field: { id: "cnpj" }, value: "11222333000181" }] }, ult_acao: "agente_pci_gravou", ult_status: "parcial", ult_meta: { tentativas: 1 } }] : []);
         await R.rodar({ modo: "gravar", deps });
         expect(chamadas.comentarios[0]).toMatch(/gravação anterior deste card tinha falhado/); expect(chamadas.regs[0].metadata.tentativas).toBe(2);
+    });
+});
+
+describe("Agente PCI: reanálise de card em dúvida que mantém o PCI antigo", () => {
+    test("PCI igual ao do momento do aviso NÃO conta como 'preenchido à mão' (segue reanalisando)", async () => {
+        const { deps, chamadas } = montaDeps("baixa");
+        deps.sequelize.query = jest.fn(async (sql) => /LATERAL/.test(sql) ? [{ card: { id: "9", title: "Cliente Y", fields: [{ field: { id: "cnpj" }, value: "11222333000181" }] }, ult_acao: "agente_pci_avisou", ult_status: "success", ult_meta: { aviso: { motivos: ["classificação sem confiança suficiente"], pciAtual: "PCI 10" } } }] : []);
+        deps.motor.lerCard = () => ({ pci: "PCI 10", etiquetas: ["⚠ Incompleto"] });
+        await R.rodar({ modo: "gravar", deps });
+        expect(chamadas.regs.map(r => r.action)).not.toContain("agente_pci_resolvido");   // mesmos motivos: renova em silêncio, sem remover a etiqueta
+        expect(chamadas.comentarios).toEqual([]);
+    });
+    test("PCI diferente do momento do aviso = alguém preencheu: respeita e tira a etiqueta", async () => {
+        const { deps, chamadas } = montaDeps("baixa");
+        deps.sequelize.query = jest.fn(async (sql) => /LATERAL/.test(sql) ? [{ card: { id: "9", title: "Cliente Y", fields: [] }, ult_acao: "agente_pci_avisou", ult_status: "success", ult_meta: { aviso: { motivos: ["x"], pciAtual: null } } }] : []);
+        deps.motor.lerCard = () => ({ pci: "PCI 7", etiquetas: ["⚠ Incompleto"] });
+        deps.pipefyFetch = async (q, v) => /start_form_fields/.test(q) ? opcoes : /current_phase/.test(q) ? { card: { current_phase: { name: "Lead" }, labels: [{ id: "318218387", name: "⚠ Incompleto" }] } } : (chamadas.mutacoes.push(v), {});
+        await R.rodar({ modo: "gravar", deps });
+        expect(chamadas.regs[0].action).toBe("agente_pci_resolvido"); expect(chamadas.campos).toEqual([]);
     });
 });

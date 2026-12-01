@@ -42,8 +42,10 @@ async function candidatos(sequelize, limite, modo) {
                OR (u.action = 'agente_pci_avisou' AND u.status <> 'parcial' AND (c.card->>'updated_at')::timestamptz > u."createdAt")
                -- nova tentativa: a gravação falhou (total ou parcial), até 3 tentativas, com 30 min de intervalo
                OR (((u.action IN ('agente_pci_gravou','agente_pci_avisou') AND u.status = 'parcial') OR u.action = 'agente_pci_falhou')
-                   AND COALESCE((u.metadata::jsonb->>'tentativas')::int, 1) < 3 AND u."createdAt" < now() - interval '30 minutes'))
-        ORDER BY (u.status = 'parcial' OR u.action = 'agente_pci_falhou') DESC NULLS LAST, (c.card->>'created_at') DESC LIMIT :limite`, { replacements: { limite, modo }, type: require("sequelize").QueryTypes.SELECT });
+                   AND COALESCE((u.metadata::jsonb->>'tentativas')::int, 1) < 3 AND u."createdAt" < now() - interval '30 minutes')
+               -- REVISÃO GERAL (AGENTE_PCI_REVISAO_DESDE): reanalisa uma vez todo card tratado ANTES dessa data (depois da revisão o registro fica mais novo e ele não volta)
+               OR (CAST(:revisao AS timestamptz) IS NOT NULL AND u."createdAt" < CAST(:revisao AS timestamptz) AND u.action <> 'agente_pci_desfez'))
+        ORDER BY (u.status = 'parcial' OR u.action = 'agente_pci_falhou') DESC NULLS LAST, (c.card->>'created_at') DESC LIMIT :limite`, { replacements: { limite, modo, revisao: process.env.AGENTE_PCI_REVISAO_DESDE || null }, type: require("sequelize").QueryTypes.SELECT });
 }
 
 const LER_VIVO = `query($id: ID!) { card(id: $id) { id current_phase { name } labels { id name } } }`;
@@ -133,7 +135,9 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
             // reanálise: se uma pessoa já preencheu o PCI depois do aviso, respeita o que ela fez (não sobrescreve) e só tira a etiqueta ⚠ Incompleto
             if (reanalise) {
                 const atual = d.motor.lerCard(card);
-                if (atual.pci) {
+                // "preenchido à mão" = o PCI de hoje é DIFERENTE do que o card tinha quando o agente avisou (como o agente não apaga PCI, card em dúvida pode ter PCI desde o início)
+                const pciAoAvisar = (metaAnt.aviso && metaAnt.aviso.pciAtual) || ((metaAnt.campos || []).find(c => c.campo === "perfil_pci") || {}).de || null;
+                if (atual.pci && atual.pci !== pciAoAvisar) {
                     const plano = { cardId: String(card.id), titulo: card.title, link: A.linkDoCard(card.id), acao: "resolvido_manual", campos: [], removerEtiqueta: atual.etiquetas.includes(A.ETIQUETA_INCOMPLETO.name), comentario: "🤖 Agente PCI: vi que o PCI foi preenchido manualmente, então tirei a etiqueta ⚠ Incompleto e não alterei mais nada." };
                     if (modo === "gravar") { const g = plano.removerEtiqueta ? await gravarPlano(plano, d) : { gravou: false }; await d.registrar({ action: "agente_pci_resolvido", entityId: plano.cardId, status: "success", metadata: { titulo: plano.titulo, falhas: g.falhas || [] } }); }
                     planos.push(plano); continue;
@@ -173,13 +177,12 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
         } catch (e) { erros.push({ card: card.id, erro: String(e.message || e).slice(0, 200) }); logger.error({ message: "Agente PCI: erro ao tratar card", card: card.id, error: e.message }); }
     }
     let email = null;
-    const mail = A.montarEmailAviso(planos.filter(p => !p.semNovidade), { dataBr: new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) });
-    if (mail && modo === "gravar") { try { const ok = await d.enviarEmail(mail.para, mail.assunto, mail.html); email = ok === false ? "falhou (Resend recusou)" : "enviado"; } catch (e) { email = "falhou: " + e.message; } }
+    // Em modo "gravar" NÃO há e-mail por rodada (André, 01/12/2026): tudo — alterações, dúvidas e falhas — vai só no resumo diário das 06h (agentePciResumo).
     if (modo === "simulacao") {
         const sim = A.montarEmailSimulacao(planos, { dataBr: new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }) });
         if (sim) { try { const ok = await d.enviarEmail(process.env.AGENTE_PCI_EMAIL_SIMULACAO || "andre.coelho@boxersoldas.com.br", sim.assunto, sim.html); email = ok === false ? "falhou (Resend recusou)" : "simulação enviada só para o André"; } catch (e) { email = "falhou: " + e.message; } }
         else email = null;
-    } else if (mail && modo !== "gravar") email = null;
+    }
     const cont = a => planos.filter(p => p.acao === a).length;
     return { modo, resumo: { gravar: cont("gravar"), avisar: cont("avisar"), sem_mudanca: cont("sem_mudanca"), ignorar: cont("ignorar"), erros: erros.length }, email, erros, planos: modo === "simulacao" ? planos.map(p => ({ card: p.titulo, link: p.link, acao: p.acao, campos: p.campos.map(c => `${c.rotulo}: ${c.de || "(vazio)"} → ${c.para == null ? "(vazio)" : c.para}`), motivo: p.motivo || (p.aviso && p.aviso.motivos.join("; ")) || null })) : undefined };
 }

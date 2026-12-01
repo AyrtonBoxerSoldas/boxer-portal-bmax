@@ -18,10 +18,10 @@ describe("Agente PCI: plano de gravação (etapa 2, puro)", () => {
         const a = base(); a.origem = { origem: "revenda", motivo: 'etiqueta "RD: BMAX"' };
         expect(A.montarPlano(a, opcoes).acao).toBe("ignorar");
     });
-    test("dúvida: PCI vazio, etiqueta ⚠ Incompleto e aviso (sem gravar o resto)", () => {
+    test("dúvida: NÃO apaga o PCI que já existe, põe a etiqueta ⚠ Incompleto e avisa (sem gravar o resto)", () => {
         const p = A.montarPlano(base({ pci: "PCI 10" }, { estado: "duvida", pci: null, faltando: ["CEP exato"] }), opcoes);
         expect(p.acao).toBe("avisar"); expect(p.etiqueta.name).toBe("⚠ Incompleto");
-        expect(p.campos).toEqual([{ campo: "perfil_pci", rotulo: "PCI", de: "PCI 10", para: null }]);
+        expect(p.campos).toEqual([]); expect(p.comentario).toContain("mantive o PCI atual (PCI 10)");
     });
     test("confiança baixa não grava", () => { expect(A.montarPlano(base({}, { confianca: "baixa" }), opcoes).acao).toBe("avisar"); });
     test("revenda fora das opções do Pipefy vira aviso, não gravação", () => {
@@ -52,5 +52,19 @@ describe("Agente PCI: CEP", () => {
         expect(A.montarPlano(b, opcoes).campos.some(c => c.campo === "cep")).toBe(false);
         const c = base({ cep: "1310100" }); c.cep = { status: "corrigido", usado: "01310100" };
         expect(A.montarPlano(c, opcoes).campos.find(x => x.campo === "cep").para).toBe("01310100");
+    });
+});
+
+describe("Agente PCI: política do PCI que já existe (01/12/2026)", () => {
+    test("PCI diferente com confiança MÉDIA: mantém o do card, não altera nada, avisa", () => {
+        const p = A.montarPlano(base({ pci: "PCI 10" }, { pci: "PCI 11", confianca: "media" }), opcoes);
+        expect(p.acao).toBe("avisar"); expect(p.campos).toEqual([]); expect(p.aviso.motivos[0]).toMatch(/difere da sugestão/);
+    });
+    test("PCI diferente com confiança ALTA: troca", () => {
+        const p = A.montarPlano(base({ pci: "PCI 10" }, { pci: "PCI 11", confianca: "alta" }), opcoes);
+        expect(p.acao).toBe("gravar"); expect(p.campos.find(c => c.campo === "perfil_pci")).toMatchObject({ de: "PCI 10", para: "PCI 11" });
+    });
+    test("PCI igual (média) segue gravando os outros campos", () => {
+        expect(A.montarPlano(base({ pci: "PCI 11" }, { pci: "PCI 11", confianca: "media" }), opcoes).acao).toBe("gravar");
     });
 });

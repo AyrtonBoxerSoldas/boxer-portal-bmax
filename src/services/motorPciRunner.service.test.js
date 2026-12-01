@@ -38,10 +38,10 @@ describe("Agente PCI: executor", () => {
         expect(chamadas.regs[0].action).toBe("agente_pci_gravou");
         expect(chamadas.regs[0].metadata.desfazer.find(d => d.campo === "perfil_pci").valorAnterior).toBe("PCI 10");
     });
-    test("dúvida: limpa o PCI, põe a etiqueta ⚠ Incompleto (mantendo as outras), avisa por e-mail", async () => {
+    test("dúvida: não apaga o PCI, põe a etiqueta ⚠ Incompleto (mantendo as outras), avisa por e-mail", async () => {
         const { deps, chamadas } = montaDeps("baixa");
         const r = await R.rodar({ modo: "gravar", deps });
-        expect(chamadas.campos).toEqual([["perfil_pci", ""]]);
+        expect(chamadas.campos).toEqual([]);
         expect(chamadas.mutacoes.length).toBe(1);
         expect(r.email).toBe("enviado"); expect(chamadas.emails[0][2]).toContain("open-cards/9");
         expect(chamadas.regs[0].action).toBe("agente_pci_avisou");
@@ -115,5 +115,29 @@ describe("Agente PCI: limite diário e trava de escopo", () => {
         const deps = { pipefyFetch: async (q) => /current_phase/.test(q) ? { card: { current_phase: { name: "Lead" }, labels: [] } } : {}, updateCardField: async (id, campo) => { gravados.push(campo); }, createComment: async () => {} };
         await R.gravarPlano({ cardId: "9", campos: [{ campo: "nome_fantasia", para: "X" }, { campo: "valor_total", para: "1" }, { campo: "perfil_pci", para: "PCI 11" }], etiqueta: { id: "999", name: "Outra etiqueta" } }, deps);
         expect(gravados).toEqual(["perfil_pci"]);
+    });
+});
+
+describe("Agente PCI: gravação que falha (Acesso negado)", () => {
+    test("falha total: não comenta, não põe etiqueta e registra agente_pci_falhou para tentar de novo", async () => {
+        const { deps, chamadas } = montaDeps("alta");
+        deps.updateCardField = async () => { throw new Error("Acesso negado"); };
+        const r = await R.rodar({ modo: "gravar", deps });
+        expect(chamadas.comentarios).toEqual([]); expect(chamadas.mutacoes).toEqual([]);
+        expect(chamadas.regs[0].action).toBe("agente_pci_falhou"); expect(chamadas.regs[0].metadata.tentativas).toBe(1);
+        expect(chamadas.emails).toEqual([]); expect(r.resumo.gravar).toBe(0);
+    });
+    test("falha parcial: o comentário diz só o que foi gravado de verdade", async () => {
+        const { deps, chamadas } = montaDeps("alta");
+        deps.updateCardField = async (id, campo) => { if (campo === "representante") throw new Error("Acesso negado"); chamadas.campos.push([campo]); };
+        await R.rodar({ modo: "gravar", deps });
+        expect(chamadas.comentarios[0]).toMatch(/gravei .*PCI/); expect(chamadas.comentarios[0]).toMatch(/não consegui gravar Representante/);
+        expect(chamadas.regs[0].status).toBe("parcial");
+    });
+    test("nova tentativa de card com gravação parcial anterior: avisa que agora gravou", async () => {
+        const { deps, chamadas } = montaDeps("alta");
+        deps.sequelize.query = jest.fn(async (sql) => /LATERAL/.test(sql) ? [{ card: { id: "9", title: "Cliente Y", fields: [{ field: { id: "cnpj" }, value: "11222333000181" }] }, ult_acao: "agente_pci_gravou", ult_status: "parcial", ult_meta: { tentativas: 1 } }] : []);
+        await R.rodar({ modo: "gravar", deps });
+        expect(chamadas.comentarios[0]).toMatch(/gravação anterior deste card tinha falhado/); expect(chamadas.regs[0].metadata.tentativas).toBe(2);
     });
 });

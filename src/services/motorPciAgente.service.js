@@ -27,7 +27,7 @@ function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30" } = {}) {
     const base = { cardId: c.id, titulo: c.titulo, link: linkDoCard(c.id), campos: [], etiqueta: null, comentario: null, aviso: null, responsavelSugerido: null, desfazer: [] };
     if (c.fase !== "Lead") return { ...base, acao: "ignorar", motivo: `fase "${c.fase}" (o agente só atua na fase Lead)` };
     // 12A/12B só nascem do fluxo da revenda (Portal); o agente nunca grava nem sobrescreve esses valores
-    if (/12s*[ab]/i.test(String(c.pci || ""))) return { ...base, acao: "ignorar", motivo: `PCI ${c.pci} já definido pelo fluxo da revenda: não é alterado` };
+    if (/12\s*[ab]/i.test(String(c.pci || ""))) return { ...base, acao: "ignorar", motivo: `PCI ${c.pci} já definido pelo fluxo da revenda: não é alterado` };
     if (analise.origem && analise.origem.origem === "revenda") return { ...base, acao: "ignorar", motivo: `lead de revenda (${analise.origem.motivo}): não é alterado` };
     if (r.estado === "nao_se_aplica") return { ...base, acao: "ignorar", motivo: r.motivo || "não se aplica" };
     if (r.estado === "erro") return { ...base, acao: "ignorar", motivo: "erro na análise: " + (r.faltando || []).join("; ") };
@@ -37,20 +37,26 @@ function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30" } = {}) {
         const motivos = [...(r.faltando || []), ...(r.alertas || [])];
         return {
             ...base, acao: "avisar", etiqueta: ETIQUETA_INCOMPLETO,
-            // PCI fica vazio: só limpa se o card tinha um PCI (e guarda o antigo para desfazer)
-            campos: c.pci ? [{ campo: "perfil_pci", rotulo: "PCI", de: c.pci, para: null }] : [],
+            // POLÍTICA (André, 01/12/2026): o agente NUNCA apaga um PCI que já existe no card. Em dúvida, o PCI atual fica como está (ou vazio, se não tinha) e a pessoa confere.
+            campos: [],
             sugestao: r.pci ? { pci: r.pci, revenda: r.revenda ? r.revenda.nome : "Sem revenda", representante: r.representante || "Sem representante", confianca: r.confianca } : null,
-            aviso: { motivos: motivos.length ? motivos : ["classificação sem confiança suficiente"], sugestao: r.pci ? `${r.pci} (confiança ${r.confianca || "?"})` : null },
-            comentario: `🤖 Agente PCI: não consegui classificar este lead com segurança, então deixei o PCI em branco.\nMotivo: ${(motivos.length ? motivos : ["confiança insuficiente"]).join("; ")}.${r.pci ? `\nSugestão (não aplicada): ${r.pci}.` : ""}\nPor favor, confira e preencha manualmente.`,
+            aviso: { motivos: motivos.length ? motivos : ["classificação sem confiança suficiente"], sugestao: r.pci ? `${r.pci} (confiança ${r.confianca || "?"})` : null, pciAtual: c.pci || null },
+            comentario: `🤖 Agente PCI: não consegui classificar este lead com segurança, então ${c.pci ? `mantive o PCI atual (${c.pci}) sem alterar` : "deixei o PCI em branco"}.\nMotivo: ${(motivos.length ? motivos : ["confiança insuficiente"]).join("; ")}.${r.pci ? `\nSugestão (não aplicada): ${r.pci}.` : ""}\nPor favor, confira${c.pci ? "" : " e preencha manualmente"}.`,
         };
     }
 
-    if (/12s*[ab]/i.test(String(r.pci || ""))) return { ...base, acao: "avisar", etiqueta: ETIQUETA_INCOMPLETO, campos: [], aviso: { motivos: ["o motor sugeriu 12A/12B, que o agente nunca grava (só PCI 12)"], sugestao: r.pci }, comentario: "🤖 Agente PCI: classificação inesperada (12A/12B); deixei sem alteração para conferência manual." };
+    if (/12\s*[ab]/i.test(String(r.pci || ""))) return { ...base, acao: "avisar", etiqueta: ETIQUETA_INCOMPLETO, campos: [], aviso: { motivos: ["o motor sugeriu 12A/12B, que o agente nunca grava (só PCI 12)"], sugestao: r.pci }, comentario: "🤖 Agente PCI: classificação inesperada (12A/12B); deixei sem alteração para conferência manual." };
     const novo = [];
     const poe = (campo, rotulo, de, para) => { if (para == null) return; if (String(de || "") === String(para) || (campo === "cidade" && semAcento(de) === semAcento(para))) return; novo.push({ campo, rotulo, de: de || null, para }); };
     const avisosCampo = [];
     // PCI: a opção do Pipefy tem o mesmo texto do motor ("PCI 11")
-    const pci = opcaoDoPipefy(opcoes.pci, r.pci); if (r.pci && !pci) avisosCampo.push(`PCI "${r.pci}" não existe nas opções do Pipefy`); poe("perfil_pci", "PCI", c.pci, pci);
+    const pci = opcaoDoPipefy(opcoes.pci, r.pci); if (r.pci && !pci) avisosCampo.push(`PCI "${r.pci}" não existe nas opções do Pipefy`);
+    // POLÍTICA (André, 01/12/2026): PCI que já existe só é trocado quando o agente tem confiança ALTA. Divergência com confiança média = mantém o PCI do card, não altera NADA e avisa.
+    if (c.pci && pci && String(c.pci) !== String(pci) && r.confianca !== "alta") {
+        return { ...base, acao: "avisar", etiqueta: ETIQUETA_INCOMPLETO, campos: [], aviso: { motivos: [`o PCI do card (${c.pci}) difere da sugestão do agente (${pci}, confiança ${r.confianca || "?"}): mantido, nada foi alterado`], sugestao: `${pci} (confiança ${r.confianca || "?"})`, pciAtual: c.pci },
+            comentario: `🤖 Agente PCI: o PCI atual do card (${c.pci}) difere da minha sugestão (${pci}, confiança ${r.confianca || "?"}). Mantive o PCI atual e não alterei nada. Por favor, confira.` };
+    }
+    poe("perfil_pci", "PCI", c.pci, pci);
     // Revenda / Representante
     const revNome = r.revenda ? r.revenda.nome : "Sem revenda";
     const rev = opcaoDoPipefy(opcoes.revenda, revNome) || (opcoes.revenda || []).find(o => semAcento(o).includes(semAcento(revNome)) || semAcento(revNome).includes(semAcento(o)) && semAcento(o).length > 5) || null;
@@ -78,7 +84,7 @@ function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30" } = {}) {
 
     // Campo que o Pipefy não aceita (opção inexistente) vira aviso, sem gravar o resto "meio certo"
     if (avisosCampo.length) {
-        return { ...base, acao: "avisar", etiqueta: ETIQUETA_INCOMPLETO, campos: c.pci ? [{ campo: "perfil_pci", rotulo: "PCI", de: c.pci, para: null }] : [], aviso: { motivos: avisosCampo, sugestao: `${r.pci}` }, comentario: `🤖 Agente PCI: classifiquei como ${r.pci}, mas não consegui gravar com segurança (${avisosCampo.join("; ")}). Deixei o PCI em branco; por favor, confira.` };
+        return { ...base, acao: "avisar", etiqueta: ETIQUETA_INCOMPLETO, campos: [], aviso: { motivos: avisosCampo, sugestao: `${r.pci}`, pciAtual: c.pci || null }, comentario: `🤖 Agente PCI: classifiquei como ${r.pci}, mas não consegui gravar com segurança (${avisosCampo.join("; ")}). Não alterei nada; por favor, confira.` };
     }
     if (!novo.length) return { ...base, acao: "sem_mudanca", motivo: "o card já está como o agente classificaria", campos: [] };
     const linhas = novo.map(x => `• ${x.rotulo}: ${x.de ? `${x.de} → ` : ""}${x.para}`);
@@ -97,7 +103,7 @@ function montarEmailAviso(planos, { dataBr = "" } = {}) {
     return {
         para: DESTINATARIOS_AVISO,
         assunto: `Agente PCI: ${itens.length} lead(s) para conferir manualmente${dataBr ? " — " + dataBr : ""}`,
-        html: `<div style="font-family:Arial,sans-serif;font-size:14px"><p>O agente PCI não conseguiu classificar com segurança os leads abaixo. O PCI ficou em branco e o card recebeu a etiqueta <b>⚠ Incompleto</b>.</p><table style="border-collapse:collapse;width:100%"><tr style="background:#1d327b;color:#fff"><th align="left" style="padding:6px 8px">Card</th><th align="left" style="padding:6px 8px">Por que</th><th align="left" style="padding:6px 8px">Sugestão (não aplicada)</th></tr>${linhas}</table></div>`,
+        html: `<div style="font-family:Arial,sans-serif;font-size:14px"><p>O agente PCI não conseguiu classificar com segurança os leads abaixo. O agente não alterou o PCI (se o card já tinha um, ele foi mantido) e o card recebeu a etiqueta <b>⚠ Incompleto</b>.</p><table style="border-collapse:collapse;width:100%"><tr style="background:#1d327b;color:#fff"><th align="left" style="padding:6px 8px">Card</th><th align="left" style="padding:6px 8px">Por que</th><th align="left" style="padding:6px 8px">Sugestão (não aplicada)</th></tr>${linhas}</table></div>`,
     };
 }
 

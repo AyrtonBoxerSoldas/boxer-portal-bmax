@@ -29,6 +29,11 @@ PCI, Revenda/Loja, Representante, Segmento de produto, CEP (`cep`, campo numéri
 - **Valor/produto:** produto por modelo > campanha/fonte/origem > segmento > texto > título; valor do card, senão estimado pela tabela de preços BMax (`?t=2`, coluna "c/ desconto": pv_sp x ICMS do estado ÷ (1−impostos) x multiplicador, **sempre classe 6 e origem Revenda**); 2+ máquinas = acima de R$ 25 mil, 1 = até. Segmento sugerido pelo produto (anúncio de laser -> Laser). Faixa de valor foi tirada do Portal (campo `faixa_de_valor` ainda existe no Pipefy, opcional, sem uso; o token não tem permissão de apagar).
 - **Vendedor técnico por município:** `src/data/ibge_area_vendedores_2026-11-30.json` (planilha 17/11 + divisão DDD 14/19 por cidade + DDD 35 = Max); também usado pelo `responsavel.service.js` (robô PCI12B). Cobertura (boxer-sistemas): GO inteiro = Weberson (246), PR sem rep = Patrick (48). "Interno - Cris" = sem representante.
 
+## Incidente da 1a rodada e politica do PCI existente (01/12/2026)
+- Na 1a rodada (30/11 20h UTC a 01/12), TODAS as gravacoes de campo (282) voltaram "Acesso negado": o PIPEFY_TOKEN da Vercel e da conta do Ayrton Oliveira, que era "member" (hoje Admin do Pipe). Comentarios, etiqueta e responsavel funcionaram. Efeito: 69 cards com comentario "classificou" sem campo gravado + 31 em duvida. Fix no codigo: falha total nao comenta e nao marca como tratado (agente_pci_falhou, ate 3 tentativas), falha parcial comenta so o gravado, cards parciais sao refeitos.
+- Politica: o agente NUNCA apaga um PCI existente (em duvida mantem e avisa); PCI diferente so troca com confianca ALTA (media = mantem, nao altera nada, avisa). (Antes: em duvida limpava o PCI.)
+- Regex 12A/12B corrigida (barra invertida perdida pelo shell): scripts com regex devem ser escritos por arquivo, nao por node -e no bash.
+
 ## Auditoria, desfazer e e-mails
 - Cada gravação vai para `AuditLogs` (usuário `agente-pci`): actions `agente_pci_gravou` / `_avisou` / `_resolvido` / `_ignorou` / `_desfez`; `metadata.desfazer` guarda o valor anterior de cada campo. **Desfazer um card:** `motorPciRunner.desfazer(cardId)` (restaura campos; não apaga comentário/etiqueta). Marca `sim_agente_pci` existe só no modo simulação.
 - **E-mail de aviso** (cards novos em dúvida) na hora, para os 3 destinatários.

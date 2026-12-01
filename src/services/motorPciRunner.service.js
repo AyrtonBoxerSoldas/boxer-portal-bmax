@@ -33,13 +33,17 @@ async function opcoesDoPipefy(pipefyFetch) {
 // Card já gravado/ignorado não volta nunca. Card em dúvida só volta quando alguém mexe nele (updated_at maior que o aviso).
 async function candidatos(sequelize, limite, modo) {
     return sequelize.query(`
-        SELECT c.card, u.action AS ult_acao, u.metadata AS ult_meta FROM bmax_pipefy_cache_cards c
-        LEFT JOIN LATERAL (SELECT a.action, a.metadata, a."createdAt" FROM "AuditLogs" a WHERE a.action LIKE 'agente_pci_%' AND a.entity_type = 'card' AND a.entity_id = c.card_id::text ORDER BY a."createdAt" DESC LIMIT 1) u ON true
+        SELECT c.card, u.action AS ult_acao, u.status AS ult_status, u.metadata AS ult_meta FROM bmax_pipefy_cache_cards c
+        LEFT JOIN LATERAL (SELECT a.action, a.status, a.metadata, a."createdAt" FROM "AuditLogs" a WHERE a.action LIKE 'agente_pci_%' AND a.entity_type = 'card' AND a.entity_id = c.card_id::text ORDER BY a."createdAt" DESC LIMIT 1) u ON true
         WHERE c.pipe = 'CRM BOXER SOLDAS' AND c.card->'current_phase'->>'name' = 'Lead'
           AND length(regexp_replace(COALESCE(NULLIF(btrim(jsonb_path_query_first(c.card, '$.fields[*] ? (@.field.id == "cnpj").value') #>> '{}', '[]" '), ''), ''), '\\D', '', 'g')) = 14
           AND (:modo <> 'simulacao' OR NOT EXISTS (SELECT 1 FROM "AuditLogs" s WHERE s.action = 'sim_agente_pci' AND s.entity_type = 'card' AND s.entity_id = c.card_id::text))
-          AND (u.action IS NULL OR (u.action = 'agente_pci_avisou' AND (c.card->>'updated_at')::timestamptz > u."createdAt"))
-        ORDER BY (c.card->>'created_at') DESC LIMIT :limite`, { replacements: { limite, modo }, type: require("sequelize").QueryTypes.SELECT });
+          AND (u.action IS NULL
+               OR (u.action = 'agente_pci_avisou' AND u.status <> 'parcial' AND (c.card->>'updated_at')::timestamptz > u."createdAt")
+               -- nova tentativa: a gravação falhou (total ou parcial), até 3 tentativas, com 30 min de intervalo
+               OR (((u.action IN ('agente_pci_gravou','agente_pci_avisou') AND u.status = 'parcial') OR u.action = 'agente_pci_falhou')
+                   AND COALESCE((u.metadata::jsonb->>'tentativas')::int, 1) < 3 AND u."createdAt" < now() - interval '30 minutes'))
+        ORDER BY (u.status = 'parcial' OR u.action = 'agente_pci_falhou') DESC NULLS LAST, (c.card->>'created_at') DESC LIMIT :limite`, { replacements: { limite, modo }, type: require("sequelize").QueryTypes.SELECT });
 }
 
 const LER_VIVO = `query($id: ID!) { card(id: $id) { id current_phase { name } labels { id name } } }`;
@@ -65,8 +69,14 @@ async function gravarPlano(plano, deps) {
     // TRAVA DE ESCOPO: o agente só mexe nestes campos (CAMPOS_GRAVAVEIS), no responsável, na etiqueta ⚠ Incompleto e em comentário. Nada além disso, nunca muda de fase.
     for (const c of plano.campos.filter(x => CAMPOS_GRAVAVEIS.has(x.campo))) {
         try { await deps.updateCardField(plano.cardId, c.campo, c.para == null ? "" : c.para); feitos.push(c); }
-        catch (e) { falhas.push({ campo: c.campo, erro: String(e.message || e).slice(0, 200) }); }
+        catch (e) { falhas.push({ campo: c.campo, rotulo: c.rotulo, erro: String(e.message || e).slice(0, 200) }); }
     }
+    // Falha TOTAL na gravação dos campos (ex.: "Acesso negado", 01/12/2026): não comenta "classificou", não põe etiqueta e não marca o card como tratado
+    // (o chamador registra "agente_pci_falhou" e tenta de novo depois). Antes, 69 cards receberam o comentário sem que nenhum campo fosse gravado.
+    const querGravar = plano.campos.filter(x => CAMPOS_GRAVAVEIS.has(x.campo));
+    if (querGravar.length && !feitos.length) return { gravou: false, falhaTotal: true, feitos, falhas };
+    // Falha parcial: o comentário diz só o que foi gravado de verdade
+    if (falhas.length && feitos.length) plano.comentario = `🤖 Agente PCI: gravei ${feitos.map(x => x.rotulo).join(", ")}, mas não consegui gravar ${falhas.map(x => x.rotulo || x.campo).join(", ")}. Por favor, confira esses campos.`;
     // Responsável (assignee) — só aparece no plano para card novo
     const resp = plano.campos.find(x => x.campo === "respons_vel");
     if (resp) {
@@ -113,10 +123,13 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
     const ctx = await d.motor.carregarContexto();
     const opcoes = await opcoesDoPipefy(d.pipefyFetch);
     const planos = [], erros = [];
-    for (const { card, ult_acao: ultAcao, ult_meta: ultMeta } of cards) {
+    for (const { card, ult_acao: ultAcao, ult_status: ultStatus, ult_meta: ultMeta } of cards) {
         try {
-            const reanalise = ultAcao === "agente_pci_avisou";
+            // nova tentativa de uma gravação que falhou (total ou parcial) x reanálise de um card em dúvida que alguém alterou
+            const tentativaAnterior = ultStatus === "parcial" || ultAcao === "agente_pci_falhou";
+            const reanalise = ultAcao === "agente_pci_avisou" && !tentativaAnterior;
             const metaAnt = typeof ultMeta === "string" ? JSON.parse(ultMeta) : (ultMeta || {});
+            const tentativas = tentativaAnterior ? (Number(metaAnt.tentativas) || 1) + 1 : 1;
             // reanálise: se uma pessoa já preencheu o PCI depois do aviso, respeita o que ela fez (não sobrescreve) e só tira a etiqueta ⚠ Incompleto
             if (reanalise) {
                 const atual = d.motor.lerCard(card);
@@ -142,8 +155,15 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
             }
             if (modo === "gravar") {
                 if (plano.acao === "gravar" || plano.acao === "avisar") {
+                    // nova tentativa de card cuja gravação anterior falhou: avisa no comentário; em card em dúvida a etiqueta/comentário já existem, não repete
+                    if (tentativaAnterior && plano.acao === "gravar" && ultAcao !== "agente_pci_falhou") plano.comentario = "🤖 Agente PCI: a gravação anterior deste card tinha falhado por permissão. Agora gravei de verdade:\n" + (plano.comentario || "").split("\n").slice(1).join("\n");
+                    if (tentativaAnterior && plano.acao === "avisar") plano.comentario = null;
                     const g = await gravarPlano(plano, d); plano.gravacao = g;
-                    await d.registrar({ action: plano.acao === "gravar" ? "agente_pci_gravou" : "agente_pci_avisou", entityId: plano.cardId, status: g.falhas && g.falhas.length ? "parcial" : "success", metadata: { titulo: plano.titulo, campos: plano.campos, desfazer: plano.acao === "gravar" ? plano.desfazer : plano.campos.map(c => ({ campo: c.campo, valorAnterior: c.de })), aviso: plano.aviso || null, falhas: g.falhas || [], motivoNaoGravou: g.motivo || null } });
+                    if (g.falhaTotal) {
+                        await d.registrar({ action: "agente_pci_falhou", entityId: plano.cardId, status: "falha", metadata: { titulo: plano.titulo, campos: plano.campos, falhas: g.falhas, tentativas } });
+                        plano.acao = "falhou"; planos.push(plano); continue;
+                    }
+                    await d.registrar({ action: plano.acao === "gravar" ? "agente_pci_gravou" : "agente_pci_avisou", entityId: plano.cardId, status: g.falhas && g.falhas.length ? "parcial" : "success", metadata: { titulo: plano.titulo, campos: plano.campos, desfazer: plano.acao === "gravar" ? plano.desfazer : plano.campos.map(c => ({ campo: c.campo, valorAnterior: c.de })), aviso: plano.aviso || null, falhas: g.falhas || [], motivoNaoGravou: g.motivo || null, tentativas } });
                 } else {
                     await d.registrar({ action: "agente_pci_ignorou", entityId: plano.cardId, status: "success", metadata: { titulo: plano.titulo, motivo: plano.motivo } });   // marca como tratado: não reanalisa a cada ciclo
                 }

@@ -19,6 +19,8 @@ function resumir(linhas) {
             if (m.reanalisadoSemMudanca) continue;                       // renovação silenciosa: não é novidade
             r.duvidas.push({ ...base, motivos: (m.aviso && m.aviso.motivos) || [], sugestao: m.aviso && m.aviso.sugestao, pciLimpo: (m.campos || []).some(c => c.campo === "perfil_pci" && c.para == null) });
             (m.falhas || []).forEach(f => r.falhas.push({ ...base, ...f }));
+        } else if (l.action === "agente_pci_falhou") {   // gravação que falhou por inteiro (será tentada de novo)
+            (m.falhas || []).forEach(f => r.falhas.push({ ...base, ...f }));
         } else if (l.action === "agente_pci_resolvido") r.resolvidosManual.push(base);
         else if (l.action === "agente_pci_ignorou") r.ignorados.push({ ...base, motivo: m.motivo || "" });
     }

@@ -131,11 +131,9 @@ describe("Botões Vendido / Perdido: para onde cada um leva o card no pipe CRM B
     });
 });
 
-describe("FALHAS CONHECIDAS (01/12/2026) — test.failing: o teste passa enquanto a falha existe e quebra quando for corrigida", () => {
-    // O robô pci12a-prazo (60 dias) manda o card para a etapa "Prazo Vencido" (RD_STAGE_PERDIDO). No pipe único CRM BOXER SOLDAS essa fase NÃO existe,
-    // então updateLead lança "etapa sem fase correspondente" e o 12a vencido nunca é arquivado (os primeiros vencem em ~4 dias).
-    test.failing("o 12a vencido (60 dias) tem fase de destino no pipe CRM BOXER SOLDAS", () => {
-        expect(P.faseParaEtapaRdReversa("CRM BOXER SOLDAS", C.RD_STAGE_PERDIDO)).toBeTruthy();
+describe("12a vencido (60 dias) no pipe CRM BOXER SOLDAS", () => {
+    test("o destino é Perdidos | Sem Perfil (o pipe único não tem 'Prazo Vencido'; decisão do André, 01/12/2026)", () => {
+        expect(P.faseParaEtapaRdReversa("CRM BOXER SOLDAS", C.RD_STAGE_PERDIDO)).toBe("Perdidos | Sem Perfil");
     });
 });
 

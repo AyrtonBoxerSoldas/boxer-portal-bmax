@@ -127,10 +127,12 @@ app.get("/api/motor/consulta-lead", async (req, res) => {
 
         const { buscarLead } = require("./services/rd.leads.service");
         const resultado = await buscarLead(req.query.q);
-        res.json(resultado);
+        // o Motor mostra de onde veio a consulta (Pipefy, não o RD): CNPJ é sempre ao vivo; nome/e-mail/telefone vêm do índice atualizado até 3x/dia
+        const doPipefy = (process.env.CRM_PROVIDER || "rd") === "pipefy";
+        res.json({ ...resultado, fonte: { sistema: doPipefy ? "Pipefy (CRM BOXER SOLDAS)" : "RD Station CRM", tipo: resultado.tipoDetectado === "cnpj" ? "ao_vivo" : "indice" } });
     } catch (err) {
         logger.error({ message: "Erro na consulta de lead", error: err.message, stack: err.stack });
-        res.status(500).json({ error: "Falha ao consultar RD Station" });
+        res.status(500).json({ error: "Falha ao consultar o CRM (Pipefy)" });
     }
 });
 
@@ -412,8 +414,8 @@ app.get("/api/cron/sync-revenda-rep-rd", async (req, res) => {
             if (novos.length) {
                 await sendEmail(process.env.EMAIL_FALLBACK || "andre.coelho@boxersoldas.com.br",
                     `BMAX - ${novos.length} lead(s) com revenda sem login no Portal (corrigir o nome no RD)`,
-                    `<p>Os leads abaixo estão no RD com um nome de revenda que <strong>nenhum login do Portal enxerga</strong>. A revenda não vê o lead e o prazo de 48h (PCI 12) não é contado enquanto isso:</p>
-                     <ul>${novos.map(x => `<li><a href="https://crm.rdstation.com/app/deals/${x.id}">${x.nome}</a> — REVENDA/LOJA: <strong>${x.revenda}</strong> ${x.pci ? "(" + x.pci + ")" : ""}</li>`).join("")}</ul>
+                    `<p>Os leads abaixo estão no Pipefy com um nome de revenda que <strong>nenhum login do Portal enxerga</strong>. A revenda não vê o lead e o prazo de 48h (PCI 12) não é contado enquanto isso:</p>
+                     <ul>${novos.map(x => `<li><a href="https://app.pipefy.com/open-cards/${x.id}">${x.nome}</a> — REVENDA/LOJA: <strong>${x.revenda}</strong> ${x.pci ? "(" + x.pci + ")" : ""}</li>`).join("")}</ul>
                      <p>Corrija o campo REVENDA/LOJA no card para o nome da revenda cadastrada. No Portal (admin) há o alerta "Revenda sem login" listando todos.</p>`);
             }
             await saveSnapshot("leads_sem_login_avisados", Object.fromEntries(semLogin.map(x => [x.id, true])));
@@ -685,7 +687,7 @@ app.get("/api/cron/pci12a-prazo", async (req, res) => {
     try {
         const { getLeads, getCustomField, updateLead, getDealById, buscarDataAssumidoNoRD } = require("./services/rd.leads.service");
         const { buscarPrazos12a, registrarAssumido, marcarArquivado12a, buscarDataAssumidoNaAuditoria } = require("./services/pci12Tracking.service");
-        const { RD_STAGE_PERDIDO, RD_STAGE_PERDIDO_REVENDA, RD_STAGE_VENDA_EFETIVADA, RD_STAGE_VENDIDO, RD_STAGE_ENTREGA_TECNICA } = require("./config/constants");
+        const { RD_STAGE_PERDIDO, RD_STAGE_PERDIDO_REVENDA, RD_STAGE_VENDA_EFETIVADA, RD_STAGE_VENDIDO, RD_STAGE_ENTREGA_TECNICA, RD_STAGE_EXCLUIDO } = require("./config/constants");
         const dryRun = req.query.dry === "1";
         const finais = new Set([RD_STAGE_PERDIDO, RD_STAGE_PERDIDO_REVENDA, RD_STAGE_VENDA_EFETIVADA, RD_STAGE_VENDIDO, RD_STAGE_ENTREGA_TECNICA]);
 
@@ -725,7 +727,9 @@ app.get("/api/cron/pci12a-prazo", async (req, res) => {
                 await updateLead(dealId, { data: { stage_id: RD_STAGE_PERDIDO } });
                 // Confirma que o RD de fato moveu (etapa do funil BMAX) antes de dar como arquivado.
                 const depois = await getDealById(dealId);
-                if (depois?.deal_stage?.id !== RD_STAGE_PERDIDO) throw new Error("RD não confirmou a mudança para Prazo Vencido");
+                // no Pipefy, Perdidos | Sem Perfil aparece como EXCLUIDO (fora do painel); no RD era Prazo Vencido
+                if (![RD_STAGE_PERDIDO, RD_STAGE_EXCLUIDO].includes(depois?.deal_stage?.id)) throw new Error("O CRM não confirmou a mudança para a fase de prazo vencido");
+                try { await require("./services/pci12Rastreio.service").registrarVencido(p.deal_id); } catch (e) { logger.error({ message: "Rastreio do 12a (vencido) falhou", dealId, error: e.message }); }
                 await marcarArquivado12a(p.deal_id);
                 await require("./services/pci12Desfecho.service").registrarResultado12a(p.deal_id, "vencido", "robo");
                 resultado.arquivados++;

@@ -55,13 +55,17 @@ describe("Vendido / Perdido do PCI12A", () => {
         expect(RD.updateLead).not.toHaveBeenCalled();
     });
 
-    // FALHA CONHECIDA (01/12/2026): o servidor aceita venda SEM valor (vazio vira 0) e com valor 0 — a venda do 12a fica registrada como R$ 0 e não serve para ROI.
-    // test.failing: passa enquanto a falha existe; quando o servidor passar a exigir valor > 0, este teste quebra e vira um teste normal.
-    test.failing("VENDIDO com valor vazio ou zero deveria ser recusado (hoje grava R$ 0)", async () => {
-        for (const valor of [undefined, "", "0"]) {
+    test("VENDIDO com valor vazio, zero ou negativo é recusado: tem que ser o valor da venda, maior que zero", async () => {
+        for (const valor of [undefined, "", "0", "0,00", 0, "-1"]) {
             const r = res(); await updateLeadResultado(req("revenda", { dealId: "100", resultado: "vendido", valor }), r);
-            expect(r.code).toBe(400);
+            expect(r.code).toBe(400); expect(String(r.body.error)).toMatch(/maior que zero/);
         }
+        expect(RD.updateLead).not.toHaveBeenCalled();
+    });
+
+    test("toda venda deixa COMENTÁRIO no card (VENDIDO PELA REVENDA com o valor), não só o PCI X", async () => {
+        const r = res(); await updateLeadResultado(req("revenda", { dealId: "100", resultado: "vendido", valor: 999 }), r);
+        expect(And.registrar).toHaveBeenCalledWith(expect.objectContaining({ tipo: "venda", observacao: "Valor R$ 999", pci: "PCI 12a" }), expect.anything());
     });
 
     test("resultado inválido é recusado", async () => { const r = res(); await updateLeadResultado(req("revenda", { dealId: "100", resultado: "talvez" }), r); expect(r.code).toBe(400); });

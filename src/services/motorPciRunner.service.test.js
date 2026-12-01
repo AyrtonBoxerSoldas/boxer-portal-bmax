@@ -88,7 +88,7 @@ describe("Agente PCI: reanálise de cards em dúvida", () => {
     test("alguém preencheu o PCI à mão: mantém o PCI, completa os demais campos e tira a etiqueta ⚠ Incompleto", async () => {
         const { deps, chamadas } = deps2({ conf: "alta", linha: { aviso: { motivos: ["x"] } }, pciAtual: "PCI 10", etiquetasCard: ["⚠ Incompleto"] });
         await R.rodar({ modo: "gravar", deps });
-        expect(chamadas.campos.map(c => c[0])).not.toContain("perfil_pci"); expect(chamadas.mutacoes.length).toBe(1); expect(chamadas.regs[0].action).toBe("agente_pci_gravou");
+        expect(chamadas.campos.map(c => c[0])).not.toContain("perfil_pci"); expect(chamadas.mutacoes.length).toBe(2); expect(chamadas.regs[0].action).toBe("agente_pci_gravou");
     });
     test("em dúvida pelos mesmos motivos: não repete comentário nem e-mail", async () => {
         const { deps, chamadas } = deps2({ conf: "baixa", linha: { aviso: { motivos: ["classificação sem confiança suficiente"] } } });
@@ -99,7 +99,7 @@ describe("Agente PCI: reanálise de cards em dúvida", () => {
         const { deps, chamadas } = deps2({ conf: "alta", linha: { aviso: { motivos: ["x"] } } });
         await R.rodar({ modo: "gravar", deps });
         expect(chamadas.campos.length).toBeGreaterThan(0); expect(chamadas.comentarios[0]).toMatch(/reanalisei/);
-        expect(chamadas.mutacoes.length).toBe(1);
+        expect(chamadas.mutacoes.length).toBe(2);
     });
 });
 
@@ -213,12 +213,32 @@ describe("Agente PCI: card em dúvida que alguém mexeu (PCI à mão) — comple
         const campos = chamadas.campos.map(c => c[0]);
         expect(campos).not.toContain("perfil_pci"); expect(campos).toEqual(expect.arrayContaining(["revenda_loja", "representante"]));
         expect(chamadas.comentarios[0]).toContain("PCI foi preenchido manualmente (PCI 7)"); expect(chamadas.comentarios[0]).toContain("completei os demais campos");
-        expect(chamadas.mutacoes.length).toBe(1);   // tira a etiqueta ⚠ Incompleto
+        expect(chamadas.mutacoes.length).toBe(2);   // 1) acrescenta RD: Indústria  2) tira a etiqueta ⚠ Incompleto
         expect(chamadas.regs[0].action).toBe("agente_pci_gravou");
     });
     test("se ainda falta dado para completar, só tira a etiqueta (como antes)", async () => {
         const { deps, chamadas } = deps3({ estadoRes: "duvida" });
         await R.rodar({ modo: "gravar", deps });
         expect(chamadas.campos).toEqual([]); expect(chamadas.regs[0].action).toBe("agente_pci_resolvido");
+    });
+});
+
+describe("Agente PCI: etiqueta RD: Indústria (só acrescenta, nunca remove as outras)", () => {
+    test("lead classificado ganha RD: Indústria mantendo as demais etiquetas do card", async () => {
+        const { deps, chamadas } = montaDeps("alta");
+        const base = deps.pipefyFetch;
+        deps.pipefyFetch = async (q, v) => /current_phase/.test(q) ? { card: { id: "9", current_phase: { name: "Lead" }, labels: [{ id: "1", name: "Qualificado" }, { id: "2", name: "Via IA (WhatsApp)" }] } } : base(q, v);
+        await R.rodar({ modo: "gravar", deps });
+        expect(chamadas.mutacoes.length).toBe(1);
+        expect(chamadas.mutacoes[0]).toMatch(/updateCard/);
+    });
+    test("quem já tem RD: Indústria não recebe de novo", async () => {
+        const A = require("./motorPciAgente.service");
+        const a = { card: { id: "7", titulo: "x", fase: "Lead", pci: null, etiquetas: ["RD: Indústria", "Qualificado"] }, origem: { origem: "boxer", motivo: "m" }, geo: { uf: "GO", cidade: "Goiânia" }, responsavel: null,
+            resultado: { estado: "definido", pci: "PCI 11", confianca: "alta", revenda: { nome: "Ipanema Soldas (LT)", km: 5 }, representante: "Victor VLM", alertas: [], faltando: [] } };
+        const opc = { pci: ["PCI 11"], revenda: ["Ipanema Soldas (LT)"], representante: ["Victor VLM"], estado: [], segmento: [], classe: [] };
+        expect(A.montarPlano(a, opc).adicionarEtiquetas).toEqual([]);
+        a.card.etiquetas = ["Qualificado"];
+        expect(A.montarPlano(a, opc).adicionarEtiquetas.map(e => e.name)).toEqual(["RD: Indústria"]);
     });
 });

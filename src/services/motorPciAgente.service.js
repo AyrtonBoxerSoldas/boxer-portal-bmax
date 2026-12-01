@@ -8,6 +8,8 @@
 //  - Responsável só é definido em card criado depois da entrada em produção (não mexe nos que já existem).
 
 const ETIQUETA_INCOMPLETO = { id: "318218387", name: "⚠ Incompleto" };
+// Lead da Boxer classificado pelo agente passa a ter a etiqueta RD: Indústria (sem ela o Portal não mostra o card à revenda nem o conta como venda Indústria). SÓ ACRESCENTA: nunca remove outras.
+const ETIQUETA_INDUSTRIA = { id: "318205346", name: "RD: Indústria" };
 // Etiqueta do lead blindado: só é usada se existir no Pipefy e o id estiver em AGENTE_PCI_ETIQUETA_BLINDADO_ID (criada com autorização do André); sem ela o agente só comenta.
 const etiquetaBlindado = () => (process.env.AGENTE_PCI_ETIQUETA_BLINDADO_ID ? { id: String(process.env.AGENTE_PCI_ETIQUETA_BLINDADO_ID), name: "🛡 Blindado (revenda)" } : null);
 const MOTIVO_PERDA_BLINDADO = "CONSUMIDOR FINAL/ INDICADO A REVENDA";   // opção existente do campo Motivo de perda
@@ -116,7 +118,7 @@ function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30", preservarPci
     if (!novo.length) return { ...base, acao: "sem_mudanca", motivo: "o card já está como o agente classificaria", campos: [] };
     const linhas = novo.map(x => `• ${x.rotulo}: ${x.de ? `${x.de} → ` : ""}${x.para}`);
     return {
-        ...base, acao: "gravar", campos: novo, desfazer: novo.map(x => ({ campo: x.campo, valorAnterior: x.de })),
+        ...base, acao: "gravar", campos: novo, desfazer: novo.map(x => ({ campo: x.campo, valorAnterior: x.de })), adicionarEtiquetas: (c.etiquetas || []).includes(ETIQUETA_INDUSTRIA.name) ? [] : [ETIQUETA_INDUSTRIA],
         comentario: `🤖 Agente PCI classificou este lead (${r.pci}, confiança ${r.confianca}).\n${linhas.join("\n")}\nOrigem: ${analise.origem.origem} (${analise.origem.motivo}). Raio de ${r.revenda ? `${r.revenda.km} km da revenda` : "nenhuma revenda"}.`,
     };
 }
@@ -152,4 +154,4 @@ function montarEmailSimulacao(planos, { dataBr = "" } = {}) {
     };
 }
 
-module.exports = { FASE_PERDIDOS, FASE_LEAD_ID, MOTIVO_PERDA_BLINDADO, etiquetaBlindado, montarEmailSimulacao, ETIQUETA_INCOMPLETO, DESTINATARIOS_AVISO, opcaoDoPipefy, opcaoDoEstado, montarPlano, montarEmailAviso, linkDoCard };
+module.exports = { ETIQUETA_INDUSTRIA, FASE_PERDIDOS, FASE_LEAD_ID, MOTIVO_PERDA_BLINDADO, etiquetaBlindado, montarEmailSimulacao, ETIQUETA_INCOMPLETO, DESTINATARIOS_AVISO, opcaoDoPipefy, opcaoDoEstado, montarPlano, montarEmailAviso, linkDoCard };

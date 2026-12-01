@@ -213,9 +213,9 @@ async function updateLeadResultado(req, res) {
         }
         const valorNumero = Number(String(valor ?? "").replace(",", "."));
 
-        if (!ehPerda && (!Number.isFinite(valorNumero) || valorNumero < 0)) {
+        if (!ehPerda && (!Number.isFinite(valorNumero) || valorNumero <= 0)) {
             return res.status(400).json({
-                error: "Informe um valor numérico válido"
+                error: "Informe o valor da venda: um número maior que zero"
             });
         }
 
@@ -250,9 +250,21 @@ async function updateLeadResultado(req, res) {
                 await andamento.registrar({ dealId, tipo: "perda", motivo: req.body.motivo, observacao: req.body.observacao, pci: leadAlvo?.pci, revenda: nomeRevendaDe(req, leadAlvo), usuario: req.user.username, leadNome: leadAlvo?.nome }, createNote);
             } catch (e) { logger.error({ message: "Perda aplicada, mas o motivo não foi gravado", dealId, error: e.message }); }
         }
+        // Toda venda marcada pelo botão deixa COMENTÁRIO no card (antes só o PCI X deixava) — regra do André, 01/12/2026: toda interação do 12/12a comenta
+        if (!ehPerda) {
+            try { await andamento.registrar({ dealId, tipo: "venda", observacao: `Valor R$ ${valorNumero}`, pci: leadAlvo?.pci, revenda: nomeRevendaDe(req, leadAlvo), usuario: req.user.username, leadNome: leadAlvo?.nome }, createNote); }
+            catch (e) { logger.error({ message: "Venda aplicada, mas o comentário não foi gravado", dealId, error: e.message }); }
+        }
+        // Rastreio do 12a no Pipefy: etiqueta, data de fechamento, motivo de perda (para relatórios, BAV, ROI/MQL do marketing)
+        if (leadAlvo && String(leadAlvo.pci || "").replace(/\s/g, "").toUpperCase() === "PCI12A") {
+            try {
+                const rast = require("../services/pci12Rastreio.service");
+                if (ehPerda) await rast.registrarPerdido(dealId, { motivo: req.body.motivo, observacao: req.body.observacao, usuario: req.user.username, revenda: nomeRevendaDe(req, leadAlvo) });
+                else await rast.registrarVendido(dealId);
+            } catch (e) { logger.error({ message: "Resultado aplicado, mas o rastreio do 12a no Pipefy falhou", dealId, error: e.message }); }
+        }
         if (ehX) {
             try {
-                if (!ehPerda) await andamento.registrar({ dealId, tipo: "venda", observacao: `Valor R$ ${valorNumero}`, pci: leadAlvo.pci, revenda: nomeRevendaDe(req, leadAlvo), usuario: req.user.username, leadNome: leadAlvo.nome }, createNote);
                 await pciX.encerrar(dealId);
             } catch (e) { logger.error({ message: "PCI X finalizado, mas o registro do desfecho falhou", dealId, error: e.message }); }
         }

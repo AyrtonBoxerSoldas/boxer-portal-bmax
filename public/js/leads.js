@@ -686,8 +686,8 @@ document.addEventListener("click", async (e) => {
 
   const valorNumero = resultado === "perdido" ? 0 : Number(valor.replace(",", "."));
 
-  if (!Number.isFinite(valorNumero) || valorNumero < 0) {
-    toast("Informe um valor numerico valido.", "warn");
+  if (!Number.isFinite(valorNumero) || valorNumero < 0 || (resultado !== "perdido" && valorNumero <= 0)) {
+    toast("Informe o valor da venda: um número maior que zero.", "warn");
     inputValor?.focus();
     return;
   }

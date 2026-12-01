@@ -252,11 +252,17 @@ async function fetchDealsBmaxInterno() {
 // Cards sem nenhuma etiqueta "RD:" (criados direto no Pipefy) continuam dentro.
 // REGRA FINAL (André, 25/11/2026): SOMENTE cards com a etiqueta "RD: Indústria". "RD: BMAX" = negociações da revenda que ela vende sozinha (só Performance);
 // "RD: SDR" e "RD: Revenda" e cards sem etiqueta ficam fora. Modo RD (sem etiquetas na leitura) não filtra.
+const ETIQUETAS_PORTAL = (process.env.PORTAL_ETIQUETAS_VENDA_INDUSTRIA || "RD: Indústria").split(",").map(s => s.trim()).filter(Boolean);
 function ehFunilPortal(d) {
     if (!d || !Array.isArray(d.etiquetas)) return true;   // leitura do RD: o funil já vem filtrado pelo pipeline
-    return d.etiquetas.includes("RD: Indústria");
+    // etiquetas que entram no Portal como venda Indústria (PORTAL_ETIQUETAS_VENDA_INDUSTRIA, separadas por vírgula; padrão só RD: Indústria)
+    return ETIQUETAS_PORTAL.some(e => d.etiquetas.includes(e));
 }
 const ehFunilBmax = d => !!(d && Array.isArray(d.etiquetas) && d.etiquetas.includes("RD: BMAX") && !d.etiquetas.includes("RD: Indústria"));
+// Consulta de Lead / blindagem no Pipefy (01/12/2026): "no funil BMAX" = etiqueta RD: BMAX do pipe único (antes só o pipe antigo chamado BMAX, que não recebe mais cards)
+const ehBmaxPipefy = d => d._pipelineNome === "BMAX" || ehFunilBmax(d);
+// Cards de TODOS os funis para as checagens de duplicidade (nome+cidade, filiais): Pipefy em produção, RD só no modo antigo
+const dealsParaChecagem = () => (CRM_PROVIDER === "pipefy" ? require("./pipefyLeads.service").fetchAllCardsConsultaLeadPipefy() : fetchAllDealsAllPipelines());
 
 async function getLeads(username, role) {
     let allDeals = await fetchAllDealsFromRD();
@@ -517,7 +523,7 @@ const chaveNome = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").
 async function getLeadDuplicadoPorNome(nome, cidade) {
     const k = chaveNome(nome), c = chaveNome(cidade);
     if (k.length < 8 || !c) return null;
-    const deals = await fetchAllDealsAllPipelines();
+    const deals = await dealsParaChecagem();
     return deals.find(d => dealBloqueiaDuplicata(d) && chaveNome(d.name) === k && chaveNome(getCustomField(d, 'CIDADE')) === c) || null;
 }
 
@@ -528,7 +534,7 @@ async function analisarUnidadesDaEmpresa({ cnpj, cidade, deals = null }) {
     const d14 = String(cnpj || "").replace(/\D/g, "");
     if (d14.length !== 14) return [];
     const raiz = d14.slice(0, 8), c = chaveNome(cidade);
-    const todos = deals || await fetchAllDealsAllPipelines();
+    const todos = deals || await dealsParaChecagem();
     return todos
         .filter(d => dealBloqueiaDuplicata(d))
         .filter(d => { const x = String(getCustomField(d, "CNPJ") || "").replace(/\D/g, ""); return x.length === 14 && x.slice(0, 8) === raiz && x !== d14; })
@@ -703,6 +709,8 @@ async function reatribuirRepresentanteDaRevendaNoRD(revendaNome, novoRep, opts =
 // caminho BOX>REV…"; ou "Revenda conduz o atendimento" nos leads trazidos pela revenda) e, em último caso, notas do card com o mesmo texto.
 // Devolve a mais antiga como Date, ou null.
 async function buscarDataAssumidoNoRD(dealId) {
+    // Pipefy em produção: lê os comentários do card (nunca a API do RD)
+    if (CRM_PROVIDER === "pipefy") return require("./pipefyLeads.service").buscarDataAssumidoNoPipefy(dealId);
     const RE = /revenda assumiu|revenda conduz|caminho BOX>REV|assumiu o atendimento/i;
     const datas = [];
     try {
@@ -1249,7 +1257,7 @@ async function buildConsultaLeadIndex() {
         // _pipelineId nunca bate com o ObjectId do RD pra um deal do Pipefy —
         // emFunilBmax precisa ser corrigido aqui, na fronteira (dealParaResultado
         // continua genérico, sem saber nada sobre Pipefy).
-        resultados = deals.map(d => ({ ...dealParaResultado(d), emFunilBmax: d._pipelineNome === "BMAX" }));
+        resultados = deals.map(d => ({ ...dealParaResultado(d), emFunilBmax: ehBmaxPipefy(d) }));
     } else {
         const deals = await fetchAllDealsAllPipelines();
         resultados = deals.map(dealParaResultado);
@@ -1320,7 +1328,7 @@ async function buscarLead(termoBruto) {
             deals = await require("./pipefyLeads.service").fetchAllCardsConsultaLeadPipefy({ forcarIncremental: true });
             encontrados = deals
                 .filter(d => soDigitos(getCustomField(d, "CNPJ")) === digitos)
-                .map(d => ({ ...dealParaResultado(d), emFunilBmax: d._pipelineNome === "BMAX", bloqueiaNovaNegociacao: dealBloqueiaDuplicata(d) }));
+                .map(d => ({ ...dealParaResultado(d), emFunilBmax: ehBmaxPipefy(d), bloqueiaNovaNegociacao: dealBloqueiaDuplicata(d) }));
         } else {
             deals = await fetchAllDealsAllPipelines();
             encontrados = deals
@@ -1470,6 +1478,7 @@ module.exports = {
     fetchAllDealsFromRD,
     fetchDealsBmaxInterno,
     ehFunilPortal,
+    ehBmaxPipefy,
     getInfoDeLeads,
     getLeads,
     buildLeadsCards,

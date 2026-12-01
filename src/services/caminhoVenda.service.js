@@ -285,6 +285,8 @@ async function aplicarCaminhoVenda(dealId, caminho, cidade, estado, opts = {}) {
         try { await registrarAssumido(dealId); } catch (e) {
             logger.error({ message: "Erro ao registrar início do prazo de 60 dias do PCI12a", dealId, error: e.message });
         }
+        // Rastreio no Pipefy: etiqueta "12A – Revenda atende", data de assumir e data em que vencem os 60 dias (melhor esforço)
+        try { await require("./pci12Rastreio.service").registrarAssumiu(dealId); } catch (e) { logger.error({ message: "Rastreio do 12a (assumiu) falhou", dealId, error: e.message }); }
     }
 
     const resultPci = getCustomField(result, "PERFIL PCI");

@@ -100,6 +100,14 @@ async function gravarPlano(plano, deps) {
             feitos.push(resp);
         } catch (e) { falhas.push({ campo: "respons_vel", erro: String(e.message || e).slice(0, 200) }); plano.etiqueta = plano.etiqueta || A.ETIQUETA_INCOMPLETO; plano.aviso = plano.aviso || { motivos: [], sugestao: null }; plano.aviso.motivos.push("não consegui atribuir o responsável: " + String(e.message || e).slice(0, 120)); plano.acao = plano.acao === "gravar" ? "avisar" : plano.acao; }
     }
+    // Acrescenta RD: Indústria (só ela, só se faltar) mantendo TODAS as outras etiquetas do card
+    if (plano.adicionarEtiquetas && plano.adicionarEtiquetas.some(e => String(e.id) === String(A.ETIQUETA_INDUSTRIA.id)) && !(vivo.labels || []).some(l => String(l.id) === String(A.ETIQUETA_INDUSTRIA.id))) {
+        try {
+            const ids = [...new Set([...(vivo.labels || []).map(l => String(l.id)), String(A.ETIQUETA_INDUSTRIA.id)])];
+            await deps.pipefyFetch(`mutation($id: ID!, $labels: [ID]) { updateCard(input: { id: $id, label_ids: $labels }) { card { id } } }`, { id: plano.cardId, labels: ids });
+            vivo.labels = [...(vivo.labels || []), { id: A.ETIQUETA_INDUSTRIA.id, name: A.ETIQUETA_INDUSTRIA.name }];   // as próximas etiquetas partem do conjunto já atualizado
+        } catch (e) { falhas.push({ campo: "etiqueta", erro: String(e.message || e).slice(0, 200) }); }
+    }
     // etiquetas permitidas: só ⚠ Incompleto e (se configurada) a de blindado
     if (plano.etiqueta && [String(A.ETIQUETA_INCOMPLETO.id), String((A.etiquetaBlindado() || {}).id || "")].includes(String(plano.etiqueta.id))) {
         try {

@@ -1207,6 +1207,18 @@ async function transferirCardParaIndustria(cardOrigemId, nomePipeOrigem, destino
     return cardNovo.id;
 }
 
+// Data em que a revenda assumiu o 12a, lida dos COMENTÁRIOS do próprio card no Pipefy (as "tarefas" do Portal viram comentário): "Revenda Assumiu o Atendimento" ou
+// "Revenda conduz o atendimento". Devolve a mais antiga como Date, ou null. Substitui a leitura que ainda ia à API do RD (01/12/2026).
+async function buscarDataAssumidoNoPipefy(dealId) {
+    const RE = /revenda assumiu|revenda conduz|caminho BOX>REV|assumiu o atendimento/i;
+    try {
+        const cardId = await resolverCardId(dealId);
+        const datas = (await getCardComments(cardId)).filter(c => RE.test(String(c.text || ""))).map(c => new Date(c.created_at)).filter(d => !isNaN(d));
+        datas.sort((a, b) => a - b);
+        return datas[0] || null;
+    } catch (e) { return null; }
+}
+
 async function updateLeadPipefy(id, body) {
     // A1 (2º adendo, 23/10/2026): id recebido pode ser um ID do RD (vindo de
     // tabelas do BMAX como bmax_pci12_tracking/bmax_pci12a_prazo) — sem
@@ -1553,6 +1565,7 @@ module.exports = {
     getLeadNotesPipefy,
     getDealByIdPipefy,
     resolverCardId,
+    buscarDataAssumidoNoPipefy,
     invalidarCachePipefy,
     renomearRepresentanteNoPipefy,
     renomearRevendaNoPipefy,

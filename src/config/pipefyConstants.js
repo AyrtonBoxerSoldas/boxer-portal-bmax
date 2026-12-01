@@ -323,7 +323,9 @@ const PREFERENCIA_ETAPA_RD_PARA_FASE = {
     // (23/11/2026) — Vendido -> "Venda Efetiva"; Perdido -> "Perdidos | Sem Perfil" (única fase de perda do pipe).
     "CRM BOXER SOLDAS": {
         [RD_STAGE_VENDIDO]: "Venda Efetiva",
-        [RD_STAGE_PERDIDO_REVENDA]: "Perdidos | Sem Perfil"
+        [RD_STAGE_PERDIDO_REVENDA]: "Perdidos | Sem Perfil",
+        // 12a vencido (60 dias): no pipe único não existe "Prazo Vencido"; vai para Perdidos | Sem Perfil (decisão do André, 01/12/2026)
+        [RD_STAGE_PERDIDO]: "Perdidos | Sem Perfil"
     }
 };
 

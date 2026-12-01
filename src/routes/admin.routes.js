@@ -62,11 +62,12 @@ async function syncRevendasAfterChange() {
 router.get("/revendas-rd", authenticate, authorize(["adm"]), async (req, res) => {
     try {
         const { RD_CUSTOM_FIELDS } = require("../config/constants");
-        const rdToken = process.env.RD_CRM_TOKEN;
-        const cfRes = await fetch(`https://crm.rdstation.com/api/v1/custom_fields?token=${rdToken}`);
-        const allFields = await cfRes.json();
-        const revendaField = allFields.find(f => f.id === RD_CUSTOM_FIELDS.REVENDA_LOJA);
-        const optsRD = (revendaField?.opts || []).map(o => o.trim()).filter(o => o && o !== "Sem Revenda");
+        // lista de revendas = opções do campo Revenda/Loja do Pipefy (CRM BOXER SOLDAS); não consulta mais o RD (01/12/2026)
+        const pf = await require("../services/pipefy.service").pipefyFetch(`query { pipe(id: 307242360) { start_form_fields { id options } } }`);
+
+
+        const revendaField = ((pf.pipe && pf.pipe.start_form_fields) || []).find(f => f.id === "revenda_loja");
+        const optsRD = (revendaField?.options || []).map(o => String(o).trim()).filter(o => o && !/^sem revenda$/i.test(o));
 
         // ?simples=1: só os nomes da lista do RD (modal Editar Revenda) — pula a varredura de TODOS os
         // leads e os grupos, que era o que deixava o Editar lento (28/10/2026).

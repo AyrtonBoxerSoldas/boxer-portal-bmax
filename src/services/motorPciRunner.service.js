@@ -23,6 +23,14 @@ async function tratadosHoje(sequelize) {
 const CAMPOS_BLINDADO = new Set(["motivo_de_perda", "observa_o_da_perda"]);
 const CAMPOS_GRAVAVEIS = new Set(["perfil_pci", "revenda_loja", "representante", "segmento_de_produto", "estado", "cidade", "classe_de_pre_o", "cep"]);
 
+// Teto de alterações por dia. AGENTE_PCI_LIMITE_DIA vale até AGENTE_PCI_LIMITE_ATE (ISO, opcional); depois dessa data volta sozinho ao padrão de 50
+// (usado para a revisão geral de 01/12/2026: limite alto só naquele dia, 50 por dia a partir de 02/12).
+function tetoDoDia(env = process.env, agora = new Date()) {
+    const lim = Number(env.AGENTE_PCI_LIMITE_DIA) || LIMITE_DIA_PADRAO;
+    if (env.AGENTE_PCI_LIMITE_ATE && agora.getTime() > new Date(env.AGENTE_PCI_LIMITE_ATE).getTime()) return LIMITE_DIA_PADRAO;
+    return lim;
+}
+
 function modoAtual(env = process.env) { const m = String(env.AGENTE_PCI_MODO || "desligado").trim().toLowerCase(); return MODOS.includes(m) ? m : "desligado"; }
 
 async function opcoesDoPipefy(pipefyFetch) {
@@ -126,7 +134,7 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
     // limite diário (só vale para gravação real)
     let restante = limite;
     if (modo === "gravar") {
-        const teto = Number(process.env.AGENTE_PCI_LIMITE_DIA) || LIMITE_DIA_PADRAO;
+        const teto = tetoDoDia();
         restante = Math.min(limite, teto - await tratadosHoje(d.sequelize));
         if (restante <= 0) return { modo, resumo: `limite diário de ${teto} cards atingido; o resto fica para amanhã`, planos: [] };
     }

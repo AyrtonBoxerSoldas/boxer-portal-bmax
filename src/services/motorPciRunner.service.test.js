@@ -185,3 +185,13 @@ describe("Agente PCI: lead blindado no executor", () => {
         expect(r.falhas.find(f => f.campo === "fase")).toBeTruthy();
     });
 });
+
+describe("Agente PCI: teto do dia", () => {
+    test("AGENTE_PCI_LIMITE_DIA vale até AGENTE_PCI_LIMITE_ATE; depois volta ao padrão de 50", () => {
+        const env = { AGENTE_PCI_LIMITE_DIA: "150", AGENTE_PCI_LIMITE_ATE: "2026-12-02T03:00:00Z" };
+        expect(R.tetoDoDia(env, new Date("2026-12-01T20:00:00Z"))).toBe(150);
+        expect(R.tetoDoDia(env, new Date("2026-12-02T03:00:01Z"))).toBe(50);
+        expect(R.tetoDoDia({}, new Date())).toBe(50);
+        expect(R.tetoDoDia({ AGENTE_PCI_LIMITE_DIA: "80" }, new Date())).toBe(80);
+    });
+});

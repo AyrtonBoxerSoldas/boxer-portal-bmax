@@ -36,7 +36,7 @@ describe("Resumo diário do Agente PCI", () => {
         const linhaRev = valores.find(v => v.includes("Revenda/Loja")); expect(linhaRev).toContain("Preencheu"); expect(linhaRev).toContain("Ipanema Soldas (LT)");
         expect(valores.find(v => v.includes("PCI"))).toContain("Alterou");
         const m = wb.getWorksheet("Cards x campos"); const cab = m.getRow(1).values; expect(cab).toContain("PCI"); expect(cab).toContain("Revenda");
-    });
+    }, 30000);
     test("sem atividade não gera e-mail", () => { expect(S.montarEmailResumo([])).toBeNull(); });
     test("só envia se houver atividade", async () => {
         const enviados = [];

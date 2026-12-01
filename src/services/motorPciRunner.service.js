@@ -224,4 +224,4 @@ async function desfazer(cardId, { deps = {} } = {}) {
     return { ok: true, restaurados };
 }
 
-module.exports = { tratadosHoje, LIMITE_DIA_PADRAO, emailDoResponsavel, rodar, desfazer, modoAtual, gravarPlano, MODOS, CAMPOS_GRAVAVEIS };
+module.exports = { tetoDoDia, tratadosHoje, LIMITE_DIA_PADRAO, emailDoResponsavel, rodar, desfazer, modoAtual, gravarPlano, MODOS, CAMPOS_GRAVAVEIS };

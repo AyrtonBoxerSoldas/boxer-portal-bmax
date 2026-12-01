@@ -12,7 +12,7 @@ describe("Resumo diário do Agente PCI", () => {
     ];
     test("separa inserido (campo vazio) de alterado (já tinha valor) e conta as dúvidas sem a renovação silenciosa", () => {
         const m = S.montarEmailResumo(linhas, { dataBr: "30/11/2026", limiteDia: 50 });
-        expect(m.contagem).toEqual({ gravados: 2, duvidas: 1, resolvidos: 1, ignorados: 1, falhas: 1 });
+        expect(m.contagem).toEqual({ semCnpj: 0, gravados: 2, duvidas: 1, resolvidos: 1, ignorados: 1, falhas: 1 });
         expect(m.html).toContain("PCI 10"); expect(m.html).toContain("Ipanema Soldas (LT)");
         expect(m.html).toContain("https://app.pipefy.com/open-cards/2"); expect(m.html).toContain("CEP exato do lead");
         expect(m.html).toContain("membro não achado"); expect(m.html).toContain("4/50");

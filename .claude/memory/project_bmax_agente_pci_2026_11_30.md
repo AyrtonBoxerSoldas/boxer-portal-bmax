@@ -36,7 +36,7 @@ PCI, Revenda/Loja, Representante, Segmento de produto, CEP (`cep`, campo numéri
 
 ## Auditoria, desfazer e e-mails
 - Cada gravação vai para `AuditLogs` (usuário `agente-pci`): actions `agente_pci_gravou` / `_avisou` / `_resolvido` / `_ignorou` / `_desfez`; `metadata.desfazer` guarda o valor anterior de cada campo. **Desfazer um card:** `motorPciRunner.desfazer(cardId)` (restaura campos; não apaga comentário/etiqueta). Marca `sim_agente_pci` existe só no modo simulação.
-- **E-mail de aviso** (cards novos em dúvida) na hora, para os 3 destinatários.
+- **Sem e-mail por rodada (André, 01/12/2026):** tudo (alterações, dúvidas, falhas) vai só no resumo diário das 06h. Em modo simulação continua existindo o e-mail só para o André. Variáveis de revisão: `AGENTE_PCI_REVISAO_DESDE` (reanalisa uma vez todo card tratado antes da data) e `AGENTE_PCI_LIMITE_DIA`.
 - **Resumo diário:** `/api/cron/agente-pci-resumo` às 09:00 UTC (06h Brasília, junto da rodada da manhã do auditor), resumo do **dia anterior**, para André, marketing@ e lucas.landriny@. Seções: números, inserido, alterado (antes -> depois), informação que faltou (motivos), resolvidos à mão, falhas, não alterados. Sem atividade, não envia. Destinatários por `AGENTE_PCI_EMAIL_RESUMO` (vírgula). Está na agenda do despachante (`soAusente`) e no `vercel.json`.
 - `sendEmail` do Resend: passar lista de destinatários como **array** (string com vírgula pode ser recusada) e tratar retorno `false` como falha.
 

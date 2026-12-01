@@ -16,7 +16,7 @@ const LIMITE_DIA_PADRAO = 50;   // cards que o agente pode ALTERAR por dia (grav
 
 // quantos cards o agente já alterou hoje (dia de Brasília). A renovação silenciosa de aviso não conta.
 async function tratadosHoje(sequelize) {
-    const [r] = await sequelize.query(`SELECT count(*)::int AS n FROM "AuditLogs" WHERE action IN ('agente_pci_gravou','agente_pci_avisou','agente_pci_resolvido') AND (metadata::jsonb->>'reanalisadoSemMudanca') IS DISTINCT FROM 'true' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = (now() AT TIME ZONE 'America/Sao_Paulo')::date`, { type: require("sequelize").QueryTypes.SELECT });
+    const [r] = await sequelize.query(`SELECT count(*)::int AS n FROM "AuditLogs" WHERE action IN ('agente_pci_gravou','agente_pci_avisou','agente_pci_resolvido','agente_pci_blindou') AND (metadata::jsonb->>'reanalisadoSemMudanca') IS DISTINCT FROM 'true' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = (now() AT TIME ZONE 'America/Sao_Paulo')::date`, { type: require("sequelize").QueryTypes.SELECT });
     return r ? r.n : 0;
 }
 const CAMPOS_GRAVAVEIS = new Set(["perfil_pci", "revenda_loja", "representante", "segmento_de_produto", "estado", "cidade", "classe_de_pre_o", "cep"]);
@@ -89,7 +89,8 @@ async function gravarPlano(plano, deps) {
             feitos.push(resp);
         } catch (e) { falhas.push({ campo: "respons_vel", erro: String(e.message || e).slice(0, 200) }); plano.etiqueta = plano.etiqueta || A.ETIQUETA_INCOMPLETO; plano.aviso = plano.aviso || { motivos: [], sugestao: null }; plano.aviso.motivos.push("não consegui atribuir o responsável: " + String(e.message || e).slice(0, 120)); plano.acao = plano.acao === "gravar" ? "avisar" : plano.acao; }
     }
-    if (plano.etiqueta && String(plano.etiqueta.id) === String(A.ETIQUETA_INCOMPLETO.id)) {
+    // etiquetas permitidas: só ⚠ Incompleto e (se configurada) a de blindado
+    if (plano.etiqueta && [String(A.ETIQUETA_INCOMPLETO.id), String((A.etiquetaBlindado() || {}).id || "")].includes(String(plano.etiqueta.id))) {
         try {
             const ids = [...new Set([...(vivo.labels || []).map(l => String(l.id)), String(plano.etiqueta.id)])];   // acrescenta, preservando as demais
             await deps.pipefyFetch(`mutation($id: ID!, $labels: [ID]) { updateCard(input: { id: $id, label_ids: $labels }) { card { id } } }`, { id: plano.cardId, labels: ids });
@@ -110,7 +111,7 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
     const d = {
         sequelize: require("../database").sequelize, pipefyFetch: require("./pipefy.service").pipefyFetch, updateCardField: require("./pipefy.service").updateCardField,
         createComment: require("./pipefy.service").createComment, motor: require("./motorPciDados.service"),
-        registrar: require("./audit.service").registrarAgente, enviarEmail: require("./email.service").sendEmail, ...deps,
+        registrar: require("./audit.service").registrarAgente, enviarEmail: require("./email.service").sendEmail, blindagem: require("./motorPciBlindagem.service").verificar, ...deps,
     };
     // limite diário (só vale para gravação real)
     let restante = limite;
@@ -121,7 +122,7 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
     }
     const cards = await candidatos(d.sequelize, restante, modo);
     if (!cards.length) return { modo, resumo: "nenhum card novo na fase Lead", planos: [] };
-    const papeis = new Map((await d.sequelize.query(`SELECT DISTINCT ON (regexp_replace(n.cnpj, '\\D', '', 'g')) regexp_replace(n.cnpj, '\\D', '', 'g') AS cnpj, u.role, n.revenda FROM "Negociacoes" n JOIN "Users" u ON u.id = n.user_id ORDER BY regexp_replace(n.cnpj, '\\D', '', 'g'), n."createdAt" DESC`, { type: require("sequelize").QueryTypes.SELECT })).map(r => [r.cnpj, { papel: r.role, revenda: r.revenda }]));
+    const papeis = new Map((await d.sequelize.query(`SELECT DISTINCT ON (regexp_replace(n.cnpj, '\\D', '', 'g')) regexp_replace(n.cnpj, '\\D', '', 'g') AS cnpj, u.role, n.revenda, n."createdAt" AS em FROM "Negociacoes" n JOIN "Users" u ON u.id = n.user_id ORDER BY regexp_replace(n.cnpj, '\\D', '', 'g'), n."createdAt" DESC`, { type: require("sequelize").QueryTypes.SELECT })).map(r => [r.cnpj, { papel: r.role, revenda: r.revenda, em: r.em }]));
     const ctx = await d.motor.carregarContexto();
     const opcoes = await opcoesDoPipefy(d.pipefyFetch);
     const planos = [], erros = [];
@@ -145,7 +146,10 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
             }
             const cnpj = String((card.fields.find(f => f.field.id === "cnpj") || {}).value || "").replace(/\D/g, "");
             const neg = papeis.get(cnpj) || {};
-            const a = await d.motor.analisarCard(card, ctx, { negociacaoPapel: neg.papel || null, negociacaoRevenda: neg.revenda || null });
+            // a negociação do Portal só define a ORIGEM do card quando o card nasceu dela (criado até 3 dias da negociação); em outro card do mesmo CNPJ vale a blindagem com prazo de 60 dias
+            const nasceuDaNeg = !!(neg.em && Math.abs(new Date(card.created_at) - new Date(neg.em)) <= 3 * 86400000);
+            const blindagem = await d.blindagem(d.sequelize, cnpj, card.id);
+            const a = await d.motor.analisarCard(card, ctx, { negociacaoPapel: nasceuDaNeg ? (neg.papel || null) : null, negociacaoRevenda: nasceuDaNeg ? (neg.revenda || null) : null, blindagem });
             const plano = A.montarPlano(a, opcoes, { goLive: process.env.AGENTE_PCI_GO_LIVE || "2026-11-30" });
             if (reanalise) {
                 plano.reanalise = true;
@@ -158,7 +162,9 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
                 if (plano.acao === "gravar") { plano.removerEtiqueta = true; plano.comentario = "🤖 Agente PCI: reanalisei este lead depois da atualização do card e agora consegui classificar.\n" + (plano.comentario || "").split("\n").slice(1).join("\n"); }
             }
             if (modo === "gravar") {
-                if (plano.acao === "gravar" || plano.acao === "avisar") {
+                // já blindado antes e continua blindado (revisão geral): não repete comentário
+                if (plano.acao === "blindado" && ultAcao === "agente_pci_blindou") { await d.registrar({ action: "agente_pci_blindou", entityId: plano.cardId, status: "success", metadata: { titulo: plano.titulo, blindado: plano.blindado, campos: [], reanalisadoSemMudanca: true } }); plano.semNovidade = true; planos.push(plano); continue; }
+                if (plano.acao === "gravar" || plano.acao === "avisar" || plano.acao === "blindado") {
                     // nova tentativa de card cuja gravação anterior falhou: avisa no comentário; em card em dúvida a etiqueta/comentário já existem, não repete
                     if (tentativaAnterior && plano.acao === "gravar" && ultAcao !== "agente_pci_falhou") plano.comentario = "🤖 Agente PCI: a gravação anterior deste card tinha falhado por permissão. Agora gravei de verdade:\n" + (plano.comentario || "").split("\n").slice(1).join("\n");
                     if (tentativaAnterior && plano.acao === "avisar") plano.comentario = null;
@@ -167,7 +173,7 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
                         await d.registrar({ action: "agente_pci_falhou", entityId: plano.cardId, status: "falha", metadata: { titulo: plano.titulo, campos: plano.campos, falhas: g.falhas, tentativas } });
                         plano.acao = "falhou"; planos.push(plano); continue;
                     }
-                    await d.registrar({ action: plano.acao === "gravar" ? "agente_pci_gravou" : "agente_pci_avisou", entityId: plano.cardId, status: g.falhas && g.falhas.length ? "parcial" : "success", metadata: { titulo: plano.titulo, campos: plano.campos, desfazer: plano.acao === "gravar" ? plano.desfazer : plano.campos.map(c => ({ campo: c.campo, valorAnterior: c.de })), aviso: plano.aviso || null, falhas: g.falhas || [], motivoNaoGravou: g.motivo || null, tentativas } });
+                    await d.registrar({ action: plano.acao === "gravar" ? "agente_pci_gravou" : plano.acao === "blindado" ? "agente_pci_blindou" : "agente_pci_avisou", entityId: plano.cardId, status: g.falhas && g.falhas.length ? "parcial" : "success", metadata: { titulo: plano.titulo, campos: plano.campos, desfazer: plano.acao === "gravar" ? plano.desfazer : plano.campos.map(c => ({ campo: c.campo, valorAnterior: c.de })), aviso: plano.aviso || null, blindado: plano.blindado || null, responsavelAtual: plano.responsavelAtual || null, falhas: g.falhas || [], motivoNaoGravou: g.motivo || null, tentativas } });
                 } else {
                     await d.registrar({ action: "agente_pci_ignorou", entityId: plano.cardId, status: "success", metadata: { titulo: plano.titulo, motivo: plano.motivo } });   // marca como tratado: não reanalisa a cada ciclo
                 }

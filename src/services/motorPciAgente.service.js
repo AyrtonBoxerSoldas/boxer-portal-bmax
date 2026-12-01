@@ -8,6 +8,8 @@
 //  - Responsável só é definido em card criado depois da entrada em produção (não mexe nos que já existem).
 
 const ETIQUETA_INCOMPLETO = { id: "318218387", name: "⚠ Incompleto" };
+// Etiqueta do lead blindado: só é usada se existir no Pipefy e o id estiver em AGENTE_PCI_ETIQUETA_BLINDADO_ID (criada com autorização do André); sem ela o agente só comenta.
+const etiquetaBlindado = () => (process.env.AGENTE_PCI_ETIQUETA_BLINDADO_ID ? { id: String(process.env.AGENTE_PCI_ETIQUETA_BLINDADO_ID), name: "🛡 Blindado (revenda)" } : null);
 const DESTINATARIOS_AVISO = ["andre.coelho@boxersoldas.com.br", "lucas.landriny@boxersoldas.com.br", "marketing@boxersoldas.com.br"];
 const semAcento = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const linkDoCard = id => `https://app.pipefy.com/open-cards/${id}`;
@@ -28,6 +30,15 @@ function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30" } = {}) {
     if (c.fase !== "Lead") return { ...base, acao: "ignorar", motivo: `fase "${c.fase}" (o agente só atua na fase Lead)` };
     // 12A/12B só nascem do fluxo da revenda (Portal); o agente nunca grava nem sobrescreve esses valores
     if (/12\s*[ab]/i.test(String(c.pci || ""))) return { ...base, acao: "ignorar", motivo: `PCI ${c.pci} já definido pelo fluxo da revenda: não é alterado` };
+    // LEAD BLINDADO (o CNPJ já está no funil BMAX da revenda): não classifica como lead da Boxer. Preenche Revenda/Representante da revenda dona (só onde o card está vazio), NÃO mexe no PCI,
+    // NÃO atribui vendedor Boxer, NÃO muda de fase; comenta com o link do card da revenda e (se existir) põe a etiqueta de blindado.
+    if (analise.origem && analise.origem.blindado) {
+        const b = analise.origem.blindado, dono = [];
+        if (b.revenda && !c.revenda) { const rev = opcaoDoPipefy(opcoes.revenda, b.revenda); if (rev) dono.push({ campo: "revenda_loja", rotulo: "Revenda/Loja", de: null, para: rev }); }
+        if (b.representante && (!c.representante || /sem representante/i.test(String(c.representante)))) { const rep = opcaoDoPipefy(opcoes.representante, b.representante); if (rep && rep !== c.representante) dono.push({ campo: "representante", rotulo: "Representante", de: c.representante || null, para: rep }); }
+        return { ...base, acao: "blindado", campos: dono, desfazer: dono.map(x => ({ campo: x.campo, valorAnterior: x.de })), etiqueta: etiquetaBlindado(), blindado: b, responsavelAtual: c.responsavel || null,
+            comentario: "🛡 Agente PCI: este lead está BLINDADO" + (b.revenda ? " pela revenda " + b.revenda : "") + ". " + b.motivo + "." + (b.cardId ? "\nCard da revenda: " + linkDoCard(b.cardId) : "") + "\nNão classifiquei como lead da Boxer (sem PCI e sem vendedor Boxer). Quem atende é a revenda; se for duplicado, juntem ou fechem este card." };
+    }
     if (analise.origem && analise.origem.origem === "revenda") return { ...base, acao: "ignorar", motivo: `lead de revenda (${analise.origem.motivo}): não é alterado` };
     if (r.estado === "nao_se_aplica") return { ...base, acao: "ignorar", motivo: r.motivo || "não se aplica" };
     if (r.estado === "erro") return { ...base, acao: "ignorar", motivo: "erro na análise: " + (r.faltando || []).join("; ") };
@@ -125,4 +136,4 @@ function montarEmailSimulacao(planos, { dataBr = "" } = {}) {
     };
 }
 
-module.exports = { montarEmailSimulacao, ETIQUETA_INCOMPLETO, DESTINATARIOS_AVISO, opcaoDoPipefy, opcaoDoEstado, montarPlano, montarEmailAviso, linkDoCard };
+module.exports = { etiquetaBlindado, montarEmailSimulacao, ETIQUETA_INCOMPLETO, DESTINATARIOS_AVISO, opcaoDoPipefy, opcaoDoEstado, montarPlano, montarEmailAviso, linkDoCard };

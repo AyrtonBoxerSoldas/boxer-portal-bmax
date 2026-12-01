@@ -42,3 +42,6 @@ PCI, Revenda/Loja, Representante, Segmento de produto, CEP (`cep`, campo numéri
 
 **Why:** o André quer o agente agindo direto, com limite diário, resumo por e-mail e possibilidade de corrigir (por ele ou por mim), e sem mexer em nada fora dos campos definidos.
 **How to apply:** antes de mudar o agente, ler este arquivo e `project_bmax_regra_responsavel_do_card.md`; mudança nos campos permitidos = `CAMPOS_GRAVAVEIS` em `motorPciRunner.service.js` + teste de escopo. Nunca ampliar escopo sem pedido do André. Conferir o resumo das 06h antes de aumentar o limite.
+
+## Blindagem por CNPJ (01/12/2026)
+- motorPciBlindagem.service.js: antes de classificar, ve se o CNPJ tem OUTRO card RD: BMAX no cache (ativo = blinda; encerrado = blinda por 60 dias, vinculo_dias do Motor) ou negociacao do Portal por revenda/representante recente. A negociacao so define a origem do proprio card quando o card nasceu dela (ate 3 dias); em outro card vale o prazo de 60 dias. Filial: so aviso. Acao do agente: blindado = comentario + Revenda/Representante da dona onde vazio, sem PCI, sem responsavel Boxer, sem mudar de fase; action agente_pci_blindou; secao Blindados no resumo.

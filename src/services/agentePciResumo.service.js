@@ -9,7 +9,7 @@ const meta = m => (typeof m === "string" ? JSON.parse(m) : m) || {};
 
 // linhas = registros de AuditLogs do dia (action, entity_id, status, metadata, createdAt). Função pura.
 function resumir(linhas) {
-    const r = { gravados: [], duvidas: [], resolvidosManual: [], ignorados: [], falhas: [], reanalisados: 0 };
+    const r = { blindados: [], gravados: [], duvidas: [], resolvidosManual: [], ignorados: [], falhas: [], reanalisados: 0 };
     for (const l of linhas) {
         const m = meta(l.metadata); const base = { cardId: l.entity_id, titulo: m.titulo || l.entity_id };
         if (l.action === "agente_pci_gravou") {
@@ -18,6 +18,10 @@ function resumir(linhas) {
         } else if (l.action === "agente_pci_avisou") {
             if (m.reanalisadoSemMudanca) continue;                       // renovação silenciosa: não é novidade
             r.duvidas.push({ ...base, motivos: (m.aviso && m.aviso.motivos) || [], sugestao: m.aviso && m.aviso.sugestao, pciLimpo: (m.campos || []).some(c => c.campo === "perfil_pci" && c.para == null) });
+            (m.falhas || []).forEach(f => r.falhas.push({ ...base, ...f }));
+        } else if (l.action === "agente_pci_blindou") {
+            if (m.reanalisadoSemMudanca) continue;
+            r.blindados.push({ ...base, blindado: m.blindado || {}, responsavelAtual: m.responsavelAtual || null, campos: m.campos || [] });
             (m.falhas || []).forEach(f => r.falhas.push({ ...base, ...f }));
         } else if (l.action === "agente_pci_falhou") {   // gravação que falhou por inteiro (será tentada de novo)
             (m.falhas || []).forEach(f => r.falhas.push({ ...base, ...f }));
@@ -29,7 +33,7 @@ function resumir(linhas) {
 
 function montarEmailResumo(linhas, { dataBr = "", limiteDia = 50 } = {}) {
     const r = resumir(linhas);
-    const atuou = r.gravados.length + r.duvidas.length + r.resolvidosManual.length + r.falhas.length;
+    const atuou = r.gravados.length + r.duvidas.length + r.blindados.length + r.resolvidosManual.length + r.falhas.length;
     if (!atuou && !r.ignorados.length) return null;
     const th = "padding:6px 8px;text-align:left", td = "padding:6px 8px;border-bottom:1px solid #e5e7eb;vertical-align:top";
     const tabela = (cab, linhasHtml) => `<table style="border-collapse:collapse;width:100%;margin-bottom:18px"><tr style="background:#1d327b;color:#fff">${cab.map(c => `<th style="${th}">${c}</th>`).join("")}</tr>${linhasHtml}</table>`;
@@ -50,13 +54,14 @@ function montarEmailResumo(linhas, { dataBr = "", limiteDia = 50 } = {}) {
     const cardsTratados = r.gravados.length + r.duvidas.length + r.resolvidosManual.length;
     const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111827;max-width:900px">
 <p>Resumo do <b>Agente PCI</b> — dia${dataBr ? " — " + dataBr : ""}. Ele só atua em cards da fase <b>Lead</b>, e só nos campos: PCI, Revenda/Loja, Representante, Segmento, CEP, Estado, Cidade, Classe de preço, Responsável, etiqueta ⚠ Incompleto e comentário.</p>
-<table style="border-collapse:separate;margin-bottom:16px"><tr>${kpi(r.gravados.length, "cards classificados")}${kpi(r.duvidas.length, "em dúvida (PCI em branco)")}${kpi(r.resolvidosManual.length, "resolvidos à mão")}${kpi(r.falhas.length, "falhas de gravação")}${kpi(`${cardsTratados}/${limiteDia}`, "limite diário usado")}</tr></table>
+<table style="border-collapse:separate;margin-bottom:16px"><tr>${kpi(r.gravados.length, "cards classificados")}${kpi(r.duvidas.length, "em dúvida (PCI em branco)")}${kpi(r.blindados.length, "blindados (revenda)")}${kpi(r.resolvidosManual.length, "resolvidos à mão")}${kpi(r.falhas.length, "falhas de gravação")}${kpi(`${cardsTratados}/${limiteDia}`, "limite diário usado")}</tr></table>
 ${r.gravados.length ? `<h3>Classificados — o que foi inserido (campo estava vazio)</h3>${inseridos.length ? tabela(["Card", "Campo", "Valor inserido"], inseridos.map(linhaCampo).join("")) : "<p>Nada foi inserido em campo vazio.</p>"}
 <h3>Classificados — o que foi alterado (campo já tinha valor)</h3>${alterados.length ? tabela(["Card", "Campo", "Antes → Depois"], alterados.map(linhaCampo).join("")) : "<p>Nenhum valor existente foi alterado.</p>"}` : ""}
 ${r.duvidas.length ? `<h3>Informação que faltou para classificar (${r.duvidas.length} card(s) em dúvida)</h3>
 ${tabela(["Motivo", "Cards"], motivosOrd.map(([m, n]) => `<tr><td style="${td}">${esc(m)}</td><td style="${td}">${n}</td></tr>`).join(""))}
 ${tabela(["Card", "O que falta / por quê", "Sugestão (não aplicada)"], r.duvidas.map(d => `<tr><td style="${td}">${a(d)}</td><td style="${td}">${esc(d.motivos.join("; "))}${d.pciLimpo ? "<br><i>PCI antigo foi limpo</i>" : ""}</td><td style="${td}">${esc(d.sugestao || "—")}</td></tr>`).join(""))}
 <p style="color:#4b5563">Cada card em dúvida recebeu a etiqueta ⚠ Incompleto e um comentário. Quando alguém corrigir o card, o agente reanalisa sozinho e tira a etiqueta.</p>` : ""}
+${r.blindados.length ? `<h3>Leads blindados pela revenda (${r.blindados.length}): a Boxer não deve atender</h3>${tabela(["Card", "Por que está blindado", "Responsável hoje"], r.blindados.map(b => `<tr><td style="${td}">${a(b)}</td><td style="${td}">${esc((b.blindado && b.blindado.motivo) || "")}${b.blindado && b.blindado.cardId ? ` — <a href="${link(b.blindado.cardId)}">card da revenda</a>` : ""}</td><td style="${td}">${esc(b.responsavelAtual || "—")}</td></tr>`).join(""))}<p style="color:#4b5563">Se o responsável for um vendedor Boxer, vale tirar o card dele. Possível duplicado: juntar ou fechar com a revenda.</p>` : ""}
 ${r.resolvidosManual.length ? `<h3>Cards em dúvida que uma pessoa já resolveu</h3><p>${r.resolvidosManual.map(a).join(" · ")}</p>` : ""}
 ${r.falhas.length ? `<h3>Falhas de gravação</h3>${tabela(["Card", "Campo", "Erro"], r.falhas.map(f => `<tr><td style="${td}">${a(f)}</td><td style="${td}">${esc(f.campo)}</td><td style="${td}">${esc(f.erro)}</td></tr>`).join(""))}` : ""}
 ${r.ignorados.length ? `<h3>Não alterados (${r.ignorados.length})</h3>${tabela(["Motivo", "Cards"], [...ignPorMotivo.entries()].map(([m, n]) => `<tr><td style="${td}">${esc(m)}</td><td style="${td}">${n}</td></tr>`).join(""))}` : ""}
@@ -64,12 +69,14 @@ ${r.ignorados.length ? `<h3>Não alterados (${r.ignorados.length})</h3>${tabela(
     return { assunto: `Agente PCI — resumo do dia: ${r.gravados.length} classificado(s), ${r.duvidas.length} em dúvida${dataBr ? " — " + dataBr : ""}`, html, contagem: { gravados: r.gravados.length, duvidas: r.duvidas.length, resolvidos: r.resolvidosManual.length, ignorados: r.ignorados.length, falhas: r.falhas.length } };
 }
 
-async function enviarResumoDiario({ sequelize, enviarEmail, agora = new Date() } = {}) {
+// dia: "anterior" (padrão, o resumo das 06h) ou "hoje" (resumo parcial do dia corrente, sob demanda). Parâmetros extras: para (lista de destinatários) e ate (data limite não usada).
+async function enviarResumoDiario({ sequelize, enviarEmail, agora = new Date(), dia = "anterior", para: paraManual = null } = {}) {
+    const ref = dia === "hoje" ? agora : new Date(agora.getTime() - 86400000);
     const { QueryTypes } = require("sequelize");
-    const linhas = await sequelize.query(`SELECT action, entity_id, status, metadata, "createdAt" FROM "AuditLogs" WHERE action LIKE 'agente\\_pci\\_%' ESCAPE '\\' AND action <> 'agente_pci_desfez' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = ((:agora::timestamptz AT TIME ZONE 'America/Sao_Paulo') - interval '1 day')::date ORDER BY "createdAt"`, { replacements: { agora: agora.toISOString() }, type: QueryTypes.SELECT });
-    const mail = montarEmailResumo(linhas, { dataBr: new Date(agora.getTime() - 86400000).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }), limiteDia: Number(process.env.AGENTE_PCI_LIMITE_DIA) || 50 });
+    const linhas = await sequelize.query(`SELECT action, entity_id, status, metadata, "createdAt" FROM "AuditLogs" WHERE action LIKE 'agente\\_pci\\_%' ESCAPE '\\' AND action <> 'agente_pci_desfez' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = (CAST(:ref AS timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date ORDER BY "createdAt"`, { replacements: { ref: ref.toISOString() }, type: QueryTypes.SELECT });
+    const mail = montarEmailResumo(linhas, { dataBr: ref.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) + (dia === "hoje" ? " (parcial de hoje)" : ""), limiteDia: Number(process.env.AGENTE_PCI_LIMITE_DIA) || 50 });
     if (!mail) return { enviado: false, motivo: "sem atividade no dia anterior" };
-    const para = (process.env.AGENTE_PCI_EMAIL_RESUMO ? process.env.AGENTE_PCI_EMAIL_RESUMO.split(",").map(s => s.trim()).filter(Boolean) : DESTINATARIOS_RESUMO);
+    const para = paraManual || (process.env.AGENTE_PCI_EMAIL_RESUMO ? process.env.AGENTE_PCI_EMAIL_RESUMO.split(",").map(s => s.trim()).filter(Boolean) : DESTINATARIOS_RESUMO);
     const ok = await enviarEmail(para, mail.assunto, mail.html);
     return { enviado: ok !== false, para, ...mail.contagem };
 }

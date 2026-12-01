@@ -174,14 +174,16 @@ function precosFinais(ctx, uf, segmentoOrigem = "Revenda") {
     return ctx.precos.map(p => ({ modelo: p.modelo, pv_sp: M.precoFinalClasse6(p.pv_sp, est, ctx.multClasse6.get(`${segmentoOrigem}|${ctx.grupoDaCategoria.get(p.categoria_id) || "Máquinas"}`)) }));
 }
 
-async function analisarCard(cardJson, ctx, { negociacaoPapel = null, negociacaoRevenda = null } = {}) {
+async function analisarCard(cardJson, ctx, { negociacaoPapel = null, negociacaoRevenda = null, blindagem = null } = {}) {
     const c = lerCard(cardJson);
     const prod = M.produtoDoCard({ segmento: c.segmento, maquina: c.maquina, titulo: c.titulo, campanha: c.campanha, fonte: c.fonte, origem: c.origemLead, recomendado: c.recomendado, produtos: c.produtosTxt, aplicacao: c.aplicacao, historico: c.historico, oportunidade: c.oportunidade, notas: c.notas, interesse: c.interesse });
     let valor = M.lerValor(c.valorTxt) || M.lerValor(c.investimento) || M.valorDaFaixa(c.faixa, ctx.cfg.nfCorte), valorFonte = valor ? "informado no card (valor ou faixa)" : null, valorConfianca = valor ? "alta" : null;
     if (!valor && prod.produto === "maquina") { const est = M.estimarValor({ texto: [c.maquina, c.produtosTxt, c.aplicacao, c.historico, c.oportunidade, c.notas, c.titulo].filter(Boolean).join(" "), precos: precosFinais(ctx, /^[A-Za-z]{2}$/.test(String(c.estado || "").trim()) ? c.estado.trim() : "SP", "Revenda"), nfCorte: ctx.cfg.nfCorte }); if (est) { valor = est.valor; valorFonte = est.fonte; valorConfianca = est.confianca; } }
     // lead que quer virar REVENDA não é lead industrial: o agente não classifica
     const querRevenda = /revenda/i.test(c.interesse || "");
-    const orig = origemDoCard({ etiquetas: c.etiquetas, negociacaoPapel, negociacaoRevenda });
+    let orig = origemDoCard({ etiquetas: c.etiquetas, negociacaoPapel, negociacaoRevenda });
+    // BLINDAGEM (01/12/2026): o CNPJ já tem card da revenda no funil BMAX (ver motorPciBlindagem.service) -> não é lead da Boxer
+    if (orig.origem === "boxer" && blindagem && blindagem.blindado) orig = { origem: "revenda", motivo: blindagem.motivo, blindado: blindagem };
     const cepRes = c.cnpj.length === 14 ? await resolverCep({ cepBruto: c.cep, cnpj: c.cnpj }, ctx) : null;
     const geo = c.cnpj.length === 14 ? await localizar({ cnpj: c.cnpj, cidadeCard: c.cidade, ufCard: c.estado, cepUsado: cepRes && cepRes.usado }, ctx) : { coords: null, ibge: null, repBmax: undefined };
     const r = M.classificar({ produto: prod, valor, origem: orig.origem, geo, revendas: ctx.revendas, cfg: ctx.cfg });
@@ -198,7 +200,7 @@ async function analisarCard(cardJson, ctx, { negociacaoPapel = null, negociacaoR
     }
     if (cepRes && cepRes.status === "diverge" && r.estado === "definido") { r.estado = "duvida"; r.pci = null; r.codigo = null; r.faltando = [...new Set([...(r.faltando || []), `CEP do card (${cepRes.cepApi.cidade}/${cepRes.cepApi.uf}) não bate com a cidade do CNPJ (${cepRes.cidadeCnpj}): confirmar o CEP do lead`])]; }
     if (!c.cnpj || c.cnpj.length !== 14) { r.estado = "duvida"; r.pci = null; r.codigo = null; r.faltando = [...new Set([...(r.faltando || []), "CNPJ válido no card"])]; }
-    return { card: c, cep: cepRes, produto: prod, valor, valorFonte, origem: orig, geo: { cep: geo.cep, cidade: geo.cidade, uf: geo.uf, ibge: geo.ibge, ddd: geo.ddd, precisao: geo.precisao, fonteCnpj: geo.fonteCnpj }, responsavel: M.responsavelDoCard({ codigo: r.codigo, area }), tecnicoAplicacao: area ? area.tecnicoAplicacao : null, resultado: r };
+    return { avisoUnidade: blindagem && blindagem.avisoUnidade || null, card: c, cep: cepRes, produto: prod, valor, valorFonte, origem: orig, geo: { cep: geo.cep, cidade: geo.cidade, uf: geo.uf, ibge: geo.ibge, ddd: geo.ddd, precisao: geo.precisao, fonteCnpj: geo.fonteCnpj }, responsavel: M.responsavelDoCard({ codigo: r.codigo, area }), tecnicoAplicacao: area ? area.tecnicoAplicacao : null, resultado: r };
 }
 
 module.exports = { consultarCep, resolverCep, precosFinais, areaDoMunicipio, carregarContexto, consultarCnpj, coordenadasDoCep, localizar, vendedorPorDdd, lerCard, origemDoCard, analisarCard };

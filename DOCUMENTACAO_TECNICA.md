@@ -487,3 +487,11 @@ Agente que confere o Portal 2x por dia (06h e 13h Brasília, `/api/cron/auditor?
 - **Saque de cashback em nome da revenda:** representante (revendas dele) e admin (revenda do filtro) solicitam; nasce pendente; auditado (`SAQUE_SOLICITADO_EM_NOME_DA_REVENDA`); **só outro administrador aprova** (`erroAprovacaoEmNome`). Rotas novas: `GET /api/cashback/minhas-revendas`; `GET /api/cashback/saldo?revenda=` (representante).
 - **Nova Negociação:** o campo "Faixa de valor" foi removido; o agente estima o valor.
 - Registro completo: `Documentação/Registro_Mudancas_Portal_BMax_30-11-2026.md`.
+
+## Agente PCI: blindagem, reanálise e resumo (01/12/2026)
+- **Incidente e política:** a 1ª rodada (30/11) falhou em 100% das gravações de campo ("Acesso negado": o `PIPEFY_TOKEN` da Vercel era de uma conta "member"; hoje Admin do Pipe). Falha total não comenta nem marca como tratado (`agente_pci_falhou`, 3 tentativas), falha parcial comenta só o gravado. O agente **nunca apaga PCI**; só troca PCI existente com confiança alta.
+- **Limites:** 50 cards/dia (`AGENTE_PCI_LIMITE_DIA`, e `AGENTE_PCI_LIMITE_ATE` faz o valor alto valer só até a data). Revisão geral: `AGENTE_PCI_REVISAO_DESDE` reanalisa uma vez todo card tratado antes da data. Sem e-mail por rodada.
+- **Blindagem por CNPJ** (`motorPciBlindagem.service.js`): CNPJ com outro card `RD: BMAX` ativo, ou encerrado há até 60 dias (`vinculo_dias`), ou negociação do Portal por revenda/representante em 60 dias. Lead blindado: Sem PCI, Revenda/Representante da dona, Responsável André, motivo de perda "CONSUMIDOR FINAL/ INDICADO A REVENDA", comentário completo com mensagem sugerida ao cliente e **move para Perdidos | Sem Perfil** (única mudança de fase do agente; `desfazer` devolve ao Lead). Filial só avisa. Aviso diário ao representante por e-mail.
+- **Reanálise:** card Incompleto volta quando alguém o altera; PCI preenchido à mão é mantido e os demais campos são completados. O agente lê o cache do Portal (até 30 min de atraso).
+- **Resumo diário (06h):** e-mail curto em tabela (✔ preencheu / ✎ alterou / — não mexeu) com seção de ação manual para Leads sem CNPJ válido, mais **planilha Excel anexa** com o detalhe (antes/depois). Um card = um registro por dia (`agentePciResumo.service.js`).
+- Registro completo: `Documentação/Registro_Mudancas_Portal_BMax_01-12-2026.md`.

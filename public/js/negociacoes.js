@@ -199,6 +199,7 @@ $("btnSalvarNegociacao").addEventListener("click", async () => {
   if (!novaNegociacao.nome.trim()) return toast("Informe o Nome do Cliente.", "warn");
   if (!novaNegociacao.cnpj.trim()) return toast("Informe o CNPJ.", "warn");
   if (!cnpjValidoNeg(novaNegociacao.cnpj)) return toast("CNPJ inválido: confira os números (o dígito verificador não confere).", "warn");
+  if (novaNegociacao.cep.replace(/\D/g, "").length !== 8) return toast("Informe o CEP com os 8 números (ex.: 13015-000).", "warn");
   if (!novaNegociacao.cidade.trim()) return toast("Informe a Cidade.", "warn");
   if (novaNegociacao.contato_nome.trim().length < 2) return toast("Informe o Nome do Contato.", "warn");
   const telDigitos = novaNegociacao.contato_telefone.replace(/\D/g, "").replace(/^55(?=\d{11,12}$)/, "");

@@ -905,7 +905,13 @@ async function createLeadPipefy(negociacao) {
     // encaminhamento (caminhoVenda) troca o responsável logo depois quando a Boxer atende.
     if (typeof getStartFormFields === "function") {
         try {
-            const campoResp = (await getStartFormFields(pipeId)).find(f => f.required && f.type === "assignee_select");
+            const camposForm = await getStartFormFields(pipeId);
+            // CEP (02/12/2026): o formulário do CRM passou a exigir "CEP" (campo numérico). O Portal já coleta o CEP na Nova Negociação, mas não o
+            // enviava ao card — o Pipefy recusava com "O campo CEP é obrigatório" mesmo com o CEP preenchido na tela.
+            const campoCep = camposForm.find(f => f.required && /^\s*cep\s*$/i.test(String(f.label || "")));
+            const cepDigitos = String(negociacao.cep || "").replace(/\D/g, "");
+            if (campoCep && cepDigitos && !camposCard.some(c => c.field_id === campoCep.id)) camposCard.push({ field_id: campoCep.id, field_value: cepDigitos });
+            const campoResp = camposForm.find(f => f.required && f.type === "assignee_select");
             if (campoResp && !camposCard.some(c => c.field_id === campoResp.id)) {
                 const nomeOwner = negociacao.responsavel || (negociacao.atendimento === "revenda" ? "Revenda" : null);
                 let assigneeId = nomeOwner && RD_OWNERS[nomeOwner] ? await resolverAssigneeId(RD_OWNERS[nomeOwner]) : null;

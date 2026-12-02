@@ -16,13 +16,8 @@ function hideNegFormError() {
 async function loadNegociacoes() {
   try {
     const token = localStorage.getItem("token");
-
-    const res = await fetch(`${API_URL}/negociacoes`, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-
-    if (!res.ok) throw new Error("Erro ao carregar negociações");
-
+    const res = await fetch(`${API_URL}/negociacoes/blindadas`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) throw new Error("Erro ao carregar as Negociações Blindadas");
     negociacoes = await res.json();
     renderNegociacoes();
   } catch (err) {
@@ -30,20 +25,33 @@ async function loadNegociacoes() {
   }
 }
 
+// Situação da reserva: reservada (verde / amarelo < 15 dias / vermelho < 7), venda, encerrada ou vencida (aguardando o robô encerrar)
+function selarReserva(n) {
+  if (n.status === "venda") return { cls: "bl-venda", txt: "Venda concluída", sub: "segue o fluxo normal" };
+  if (n.status === "encerrada") return { cls: "bl-enc", txt: "Reserva encerrada", sub: "o cliente deixou de estar blindado" };
+  if (n.status === "vencida") return { cls: "bl-venc", txt: "Prazo vencido", sub: "será encerrada no próximo ciclo" };
+  const d = n.diasRestantes;
+  return { cls: d < 7 ? "bl-venc" : (d < 15 ? "bl-alerta" : "bl-ok"), txt: "Reservada para você", sub: d <= 0 ? "vence hoje" : `restam ${d} dia${d === 1 ? "" : "s"}` };
+}
+
 function renderNegociacoes() {
   const grid = $("gridNegociacoes");
   grid.innerHTML = "";
+  if (!negociacoes.length) { grid.innerHTML = '<p style="color:var(--muted);font-size:13px">Nenhuma negociação blindada cadastrada.</p>'; return; }
+  const fmt = v => v ? new Date(v).toLocaleDateString("pt-BR") : "—";
 
   negociacoes.forEach(n => {
+    const sel = selarReserva(n);
     const el = document.createElement("div");
     el.className = "lead";
-
     el.innerHTML = `
+      <div class="bl-selo ${sel.cls}"><b>${sel.txt}</b><span>${sel.sub}</span></div>
       <div class="lead-top">
         <div class="lead-title">
           <h4>${esc(n.nome)}</h4>
           <div class="subline">${esc(n.cnpj)}</div>
         </div>
+        <div class="tag tag-default">${esc(n.fase || "—")}</div>
       </div>
 
       <div class="meta">
@@ -51,6 +59,9 @@ function renderNegociacoes() {
         <div class="pair"><b>Máquina</b><span>${esc(n.maquina)}</span></div>
         <div class="pair"><b>Revenda</b><span>${esc(n.revenda)}</span></div>
         <div class="pair"><b>Representante</b><span>${esc(n.representante || "Não informado")}</span></div>
+        <div class="pair"><b>Cadastrada em</b><span>${fmt(n.criadoEm)}</span></div>
+        <div class="pair"><b>Reserva até</b><span>${fmt(n.venceEm)}</span></div>
+        <div class="pair"><b>Última movimentação</b><span>${fmt(n.atualizadoEm)}</span></div>
       </div>
     `;
 

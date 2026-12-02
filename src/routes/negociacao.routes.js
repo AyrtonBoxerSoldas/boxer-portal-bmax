@@ -4,7 +4,8 @@ const router = express.Router();
 
 const {
     create,
-    list
+    list,
+    listBlindadas
 } = require("../controllers/negociacao.controller");
 
 const {
@@ -36,6 +37,13 @@ router.post(
             res.status(400).json({ error: err.message || "Não foi possível preparar o envio do arquivo" });
         }
     }
+);
+
+router.get(
+    "/blindadas",
+    authenticate,
+    authorize(["adm", "representante", "revenda", "funcionario"]),
+    listBlindadas
 );
 
 router.get(

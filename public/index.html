@@ -139,7 +139,7 @@
         <p id="dashSub">Visibilidade: somente leads que atendem os criterios da revenda</p>
       </div>
       <div class="dash-controls">
-        <button class="btn primary hidden" id="btnNovaNegociacao">+ Nova Negociacao</button>
+        <button class="btn primary hidden" id="btnNovaNegociacao">Negociações Blindadas</button>
         <button class="btn hidden" id="btnExport" title="Exportar leads como CSV">↓ Exportar</button>
         <input class="search" id="q" placeholder="Buscar por nome, CNPJ, cidade, tag..." />
         <select id="filter">
@@ -251,8 +251,8 @@
   <main class="wrap hidden" id="screenNegociacoes">
     <div class="dash-head">
       <div class="dash-title">
-        <h2>Nova Negociacao</h2>
-        <p>Registrar negociacao iniciada pela revenda</p>
+        <h2>Negociações Blindadas</h2>
+        <p>Cadastre a negociação para reservar o cliente por 60 dias. Se a venda não for concluída no prazo, a reserva é encerrada.</p>
       </div>
       <div class="dash-controls">
         <button class="btn ghost" id="btnVoltarDash">&larr; Voltar</button>
@@ -375,6 +375,8 @@
     </section>
 
     <section class="board card">
+      <h3 style="margin:0 0 4px;font-size:16px">Suas reservas</h3>
+      <p style="margin:0 0 12px;font-size:12px;color:var(--muted)">Cada cadastro vale 60 dias desde a data de cadastro. Não renova: para reservar de novo é preciso cadastrar a negociação outra vez, com o orçamento.</p>
       <div class="board-grid" id="gridNegociacoes"></div>
     </section>
   </main>
@@ -740,7 +742,7 @@
   <script src="js/session-isolation.js?v=1"></script>
   <script src="js/utils.js?v=16"></script>
   <script src="js/leads.js?v=38"></script>
-  <script src="js/negociacoes.js?v=28"></script>
+  <script src="js/negociacoes.js?v=29"></script>
   <script src="js/cadastro.js?v=16"></script>
   <script src="js/cashback.js?v=23"></script>
   <script src="js/admin.js?v=44"></script>

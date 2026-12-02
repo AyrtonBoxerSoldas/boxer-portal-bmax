@@ -40,6 +40,18 @@ async function create(req, res) {
     }
 }
 
+// Negociações Blindadas (reserva de 60 dias): cards "RD: BMAX" que o usuário pode ver, com prazo, fase e situação
+async function listBlindadas(req, res) {
+    try {
+        const { fetchDealsBmaxInterno, getCustomField, getAliasMaps } = require("../services/rd.leads.service");
+        const { listarBlindadas } = require("../services/blindadas.service");
+        return res.json(await listarBlindadas(req.user, { fetchDeals: fetchDealsBmaxInterno, getCustomField, getAliasMaps }));
+    } catch (err) {
+        logger.error({ message: "Erro List Negociações Blindadas", error: err.message, stack: err.stack });
+        return res.status(500).json({ error: "Erro ao listar as Negociações Blindadas" });
+    }
+}
+
 async function list(req, res) {
     try {
 
@@ -58,5 +70,6 @@ async function list(req, res) {
 
 module.exports = {
     create,
-    list
+    list,
+    listBlindadas
 };

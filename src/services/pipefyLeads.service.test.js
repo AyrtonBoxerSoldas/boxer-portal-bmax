@@ -2180,3 +2180,15 @@ describe("dono do RD x responsável do Pipefy (troca de responsável do PCI12)",
         expect(outro.user.email).toBe("marketing@boxersoldas.com.br");
     });
 });
+
+describe("Nova Negociação: CEP obrigatório no formulário do CRM (02/12/2026)", () => {
+    beforeEach(() => { jest.resetModules(); jest.unmock("./pipefyLeads.service"); process.env.PIPEFY_MAPA_JSON = JSON.stringify(MAPA_TESTE); });
+    it("envia o CEP (só números) ao card quando o pipe exige o campo CEP", async () => {
+        const createCard = jest.fn().mockResolvedValue({ id: "1" });
+        const getStartFormFields = jest.fn().mockResolvedValue([{ id: "cep", label: "CEP", type: "number", required: true }, { id: "cnpj", label: "CNPJ", type: "cnpj", required: true }]);
+        jest.doMock("./pipefy.service", () => ({ createCard, getStartFormFields, allCardsInPipe: jest.fn(), getCard: jest.fn().mockResolvedValue(null), findContatoPorEmail: jest.fn().mockResolvedValue({ id: "x" }), createContato: jest.fn() }));
+        const { createLeadPipefy } = require("./pipefyLeads.service");
+        await createLeadPipefy({ nome: "Cliente CEP", cnpj: "11222333000144", cep: "13.015-000", role: "revenda", atendimento: "revenda" });
+        expect(createCard.mock.calls[0][3]).toEqual(expect.arrayContaining([{ field_id: "cep", field_value: "13015000" }]));
+    });
+});

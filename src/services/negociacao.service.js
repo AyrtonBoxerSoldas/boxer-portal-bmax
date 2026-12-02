@@ -21,6 +21,11 @@ async function createNegociacao(data) {
         throw new Error("O campo 'CNPJ' é obrigatório.");
     }
 
+    // CEP: valida ANTES de criar o card (02/12/2026). Antes o erro só aparecia depois de o card já existir no CRM, deixando um card sem registro no Portal.
+    if (String(data.cep || "").replace(/\D/g, "").length !== 8) {
+        throw new Error("CEP inválido: informe os 8 números do CEP do cliente (ex.: 13015-000).");
+    }
+
     // Contato do cliente é obrigatório para qualquer perfil (nome + telefone; e-mail opcional) — sem ele o time
     // comercial não consegue trabalhar o lead. Validado no servidor para não dar pra pular chamando a API direto.
     const contato = validarContatoLead(data);

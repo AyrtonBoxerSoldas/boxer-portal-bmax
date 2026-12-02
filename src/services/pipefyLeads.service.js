@@ -46,6 +46,7 @@ const {
     getStartFormFields,
     moveCardToPhase,
     updateCardAssignees,
+    updateCardField,
     updateCardFieldsEmLote,
     updateFieldEmVariosCards,
     updatePhaseField
@@ -900,26 +901,55 @@ async function createLeadPipefy(negociacao) {
     if (configPipe.campos["Máquina de interesse"]) camposCard.push({ field_id: configPipe.campos["Máquina de interesse"], field_value: negociacao.maquinainteresse || "" });
     camposCard.push({ field_id: campoPci, field_value: pciParaPipefy(nomePipe, pciValor) });
 
-    // O pipe CRM BOXER SOLDAS exige "Responsável" no formulário inicial (descoberto em 25/11/2026: sem ele a criação é recusada pelo Pipefy).
-    // Usa o responsável da negociação (revenda vende = "Revenda"); sem membro correspondente cai no administrador (EMAIL_FALLBACK). O fluxo de
-    // encaminhamento (caminhoVenda) troca o responsável logo depois quando a Boxer atende.
+    // Campos que o formulário do CRM exige ou que o Portal precisa gravar, lidos AO VIVO do formulário do pipe (02/12/2026):
+    //  - CEP (obrigatório; campo numérico): sem ele o Pipefy recusa o card;
+    //  - Estado e Segmento de produto: o Portal coleta, mas não gravava (o auditor e as regras de PCI x produto dependem deles);
+    //  - Responsável: existem DOIS — o campo do formulário (assignee_select) e o responsável do cabeçalho do card. Os dois recebem a mesma pessoa
+    //    (mesmo dado que se preenchia no RD): revenda vende = "Revenda"; sem membro correspondente cai no administrador (EMAIL_FALLBACK).
+    let assigneeIds = [];
     if (typeof getStartFormFields === "function") {
         try {
             const camposForm = await getStartFormFields(pipeId);
-            // CEP (02/12/2026): o formulário do CRM passou a exigir "CEP" (campo numérico). O Portal já coleta o CEP na Nova Negociação, mas não o
-            // enviava ao card — o Pipefy recusava com "O campo CEP é obrigatório" mesmo com o CEP preenchido na tela.
-            const campoCep = camposForm.find(f => f.required && /^\s*cep\s*$/i.test(String(f.label || "")));
+            const jaTem = id => camposCard.some(c => c.field_id === id);
+            const rotulo = f => String(f.label || "").trim().toLowerCase();
+            const campoCep = camposForm.find(f => /^cep$/.test(rotulo(f)));
             const cepDigitos = String(negociacao.cep || "").replace(/\D/g, "");
-            if (campoCep && cepDigitos && !camposCard.some(c => c.field_id === campoCep.id)) camposCard.push({ field_id: campoCep.id, field_value: cepDigitos });
-            const campoResp = camposForm.find(f => f.required && f.type === "assignee_select");
-            if (campoResp && !camposCard.some(c => c.field_id === campoResp.id)) {
-                const nomeOwner = negociacao.responsavel || (negociacao.atendimento === "revenda" ? "Revenda" : null);
-                let assigneeId = nomeOwner && RD_OWNERS[nomeOwner] ? await resolverAssigneeId(RD_OWNERS[nomeOwner]) : null;
-                if (!assigneeId && process.env.EMAIL_FALLBACK) assigneeId = PIPEFY_MEMBROS[String(process.env.EMAIL_FALLBACK).trim().toLowerCase()] || PIPEFY_MEMBROS[process.env.EMAIL_FALLBACK] || null;
-                if (assigneeId) camposCard.push({ field_id: campoResp.id, field_value: [String(assigneeId)] });
-                else logger.warn({ message: "Nova Negociação: não achei membro do Pipefy para o campo Responsável obrigatório — a criação pode ser recusada", nomeOwner });
+            if (campoCep && cepDigitos && !jaTem(campoCep.id)) camposCard.push({ field_id: campoCep.id, field_value: cepDigitos });
+
+            const semAcento = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+            const campoEstado = camposForm.find(f => /^estado$/.test(rotulo(f)) && Array.isArray(f.options));
+            if (campoEstado && negociacao.estado && !jaTem(campoEstado.id)) {
+                const e = semAcento(negociacao.estado);
+                const opcao = campoEstado.options.find(o => { const m = /^(.*)\(([a-z]{2})\)\s*$/i.exec(String(o)); return m && (semAcento(m[2]) === e || semAcento(m[1]) === e || semAcento(o) === e); });
+                if (opcao) camposCard.push({ field_id: campoEstado.id, field_value: opcao });
+                else logger.warn({ message: "Nova Negociação: Estado não reconhecido entre as opções do Pipefy", estado: negociacao.estado });
             }
-        } catch (e) { logger.warn({ message: "Nova Negociação: falha ao preencher o Responsável obrigatório", error: e.message }); }
+            const campoSeg = camposForm.find(f => /^segmento de produto$/.test(rotulo(f)) && Array.isArray(f.options));
+            if (campoSeg && negociacao.segmento && !jaTem(campoSeg.id)) {
+                const seg = semAcento(negociacao.segmento).replace(/^rob.$/, "robo");
+                const opcao = campoSeg.options.find(o => semAcento(o) === seg);
+                if (opcao) camposCard.push({ field_id: campoSeg.id, field_value: opcao });
+            }
+
+            // Contato do cliente e observações: o formulário do CRM tem os campos "Nome do contato", "E-mail", "Telefone" e "Notas" (o RD usava o
+            // cadastro de contatos dele, que não existe mais no fluxo — criarContatoDoLead era só RD e o contato acabava só numa nota).
+            const porRotulo = r => camposForm.find(f => rotulo(f) === r);
+            const poeTexto = (r, valor) => { const f = porRotulo(r); const v = String(valor || "").trim(); if (f && v && !jaTem(f.id)) camposCard.push({ field_id: f.id, field_value: v }); };
+            poeTexto("nome do contato", negociacao.contato_nome);
+            if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(negociacao.contato_email || "").trim())) poeTexto("e-mail", negociacao.contato_email);
+            const tel = String(negociacao.contato_telefone || "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+            if (tel.length >= 10) poeTexto("telefone", "+55" + tel);
+            poeTexto("notas", negociacao.observacoes);
+
+            const nomeOwner = negociacao.responsavel || (negociacao.atendimento === "revenda" ? "Revenda" : null);
+            let assigneeId = nomeOwner && RD_OWNERS[nomeOwner] ? await resolverAssigneeId(RD_OWNERS[nomeOwner]) : null;
+            if (!assigneeId && process.env.EMAIL_FALLBACK) assigneeId = PIPEFY_MEMBROS[String(process.env.EMAIL_FALLBACK).trim().toLowerCase()] || PIPEFY_MEMBROS[process.env.EMAIL_FALLBACK] || null;
+            if (assigneeId) {
+                assigneeIds = [String(assigneeId)];   // o campo Responsável do FORMULÁRIO é gravado depois da criação (um deles está arquivado e recusaria o card inteiro)
+            } else {
+                logger.warn({ message: "Nova Negociação: não achei membro do Pipefy para o Responsável — card criado sem responsável", nomeOwner });
+            }
+        } catch (e) { logger.warn({ message: "Nova Negociação: falha ao preencher CEP/Estado/Segmento/Responsável", error: e.message }); }
     }
 
     // Etiqueta do funil de origem. Sem ela o card ficaria fora do Portal: se a etiqueta não existir no pipe, falha ALTO (nunca cria card sem etiqueta).
@@ -930,9 +960,10 @@ async function createLeadPipefy(negociacao) {
         if (!achada) throw new Error(`A etiqueta "${etiqueta}" não existe no pipe "${nomePipe}" do Pipefy — card NÃO criado`);
         labelIds = [achada.id];
     }
-    const card = labelIds.length
-        ? await createCard(pipeId, faseInicial, negociacao.nome, montarCamposValidos(camposCard), labelIds)
+    const card = (labelIds.length || assigneeIds.length)
+        ? await createCard(pipeId, faseInicial, negociacao.nome, montarCamposValidos(camposCard), labelIds, assigneeIds)
         : await createCard(pipeId, faseInicial, negociacao.nome, montarCamposValidos(camposCard));
+    if (assigneeIds.length) await sincronizarResponsavelDoFormulario(card.id, assigneeIds[0], pipeId);
     await atualizarCardNoCache(card.id);
     return { id: card.id };
 }
@@ -963,6 +994,21 @@ const CAMPO_PIPEFY_POR_SLUG = {
 // informativo, não bloqueia nenhuma regra de negócio como o PCI bloqueia).
 function nomeDoOwnerRd(ownerIdRd) {
     return Object.entries(RD_OWNERS).find(([, id]) => id === ownerIdRd)?.[0] || null;
+}
+
+// Os cards do CRM têm DOIS "Responsável": o do cabeçalho (assignees) e o(s) campo(s) do formulário. O RD tinha um só — aqui os dois sempre recebem a mesma pessoa.
+// Cada campo é tentado separadamente: o Pipefy tem um "Responsável " ARQUIVADO que recusa valor — esse erro é ignorado, o campo ativo recebe.
+async function sincronizarResponsavelDoFormulario(cardId, assigneeId, pipeIdConhecido = null) {
+    try {
+        if (typeof getStartFormFields !== "function" || typeof updateCardField !== "function") return;
+        let pipeId = pipeIdConhecido;
+        if (!pipeId && typeof getCard === "function") { const card = await getCard(cardId); pipeId = card && card.pipe && card.pipe.id; }
+        if (!pipeId) return;
+        for (const f of (await getStartFormFields(pipeId)).filter(x => x.type === "assignee_select")) {
+            try { await updateCardField(cardId, f.id, [String(assigneeId)]); }
+            catch (e) { logger.info({ message: "Campo Responsável do formulário não aceitou o valor (provavelmente arquivado) — ignorado", campo: f.id, error: String(e.message).slice(0, 120) }); }
+        }
+    } catch (e) { logger.warn({ message: "Falha ao sincronizar o campo Responsável do formulário", cardId, error: e.message }); }
 }
 
 async function resolverAssigneeId(ownerIdRd) {
@@ -1266,6 +1312,7 @@ async function updateLeadPipefy(id, body) {
             const assigneeId = await resolverAssigneeId(body.data.owner_id);
             if (assigneeId) {
                 await updateCardAssignees(cardId, [assigneeId]);
+                await sincronizarResponsavelDoFormulario(cardId, assigneeId);   // mantém os DOIS campos de Responsável iguais
             } else {
                 logger.warn({ message: "updateLeadPipefy: responsável sem membro correspondente no Pipefy — atribuição ignorada", cardId, owner: body.data.owner_id });
             }

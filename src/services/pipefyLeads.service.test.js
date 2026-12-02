@@ -2192,3 +2192,19 @@ describe("Nova Negociação: CEP obrigatório no formulário do CRM (02/12/2026)
         expect(createCard.mock.calls[0][3]).toEqual(expect.arrayContaining([{ field_id: "cep", field_value: "13015000" }]));
     });
 });
+
+describe("Nova Negociação: Estado, Segmento e Responsável no card (02/12/2026)", () => {
+    beforeEach(() => { jest.resetModules(); jest.unmock("./pipefyLeads.service"); process.env.PIPEFY_MAPA_JSON = JSON.stringify(MAPA_TESTE); });
+    it("grava Estado (UF -> opção 'Nome (UF)') e Segmento de produto (Robô -> Robo) lendo as opções ao vivo do formulário", async () => {
+        const createCard = jest.fn().mockResolvedValue({ id: "1" });
+        const getStartFormFields = jest.fn().mockResolvedValue([
+            { id: "estado", label: "Estado", type: "select", options: ["Minas Gerais (MG)", "São Paulo (SP)"] },
+            { id: "segmento_de_produto", label: "Segmento de produto", type: "select", options: ["Máquinas", "Laser", "Robo", "Não se aplica"] }
+        ]);
+        jest.doMock("./pipefy.service", () => ({ createCard, getStartFormFields, allCardsInPipe: jest.fn(), getCard: jest.fn().mockResolvedValue(null), findContatoPorEmail: jest.fn().mockResolvedValue({ id: "x" }), createContato: jest.fn() }));
+        const { createLeadPipefy } = require("./pipefyLeads.service");
+        await createLeadPipefy({ nome: "Cliente", cnpj: "11222333000144", estado: "SP", segmento: "Robô", role: "revenda", atendimento: "revenda" });
+        const campos = createCard.mock.calls[0][3];
+        expect(campos).toEqual(expect.arrayContaining([{ field_id: "estado", field_value: "São Paulo (SP)" }, { field_id: "segmento_de_produto", field_value: "Robo" }]));
+    });
+});

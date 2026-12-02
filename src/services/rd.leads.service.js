@@ -945,6 +945,8 @@ function validarContatoLead({ contato_nome, contato_telefone, contato_email }) {
 // Cria o contato no RD já vinculado ao deal (mesmo padrão validado no GVX: POST /contacts com deal_ids;
 // se o RD não vincular, anexa por /deals/:id/contacts).
 async function criarContatoDoLead(dealId, contato) {
+    // Pipefy: o contato (nome, e-mail, telefone) já é gravado nos campos do próprio card na criação (createLeadPipefy) — nada a fazer no RD.
+    if (CRM_PROVIDER === "pipefy") return null;
     const cp = { name: contato.nome, phones: [{ phone: contato.telefone }], deal_ids: [dealId] };
     if (contato.email) cp.emails = [{ email: contato.email }];
     const cr = await rdFetch("/contacts", "POST", { contact: cp });

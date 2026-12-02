@@ -320,15 +320,16 @@ async function getPipeLabels(pipeId) {
     return lista;
 }
 
-async function createCard(pipeId, faseId, titulo, campos, labelIds = []) {
+async function createCard(pipeId, faseId, titulo, campos, labelIds = [], assigneeIds = []) {
     const comEtiqueta = Array.isArray(labelIds) && labelIds.length > 0;
+    const comResp = Array.isArray(assigneeIds) && assigneeIds.length > 0;
     const MUTATION = `
-        mutation($pipe: ID!, $fase: ID!, $titulo: String!, $campos: [FieldValueInput]${comEtiqueta ? ", $labels: [ID]" : ""}) {
-            createCard(input: { pipe_id: $pipe, phase_id: $fase, title: $titulo, fields_attributes: $campos${comEtiqueta ? ", label_ids: $labels" : ""} }) {
+        mutation($pipe: ID!, $fase: ID!, $titulo: String!, $campos: [FieldValueInput]${comEtiqueta ? ", $labels: [ID]" : ""}${comResp ? ", $assignees: [ID]" : ""}) {
+            createCard(input: { pipe_id: $pipe, phase_id: $fase, title: $titulo, fields_attributes: $campos${comEtiqueta ? ", label_ids: $labels" : ""}${comResp ? ", assignee_ids: $assignees" : ""} }) {
                 card { id }
             }
         }`;
-    const dados = await pipefyFetch(MUTATION, { pipe: pipeId, fase: faseId, titulo, campos, ...(comEtiqueta ? { labels: labelIds } : {}) });
+    const dados = await pipefyFetch(MUTATION, { pipe: pipeId, fase: faseId, titulo, campos, ...(comEtiqueta ? { labels: labelIds } : {}), ...(comResp ? { assignees: assigneeIds } : {}) });
     return dados.createCard.card;
 }
 

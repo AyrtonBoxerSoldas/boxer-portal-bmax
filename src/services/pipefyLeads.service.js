@@ -236,6 +236,7 @@ function cardParaDealFake(card, pipeNome = "BMAX") {
         next_task: {},
         win,
         created_at: createdAt,
+        updated_at: card.updated_at || null,
         closed_at: closedAt
     };
 }

@@ -20,6 +20,7 @@ const AGENDA = [
     { robo: "expirar-cashback", path: "/api/cron/expirar-cashback", slots: ["10:00"], janelaH: 7, soAusente: true },   // avisa por e-mail todo dia, sem controle de repetição
     { robo: "pci12a-prazo", path: "/api/cron/pci12a-prazo", slots: ["11:00"], janelaH: 7 },
     { robo: "pcix-prazo", path: "/api/cron/pcix-prazo", slots: ["11:30"], janelaH: 7 },
+    { robo: "blindadas-prazo", path: "/api/cron/blindadas-prazo", slots: ["11:45"], janelaH: 6, soAusente: true },   // avisos de reserva (15 e 7 dias) e encerramento aos 60 dias
     { robo: "status-x-etapa", path: "/api/cron/status-x-etapa", slots: ["11:30"], janelaH: 7 },
     { robo: "termos-prazos", path: "/api/cron/termos-prazos", slots: ["13:00"], janelaH: 6, soAusente: true },
     { robo: "sync-consulta-lead", path: "/api/cron/sync-consulta-lead", slots: ["12:00", "17:00", "21:00"], janelaH: 3 },

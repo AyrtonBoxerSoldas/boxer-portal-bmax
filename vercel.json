@@ -18,6 +18,10 @@
       "schedule": "30 11 * * *"
     },
     {
+      "path": "/api/cron/blindadas-prazo",
+      "schedule": "45 11 * * *"
+    },
+    {
       "path": "/api/cron/termos-prazos",
       "schedule": "0 13 * * *"
     },

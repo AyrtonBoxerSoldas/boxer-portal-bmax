@@ -805,6 +805,64 @@ app.get("/api/cron/pcix-prazo", async (req, res) => {
     }
 });
 
+// Negociações Blindadas: reserva de 60 dias desde o cadastro. Avisa a revenda quando faltam 15 e 7 dias e, vencido o prazo sem venda, move o card para
+// "Perdidos | Sem Perfil" (o cliente deixa de estar blindado). ?dry=1 só simula.
+app.get("/api/cron/blindadas-prazo", async (req, res) => {
+    const secret = req.headers["authorization"];
+    const valido = secret === `Bearer ${process.env.CRON_SECRET}` || (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
+    if (!valido) return res.status(401).json({ error: "unauthorized" });
+    try {
+        const { fetchDealsBmaxInterno, getCustomField, updateLead, createNote } = require("./services/rd.leads.service");
+        const { getRevendaEmailByName } = require("./services/user.service");
+        const { sendEmail } = require("./services/email.service");
+        const { RD_STAGE_PERDIDO_REVENDA, EMAIL_FALLBACK } = require("./config/constants");
+        const bl = require("./services/blindadas.service");
+        const dryRun = req.query.dry === "1";
+        await bl.garantirTabela();
+        const deals = await fetchDealsBmaxInterno();
+        const r = { dryRun, bmax: deals.length, abertas: 0, avisos: 0, encerradas: 0, aEncerrar: [], aAvisar: [], erros: 0 };
+        const porRevenda = new Map();
+        for (const d of deals) {
+            const id = String(d.id || d._id), sit = bl.situacaoDoCard(d);
+            if (sit.status === "venda" || sit.status === "encerrada") continue;      // venda concluída ou já finalizada: nada a fazer
+            r.abertas++;
+            if (sit.status === "vencida") {
+                r.aEncerrar.push({ id, nome: d.name, dias: bl.PRAZO_DIAS - sit.diasRestantes });
+                if (dryRun) continue;
+                try {
+                    await updateLead(id, { data: { stage_id: RD_STAGE_PERDIDO_REVENDA } });
+                    try { await createNote(id, `RESERVA ENCERRADA POR PRAZO - a negociacao blindada passou de ${bl.PRAZO_DIAS} dias sem venda e foi para Perdidos / Sem Perfil. O cliente deixa de estar reservado para a revenda; uma nova entrada exige novo cadastro (com orcamento).`); } catch (e) { logger.warn({ message: "Blindadas: nota de encerramento falhou", id, error: e.message }); }
+                    r.encerradas++;
+                } catch (e) { r.erros++; logger.error({ message: "Blindadas: falha ao encerrar por prazo", id, error: e.message }); }
+                continue;
+            }
+            const marco = bl.marcoDevido(sit.diasRestantes);
+            if (marco === null || await bl.jaAvisou(id, marco)) continue;
+            r.aAvisar.push({ id, nome: d.name, restam: sit.diasRestantes, marco });
+            const rev = String(getCustomField(d, "REVENDA/LOJA") || "").trim();
+            if (!porRevenda.has(rev)) porRevenda.set(rev, []);
+            porRevenda.get(rev).push({ id, nome: d.name, restam: sit.diasRestantes, marco });
+        }
+        if (!dryRun) {
+            for (const [rev, itens] of porRevenda) {
+                try {
+                    const email = (await getRevendaEmailByName(rev)) || EMAIL_FALLBACK;
+                    if (!email) continue;
+                    const linhas = itens.map(i => `<li><strong>${i.nome}</strong> - restam ${i.restam} dia(s) de reserva</li>`).join("");
+                    const ok = await sendEmail(email, "BMAX - Negociacoes Blindadas: reserva perto do vencimento",
+                        `<p>As negociacoes abaixo estao <strong>blindadas para ${rev || "a sua revenda"}</strong>, mas a reserva de ${bl.PRAZO_DIAS} dias esta acabando:</p><ul>${linhas}</ul><p>Se a venda nao for concluida ate o vencimento, a reserva e encerrada e o cliente deixa de estar protegido. Para reservar de novo, e preciso cadastrar a negociacao outra vez (com o orcamento) no <a href="https://bmax.boxersoldas.com.br">Portal BMAX</a>.</p>`);
+                    if (ok === false) throw new Error("e-mail não enviado");
+                    for (const i of itens) { await bl.registrarAviso(i.id, i.marco); r.avisos++; }
+                } catch (e) { r.erros++; logger.error({ message: "Blindadas: falha ao avisar a revenda", rev, error: e.message }); }
+            }
+        }
+        res.json({ ok: true, ...r });
+    } catch (err) {
+        logger.error({ message: "Erro no cron blindadas-prazo", error: err.message, stack: err.stack });
+        res.status(500).json({ error: err.message });
+    }
+});
+
 // Vigia diário dos robôs: avisa por e-mail se algum não teve sucesso dentro do prazo
 app.get("/api/cron/vigia-robos", async (req, res) => {
     const secret = req.headers["authorization"];

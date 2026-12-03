@@ -375,7 +375,12 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
                 if (plano) { pe = { acao: "adicionar", etiqueta: ETIQUETA_INDUSTRIA, motivo: `o Motor PCI classificou o card como ${plano.para} com confiança alta (máquina de interesse e localização pelo CNPJ/CEP)` }; pciViaMotor = true; }
             }
             if (pe.acao === "duvida") duvida(c, "etiqueta", pe.motivo);
-            const revendaNova = pe.acao === "adicionar" && pe.etiqueta.name === ETIQUETA_REVENDA.name;
+            // c.interesse === "Revenda" cobre as rodadas seguintes à que acrescentou a etiqueta
+            // "RD: Revenda" (ali pe.acao já volta "nada" porque a etiqueta está em OUTROS_FUNIS,
+            // então sem isso o roteamento por representante só rodava na primeira vez que o
+            // auditor via o card, e todo lead de revenda caía na lógica genérica depois — o
+            // campo "representante" e o upsert em hub_leads_revenda nunca se repetiam)
+            const revendaNova = c.interesse === "Revenda" || (pe.acao === "adicionar" && pe.etiqueta.name === ETIQUETA_REVENDA.name);
             if (pe.acao === "adicionar") {
                 let gravou = !aplicar;   // em modo ligado só conta/relata se de fato gravou (o cache pode estar defasado e o card já ter a etiqueta)
                 if (aplicar) {

@@ -226,3 +226,17 @@ describe("CEP escrito nas notas/comentários e cards vendidos (03/12/2026)", () 
         expect(C.valorDosProdutos("1x A — R$ 1,00\n1x B — R$ 2,00")).toBeNull();
     });
 });
+
+describe("planejarPci com confiança média quando o PCI atual é de outro produto (03/12/2026)", () => {
+    const an = (conf, produto, cod = 6) => ({ origem: { origem: "boxer" }, produto: { produto }, resultado: { estado: "definido", confianca: conf, codigo: cod } });
+    test("PCI de robô num lead de laser (confiança média): corrige", () => {
+        expect(C.planejarPci({ pciCard: "PCI 1", analise: an("media", "laser") })).toEqual({ de: "PCI 1", para: "PCI 6", codigo: 6 });
+    });
+    test("confiança média com PCI do mesmo produto, ou PCI vazio: não mexe", () => {
+        expect(C.planejarPci({ pciCard: "PCI 5", analise: an("media", "laser") })).toBeNull();
+        expect(C.planejarPci({ pciCard: "", analise: an("media", "laser") })).toBeNull();
+    });
+    test("confiança baixa nunca corrige", () => {
+        expect(C.planejarPci({ pciCard: "PCI 1", analise: an("baixa", "laser") })).toBeNull();
+    });
+});

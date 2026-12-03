@@ -203,7 +203,10 @@ async function analisarCard(cardJson, ctx, { negociacaoPapel = null, negociacaoR
     // coordenada aproximada (centro da cidade) + revenda perto da borda do raio = não dá para afirmar a distância
     if (r.estado === "definido" && geo.precisao === "cidade") {
         const kms = M.revendasNoRaio(geo.coords, ctx.revendas, 999).map(x => x.km);
-        if (kms.some(k => Math.abs(k - ctx.cfg.raio) <= 10 || k <= M.PROXIMIDADE_KM + 5 && k >= M.PROXIMIDADE_KM - 3)) { r.estado = "duvida"; r.faltando = ["CEP exato do lead (a coordenada é só o centro da cidade e há revenda perto do limite do raio)"]; r.pci = null; r.codigo = null; }
+        // Borda do raio (±10 km) continua em dúvida: a revenda pode estar dentro ou fora. A faixa de 3 km só decide quando há MAIS DE UMA revenda no raio
+        // (ela escolhe qual vence); com uma só revenda no raio, "0 km" (mesma cidade) já basta (André, 03/12/2026).
+        const noRaio = kms.filter(k => k <= ctx.cfg.raio).length;
+        if (kms.some(k => Math.abs(k - ctx.cfg.raio) <= 10 || (noRaio > 1 && k <= M.PROXIMIDADE_KM + 5 && k >= M.PROXIMIDADE_KM - 3))) { r.estado = "duvida"; r.faltando = ["CEP exato do lead (a coordenada é só o centro da cidade e há revenda perto do limite do raio)"]; r.pci = null; r.codigo = null; }
     }
     if (cepRes && cepRes.status === "diverge" && r.estado === "definido") { r.estado = "duvida"; r.pci = null; r.codigo = null; r.faltando = [...new Set([...(r.faltando || []), `CEP do card (${cepRes.cepApi.cidade}/${cepRes.cepApi.uf}) não bate com a cidade do CNPJ (${cepRes.cidadeCnpj}): confirmar o CEP do lead`])]; }
     if (!c.cnpj || c.cnpj.length !== 14) { r.estado = "duvida"; r.pci = null; r.codigo = null; r.faltando = [...new Set([...(r.faltando || []), "CNPJ válido no card"])]; }

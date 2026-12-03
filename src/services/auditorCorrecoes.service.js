@@ -238,41 +238,71 @@ async function validarComMotor(cardRaw, estado, d) {
 }
 
 const ehFaseVendida = nome => /^(venda efetiva|entrega tecnica)$/.test(semAcento(nome));
-const JANELA_VENDIDO_DIAS = 45, MAX_VENDIDOS_ANALISADOS = 15;
+// MARCO (André, 03/12/2026): só as vendas fechadas a partir de hoje são conferidas/corrigidas. O legado migrado do RD não é tocado nem gera alerta.
+const MARCO_VENDIDOS = new Date("2026-12-03T00:00:00-03:00");
+const MAX_VENDIDOS_POR_RODADA = 15;
 
-// Quando o card foi vendido: "Data de fechamento" (dd/mm/aaaa) ou, sem ela, a última atualização.
-function dataDoVendido(raw) {
+// Quando o card foi vendido: "Data de fechamento" (dd/mm/aaaa) ou, sem ela, a primeira vez que entrou na fase vendida (lido ao vivo do Pipefy).
+async function dataDoVendido(raw, d) {
     const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(campoDoCard(raw, "data_de_fechamento"));
-    return m ? new Date(`${m[3]}-${m[2]}-${m[1]}T12:00:00`) : new Date(raw.updated_at || raw.created_at);
+    if (m) return new Date(`${m[3]}-${m[2]}-${m[1]}T12:00:00-03:00`);
+    try {
+        const h = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { phases_history { phase { name } firstTimeIn } } }`, { id: String(raw.id) })).card.phases_history || [];
+        const t = h.filter(x => ehFaseVendida(x.phase && x.phase.name) && x.firstTimeIn).map(x => new Date(x.firstTimeIn)).sort((a, b) => a - b)[0];
+        return t || null;
+    } catch (e) { return null; }
 }
 
-// Confere os cards vendidos (só leitura). Devolve { total, incompletos, recentes, porCampo, antigos, alertas[] }.
-async function verificarVendidos(cards, d) {
-    const r = { total: 0, incompletos: 0, recentes: 0, antigos: 0, porCampo: {}, alertas: [] };
-    let analisados = 0;
+// Valor total quando o campo Produtos tem uma única linha "1x MODELO — R$ 56.500,00" (certeza); mais de uma linha ou quantidade diferente de 1 = não adivinha.
+function valorDosProdutos(produtos) {
+    const linhas = String(produtos || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    if (linhas.length !== 1) return null;
+    const m = /^1\s*x\b.*R\$\s*([\d.]+,\d{2})\s*$/i.exec(linhas[0]);
+    return m ? m[1] : null;
+}
+
+// Confere os cards vendidos. VENDA NOVA (desde o marco) incompleta: corrige o que tem certeza (PCI pelo Motor com confiança alta, CNPJ único achado nas
+// notas/comentários, Valor total de produto único) e alerta o resto. Legado: só conta. opts: { aplicar, registrar(c,tipo,campo,antes,depois,motivo), feito(c,texto) }.
+async function verificarVendidos(cards, d, opts = {}) {
+    const { aplicar = false, registrar = async () => {}, feito = () => {} } = opts;
+    const r = { total: 0, incompletos: 0, recentes: 0, antigos: 0, porCampo: {}, alertas: [], corrigidos: 0 };
+    let tratados = 0;
     for (const raw of cards) {
         if (!ehFaseVendida(raw.current_phase && raw.current_phase.name)) continue;
         r.total++;
         const cnpj = String(campoDoCard(raw, "cnpj")).replace(/\D/g, "");
         const neg = d.papeis && d.papeis.get(cnpj);
         const base = { pci: campoDoCard(raw, "perfil_pci"), cnpj, valorTotal: campoDoCard(raw, "valor_total"), revenda: campoDoCard(raw, "revenda_loja"), representante: campoDoCard(raw, "representante"), papelRevenda: !!(neg && neg.revenda) };
-        let lacunas = Pistas.lacunasDoVendido(base);
-        if (!lacunas.length) continue;
+        if (!Pistas.lacunasDoVendido(base).length) continue;
         r.incompletos++;
-        for (const l of lacunas) r.porCampo[l.campo] = (r.porCampo[l.campo] || 0) + 1;
-        const recente = Date.now() - dataDoVendido(raw) <= JANELA_VENDIDO_DIAS * 86400000;
-        if (!recente) { r.antigos++; continue; }
-        r.recentes++;
-        // vendido recente: lê Notas, Aplicação, Histórico e comentários para sugerir o que falta (não grava nada)
-        if (analisados < MAX_VENDIDOS_ANALISADOS) {
-            analisados++;
-            const textos = [campoDoCard(raw, "notas"), campoDoCard(raw, "aplica_o"), campoDoCard(raw, "hist_rico_da_conversa"), campoDoCard(raw, "produtos"), Pistas.textoDosComentarios(await comentariosDe(String(raw.id), d))];
-            let sugestaoPci = null;
-            if (!base.pci.trim()) { const an = await analisarSeguro(raw, d); const plano = an && planejarPci({ pciCard: "", analise: an }); if (plano) sugestaoPci = `o Motor PCI sugere ${plano.para} (confiança alta)`; }
-            lacunas = Pistas.lacunasDoVendido({ ...base, textos, sugestaoPci });
+        const dt = tratados < MAX_VENDIDOS_POR_RODADA || campoDoCard(raw, "data_de_fechamento") ? await dataDoVendido(raw, d) : null;
+        if (!dt || dt < MARCO_VENDIDOS) { r.antigos++; continue; }
+        if (tratados >= MAX_VENDIDOS_POR_RODADA) continue;   // o resto entra na próxima rodada
+        tratados++; r.recentes++;
+        const c = { id: String(raw.id), titulo: raw.title || "" };
+        const textos = [campoDoCard(raw, "notas"), campoDoCard(raw, "aplica_o"), campoDoCard(raw, "hist_rico_da_conversa"), campoDoCard(raw, "produtos"), Pistas.textoDosComentarios(await comentariosDe(c.id, d))];
+        const pistas = Pistas.extrairPistas(textos);
+        const planos = [];
+        if (!base.pci.trim()) { const an = await analisarSeguro(raw, d); const plano = an && planejarPci({ pciCard: "", analise: an }); if (plano) planos.push({ campo: "perfil_pci", rotulo: "PCI", lacuna: "PCI", para: plano.para, origem: "Motor PCI com confiança alta (máquina, CNPJ/CEP e conversa)" }); }
+        if (cnpj.length !== 14 && pistas.cnpjs.length === 1) planos.push({ campo: "cnpj", rotulo: "CNPJ", lacuna: "CNPJ", para: pistas.cnpjs[0], origem: "único CNPJ válido escrito nas notas/comentários" });
+        const vt = !base.valorTotal.trim() && valorDosProdutos(campoDoCard(raw, "produtos"));
+        if (vt) planos.push({ campo: "valor_total", rotulo: "Valor total", lacuna: "Valor total", para: vt, origem: "campo Produtos tem uma única linha 1x" });
+        const feitos = new Set(), notas = [];
+        if (aplicar && planos.length) {
+            const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id: c.id })).card;   // cache pode estar defasado
+            for (const p of planos) {
+                if (vivo && String(campoDoCard(vivo, p.campo) || "").trim()) continue;
+                await d.updateCardField(c.id, p.campo, p.para);
+                await registrar(c, "campo", p.campo, null, p.para, "venda nova: " + p.origem);
+                notas.push(`${p.rotulo} preenchido: ${p.para} (${p.origem}).`); feito(c, `preencheu ${p.rotulo} do card vendido: ${p.para} (${p.origem})`); feitos.add(p.lacuna); r.corrigidos++;
+            }
+            if (notas.length) await d.createComment(c.id, "🤖 Auditor: " + notas.join(" "));
+        } else for (const p of planos) { feito(c, `preencheria ${p.rotulo} do card vendido: ${p.para} (${p.origem})`); feitos.add(p.lacuna); }
+        const falta = Pistas.lacunasDoVendido({ ...base, textos }).filter(l => !feitos.has(l.campo));
+        if (falta.length) {
+            for (const l of falta) r.porCampo[l.campo] = (r.porCampo[l.campo] || 0) + 1;
+            r.alertas.push({ card: c.id, titulo: c.titulo, link: `https://app.pipefy.com/open-cards/${c.id}`, tipo: "vendido_incompleto", motivo: `card vendido com campo obrigatório vazio: ${falta.map(l => l.campo + (l.sugestao ? ` (${l.sugestao})` : "")).join("; ")}` });
         }
-        const f = lacunas.map(l => l.campo + (l.sugestao ? ` (${l.sugestao})` : "")).join("; ");
-        r.alertas.push({ card: String(raw.id), titulo: raw.title || "", link: `https://app.pipefy.com/open-cards/${raw.id}`, tipo: "vendido_incompleto", motivo: `card vendido com campo obrigatório vazio: ${f}` });
     }
     return r;
 }
@@ -444,8 +474,8 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             logger.warn({ message: "Auditor: correção falhou em um card", cardId: c.id, error: e.message });
         }
     }
-    // 5) Cards VENDIDOS: só leitura. Vendido recente (45 dias) incompleto vira alerta individual com sugestão; o legado migrado vira UM resumo.
-    try { res.vendidos = await verificarVendidos(cards, d); for (const x of res.vendidos.alertas) res.duvidas.push(x); }
+    // 5) Cards VENDIDOS a partir de 03/12/2026: corrige o que tem certeza e alerta o resto. O legado não é tocado.
+    try { res.vendidos = await verificarVendidos(cards, d, { aplicar, registrar, feito }); for (const x of res.vendidos.alertas) res.duvidas.push(x); }
     catch (e) { res.erros.push({ card: "-", erro: "conferência dos vendidos: " + String(e.message || e).slice(0, 160) }); }
 
     // 6) Nova Negociação dos últimos 60 dias sem card no CRM: nada a completar sozinho, então avisa
@@ -467,5 +497,5 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
 
 module.exports = {
     rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
-    ETIQUETA_INDUSTRIA, FASES_ABERTAS, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida,
+    ETIQUETA_INDUSTRIA, FASES_ABERTAS, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
 };

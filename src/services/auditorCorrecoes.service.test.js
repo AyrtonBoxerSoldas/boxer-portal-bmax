@@ -195,15 +195,34 @@ describe("CEP escrito nas notas/comentários e cards vendidos (03/12/2026)", () 
         expect(r[0]).toEqual(expect.objectContaining({ campo: "cep", para: "13015999" }));
     });
     const vend = (nome, campos) => ({ id: nome, title: nome, updated_at: new Date().toISOString(), current_phase: { name: "Venda Efetiva" }, fields: Object.entries(campos).map(([id, value]) => ({ field: { id }, value })) });
-    test("vendido: alerta só para o recente; legado vira contagem; nada é gravado", async () => {
-        const antigo = vend("Antigo", { cnpj: "", data_de_fechamento: "10/01/2026" });
-        const novo = vend("Novo", { cnpj: "", perfil_pci: "PCI 5", valor_total: "1.000,00", notas: "cnpj 11.222.333/0001-81" });
-        const completo = vend("Ok", { cnpj: "11222333000181", perfil_pci: "PCI 5", valor_total: "9,00" });
-        const aberto = { ...vend("Aberto", {}), current_phase: { name: "Lead" } };
-        const r = await C.verificarVendidos([antigo, novo, completo, aberto], { papeis: new Map(), comentarios: async () => [], contextoMotor: async () => ({}), motor: {} });
-        expect(r).toMatchObject({ total: 3, incompletos: 2, recentes: 1, antigos: 1 });
-        expect(r.porCampo).toMatchObject({ CNPJ: 2, PCI: 1, "Valor total": 1 });
+    const deps = (extra = {}) => ({ papeis: new Map(), comentarios: async () => [], contextoMotor: async () => ({}), motor: {}, pipefyFetch: async () => ({ card: { fields: [], phases_history: [] } }), updateCardField: jest.fn(), createComment: jest.fn(), ...extra });
+    test("vendido antigo (legado) não é tocado nem gera alerta; só conta", async () => {
+        const d = deps();
+        const r = await C.verificarVendidos([vend("Antigo", { cnpj: "", data_de_fechamento: "10/01/2026" })], d, { aplicar: true });
+        expect(r).toMatchObject({ total: 1, incompletos: 1, antigos: 1, recentes: 0, alertas: [] });
+        expect(d.updateCardField).not.toHaveBeenCalled();
+    });
+    test("venda nova: grava CNPJ único das notas e Valor de produto único; o que não tem certeza vira alerta", async () => {
+        const d = deps();
+        const novo = vend("Novo", { cnpj: "", perfil_pci: "PCI 5", valor_total: "", data_de_fechamento: "03/12/2026", notas: "cnpj 11.222.333/0001-81", produtos: "1x LQ 1250 — R$ 40.000,00", revenda_loja: "Suprimig" });
+        const feitos = [];
+        const r = await C.verificarVendidos([novo, vend("Ok", { cnpj: "11222333000181", perfil_pci: "PCI 5", valor_total: "9,00", data_de_fechamento: "03/12/2026" })], d, { aplicar: true, feito: (c, t) => feitos.push(t) });
+        expect(d.updateCardField).toHaveBeenCalledWith("Novo", "cnpj", "11222333000181");
+        expect(d.updateCardField).toHaveBeenCalledWith("Novo", "valor_total", "40.000,00");
+        expect(d.createComment).toHaveBeenCalledTimes(1);
+        expect(r.corrigidos).toBe(2);
         expect(r.alertas).toHaveLength(1);
-        expect(r.alertas[0].motivo).toMatch(/CNPJ \(CNPJ achado nas notas\/comentários: 11222333000181\)/);
+        expect(r.alertas[0].motivo).toMatch(/Representante/);
+        expect(feitos).toHaveLength(2);
+    });
+    test("modo simulação: não grava nada", async () => {
+        const d = deps();
+        await C.verificarVendidos([vend("Novo", { cnpj: "", perfil_pci: "PCI 5", valor_total: "1,00", data_de_fechamento: "03/12/2026", notas: "cnpj 11.222.333/0001-81" })], d, { aplicar: false });
+        expect(d.updateCardField).not.toHaveBeenCalled();
+    });
+    test("valorDosProdutos só aceita uma linha 1x", () => {
+        expect(C.valorDosProdutos("1x LQ 1550 — R$ 56.500,00")).toBe("56.500,00");
+        expect(C.valorDosProdutos("2x LQ — R$ 10,00")).toBeNull();
+        expect(C.valorDosProdutos("1x A — R$ 1,00\n1x B — R$ 2,00")).toBeNull();
     });
 });

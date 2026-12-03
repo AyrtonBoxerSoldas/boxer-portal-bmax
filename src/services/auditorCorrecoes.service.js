@@ -78,9 +78,15 @@ function deveRemoverEtiquetaInserida(c, inseriuIndustria) {
 }
 
 // PCI: só corrige com confiança ALTA do motor, lead da Boxer, PCI do card vazio ou 1 a 11. Nunca mexe em 12/12A/12B, 13 a 16 e X (decisão da revenda ou do Portal).
+// Exceção (André, 03/12/2026: "mais certo definir do que não definir"): com confiança MÉDIA o auditor também corrige quando o PCI atual é de OUTRO produto
+// que o Motor enxerga (ex.: PCI de robô num lead de laser sem nenhum sinal de robô): o PCI atual já está comprovadamente errado.
 function planejarPci({ pciCard, analise }) {
     const r = analise && analise.resultado;
-    if (!r || r.estado !== "definido" || r.confianca !== "alta" || !analise.origem || analise.origem.origem !== "boxer") return null;
+    const k0 = A.pciKey(pciCard);
+    const prodMotor = analise && analise.produto && ({ maquina: "maquinas" }[analise.produto.produto] || analise.produto.produto);
+    const pciDeOutroProduto = !!(k0 && A.PRODUTO_POR_PCI[k0] && prodMotor && A.PRODUTO_POR_PCI[k0] !== prodMotor);
+    const confOk = !!r && (r.confianca === "alta" || (r.confianca === "media" && pciDeOutroProduto));
+    if (!r || r.estado !== "definido" || !confOk || !analise.origem || analise.origem.origem !== "boxer") return null;
     if (!(r.codigo >= 1 && r.codigo <= 11)) return null;
     const k = A.pciKey(pciCard);
     if (k === `PCI${r.codigo}`) return null;
@@ -402,7 +408,8 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             const ehPci12 = /^PCI12A?$/.test(A.pciKey(c.pci));
             const ehAndre = consistente && c.header[0] === EMAIL_ANDRE;
             // campos iguais e coerentes: nada a fazer (PCI 12/12A com outra pessoa é a única exceção: regra firme do projeto)
-            let precisaResp = pciViaMotor || (revendaNova ? !(consistente && c.header[0] === EMAIL_CRISTINA) : !(consistente && !(ehPci12 && !ehAndre)));
+            const pciErrado = r => !!A.pciIncompativelComProduto({ pci: estadoDoCard(r, membros).pci, segmento: estadoDoCard(r, membros).segmento, maquina: campoDoCard(r, "m_quina_de_interesse") });   // PCI de outro produto: o Motor revalida
+            let precisaResp = pciErrado(raw) || pciViaMotor || (revendaNova ? !(consistente && c.header[0] === EMAIL_CRISTINA) : !(consistente && !(ehPci12 && !ehAndre)));
             // card de revenda criado pelo Portal antes da correção dos campos: falta Segmento e/ou Estado
             // card que nasceu de uma Nova Negociação do Portal (últimos 60 dias) também deve estar completo, qualquer que seja o PCI
             const _neg = d.papeis.get(String(campoDoCard(raw, "cnpj")).replace(/\D/g, ""));
@@ -414,7 +421,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
                 const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { id title created_at current_phase { name } labels { id name } assignees { id name email } fields { name value field { id } } } }`, { id: c.id })).card;
                 if (vivo) {
                     raw = vivo; c = estadoDoCard(vivo, membros);
-                    precisaResp = pciViaMotor || (revendaNova ? !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0] && c.header[0] === EMAIL_CRISTINA) : !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0] && !(/^PCI12A?$/.test(A.pciKey(c.pci)) && c.header[0] !== EMAIL_ANDRE)));
+                    precisaResp = pciErrado(vivo) || pciViaMotor || (revendaNova ? !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0] && c.header[0] === EMAIL_CRISTINA) : !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0] && !(/^PCI12A?$/.test(A.pciKey(c.pci)) && c.header[0] !== EMAIL_ANDRE)));
                     if (pciViaMotor && A.pciKey(c.pci)) pciViaMotor = false, precisaResp = revendaNova ? precisaResp : !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0]);
                     precisaCampos = (ehDeRevenda && (!c.segmento || !c.estado)) || !c.cep;
                 }

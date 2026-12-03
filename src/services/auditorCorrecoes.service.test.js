@@ -131,7 +131,7 @@ describe("responsável escrito pelo Portal no comentário do card", () => {
 
 describe("completar Segmento e Estado de card de revenda", () => {
     const opcoes = { segmento: ["Máquinas", "Laser", "Robo"], estado: ["São Paulo (SP)", "Minas Gerais (MG)"] };
-    const analise = (seg, uf, fraca = false) => ({ resultado: { segmentoSugerido: seg }, produto: { fraca }, geo: { uf } });
+    const analise = (seg, uf, fraca = false, confianca = "alta") => ({ resultado: { segmentoSugerido: seg }, produto: { fraca, confianca }, geo: { uf } });
     test("preenche o que falta, com o texto exato das opções do Pipefy", () => {
         const r = C.planejarCampos({ c: card({ segmento: "", estado: "" }), analise: analise("Laser", "SP"), opcoes });
         expect(r.map(x => [x.campo, x.para])).toEqual([["segmento_de_produto", "Laser"], ["estado", "São Paulo (SP)"]]);
@@ -139,5 +139,6 @@ describe("completar Segmento e Estado de card de revenda", () => {
     test("não sobrescreve o que já existe nem usa produto deduzido de dica fraca", () => {
         expect(C.planejarCampos({ c: card({ segmento: "Laser", estado: "São Paulo (SP)" }), analise: analise("Máquinas", "MG"), opcoes })).toEqual([]);
         expect(C.planejarCampos({ c: card({ segmento: "", estado: "" }), analise: analise("Máquinas", null, true), opcoes })).toEqual([]);
+        expect(C.planejarCampos({ c: card({ segmento: "", estado: "" }), analise: analise("Máquinas", null, false, "media"), opcoes })).toEqual([]);   // só com certeza
     });
 });

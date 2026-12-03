@@ -507,3 +507,7 @@ continua sendo RD-only — não é mais uma pendência em aberto.
 - **Pendente:** o `PIPEFY_TOKEN` da Vercel é de usuário "member" (sem permissão para editar opções de campo): tornar administrador ou trocar por token de administrador/usuário de serviço.
 - **Pendente:** conectar o "Motivo de perda" do Portal ao campo "Motivo de perda" do Pipefy.
 - **Pendente:** juntar/encerrar cards duplicados de verdade no CRM (mesma venda em 2 cards, herdados do RD).
+
+- **03/12/2026 (feito):** auditor lê notas/comentários, preenche CEP vazio, corrige vendas novas (PCI/CNPJ/valor com certeza) e alerta o resto; legado de vendidos não é tocado. Detalhes em `DOCUMENTACAO_TECNICA.md`.
+- **Pendente:** leads que querem ser revendedor/loja: encaminhar dados ao vendedor da cidade usando `Documentação/Base IBGE_Area Vendedores Boxer_30-11-2026.xlsx` (ainda não lida).
+- **Pendente (decisão do André):** completar o legado de vendidos em lote, com revisão antes de gravar.

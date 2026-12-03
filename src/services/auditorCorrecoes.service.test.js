@@ -181,3 +181,29 @@ describe("CEP geral de município pequeno digitado na Cidade (caso Edvaldo)", ()
         expect(r).toEqual([expect.objectContaining({ campo: "cep", para: "18730000" }), expect.objectContaining({ campo: "cidade", para: "Itai" })]);
     });
 });
+
+describe("CEP escrito nas notas/comentários e cards vendidos (03/12/2026)", () => {
+    test("CEP das notas vai para o campo CEP; cidade só se estiver vazia", () => {
+        const geo = { geo: { cep: "13015999", cidade: "CAMPINAS", fonteCnpj: "BrasilAPI" } };
+        expect(C.planejarCampos({ c: { cep: "", cidade: "" }, analise: geo, opcoes: {}, cepInfo: { cidade: "Campinas" }, soCep: true, cepTexto: "13015000" }))
+            .toEqual([expect.objectContaining({ campo: "cep", para: "13015000", origem: expect.stringMatching(/notas/) }), expect.objectContaining({ campo: "cidade", para: "Campinas" })]);
+        const r = C.planejarCampos({ c: { cep: "", cidade: "Sorocaba" }, analise: geo, opcoes: {}, cepInfo: { cidade: "Campinas" }, soCep: true, cepTexto: "13015000" });
+        expect(r.map(x => x.campo)).toEqual(["cep"]);
+    });
+    test("CEP das notas de outra região do CNPJ e não consultável: não usa, cai no CEP do CNPJ", () => {
+        const r = C.planejarCampos({ c: { cep: "", cidade: "" }, analise: { geo: { cep: "13015999", cidade: "CAMPINAS", fonteCnpj: "BrasilAPI" } }, opcoes: {}, cepInfo: null, soCep: true, cepTexto: "99999000" });
+        expect(r[0]).toEqual(expect.objectContaining({ campo: "cep", para: "13015999" }));
+    });
+    const vend = (nome, campos) => ({ id: nome, title: nome, updated_at: new Date().toISOString(), current_phase: { name: "Venda Efetiva" }, fields: Object.entries(campos).map(([id, value]) => ({ field: { id }, value })) });
+    test("vendido: alerta só para o recente; legado vira contagem; nada é gravado", async () => {
+        const antigo = vend("Antigo", { cnpj: "", data_de_fechamento: "10/01/2026" });
+        const novo = vend("Novo", { cnpj: "", perfil_pci: "PCI 5", valor_total: "1.000,00", notas: "cnpj 11.222.333/0001-81" });
+        const completo = vend("Ok", { cnpj: "11222333000181", perfil_pci: "PCI 5", valor_total: "9,00" });
+        const aberto = { ...vend("Aberto", {}), current_phase: { name: "Lead" } };
+        const r = await C.verificarVendidos([antigo, novo, completo, aberto], { papeis: new Map(), comentarios: async () => [], contextoMotor: async () => ({}), motor: {} });
+        expect(r).toMatchObject({ total: 3, incompletos: 2, recentes: 1, antigos: 1 });
+        expect(r.porCampo).toMatchObject({ CNPJ: 2, PCI: 1, "Valor total": 1 });
+        expect(r.alertas).toHaveLength(1);
+        expect(r.alertas[0].motivo).toMatch(/CNPJ \(CNPJ achado nas notas\/comentários: 11222333000181\)/);
+    });
+});

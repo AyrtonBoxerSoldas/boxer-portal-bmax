@@ -11,6 +11,7 @@
 const { QueryTypes } = require("sequelize");
 const { logger } = require("../logger");
 const A = require("./auditorCards.service");
+const Pistas = require("./pistasCard.service");
 
 const PIPE_ID = "307242360";
 const PIPE_NOME = "CRM BOXER SOLDAS";
@@ -137,20 +138,23 @@ async function idDaEtiqueta(d, nome) {
     return String(l.id);
 }
 // Segmento e Estado de um card de revenda que nasceu incompleto: vêm do Motor (produto pelo texto da máquina; UF pelo CNPJ/CEP), só quando o motor está seguro
-function planejarCampos({ c, analise, opcoes, cepInfo = null, soCep = false }) {
+function planejarCampos({ c, analise, opcoes, cepInfo = null, soCep = false, cepTexto = null }) {
     const out = [];
     const r = (analise && analise.resultado) || {};
-    // CEP: o campo é obrigatório. Se estiver vazio, vem do que a pessoa digitou no campo Cidade ("CEP 18730-000") ou, na falta, do cadastro do CNPJ (certeza: é o endereço oficial)
+    // CEP: o campo é obrigatório. Se estiver vazio, vem do que a pessoa digitou no campo Cidade ("CEP 18730-000"), do que está escrito nas notas/comentários
+    // do card (cepTexto) ou, na falta, do cadastro do CNPJ (certeza: é o endereço oficial)
     if (!c.cep) {
-        const m = /\bcep\D{0,3}(\d{5})\D?(\d{3})\b/i.exec(c.cidade || "");
+        let m = /\bcep\D{0,3}(\d{5})\D?(\d{3})\b/i.exec(c.cidade || "");
+        let origemCep = "estava digitado no campo Cidade", daCidade = true;
+        if (!m && /^\d{8}$/.test(String(cepTexto || ""))) { m = [null, cepTexto.slice(0, 5), cepTexto.slice(5)]; origemCep = "estava escrito nas notas/comentários do card"; daCidade = false; }
         const geoCnpj = analise && analise.geo && /^\d{8}$/.test(String(analise.geo.cep || "")) && analise.geo.fonteCnpj ? analise.geo : null;
         const titulo = t => String(t).toLowerCase().replace(/(^|\s)(\S)/g, (x, a, b) => a + b.toUpperCase());
         // o CEP digitado vale se a consulta o conhece OU se bate na região (4 primeiros dígitos) do CEP do cadastro do CNPJ (CEP "geral" de município pequeno não aparece nas bases)
         const digitadoOk = m && (cepInfo || (geoCnpj && geoCnpj.cep.slice(0, 4) === m[1].slice(0, 4)));
         if (digitadoOk) {
-            out.push({ campo: "cep", rotulo: "CEP", de: null, para: m[1] + m[2], origem: "estava digitado no campo Cidade" });
+            out.push({ campo: "cep", rotulo: "CEP", de: null, para: m[1] + m[2], origem: origemCep });
             const cid = (cepInfo && cepInfo.cidade) || (geoCnpj && geoCnpj.cidade && titulo(geoCnpj.cidade));
-            if (cid) out.push({ campo: "cidade", rotulo: "Cidade", de: c.cidade, para: cid, origem: "o campo tinha o CEP em vez da cidade" });
+            if (cid && (daCidade || !c.cidade)) out.push({ campo: "cidade", rotulo: "Cidade", de: c.cidade, para: cid, origem: daCidade ? "o campo tinha o CEP em vez da cidade" : "cidade do CEP" });
         } else if (analise && analise.geo && /^\d{8}$/.test(String(analise.geo.cep || "")) && analise.geo.fonteCnpj) {
             out.push({ campo: "cep", rotulo: "CEP", de: null, para: String(analise.geo.cep), origem: "CEP do cadastro do CNPJ na Receita" });
             if (/^\s*cep\b/i.test(c.cidade || "") && analise.geo.cidade) out.push({ campo: "cidade", rotulo: "Cidade", de: c.cidade, para: String(analise.geo.cidade).toLowerCase().replace(/(^|\s)(\S)/g, (x, a, b) => a + b.toUpperCase()), origem: "o campo tinha um CEP inválido em vez da cidade; cidade do cadastro do CNPJ" });
@@ -172,7 +176,23 @@ function planejarCampos({ c, analise, opcoes, cepInfo = null, soCep = false }) {
 function emailDoResponsavel(nome) { return require("./motorPciRunner.service").emailDoResponsavel(nome); }
 
 // Análise do Motor PCI para o card (lê CNPJ/CEP; não grava nada). Mesmo preparo do Agente PCI: papel da negociação e blindagem.
+// Comentários do card (cache por rodada). Falha de leitura não derruba a análise.
+async function comentariosDe(id, d) {
+    d._comCache = d._comCache || new Map();
+    if (!d._comCache.has(id)) { try { d._comCache.set(id, (await d.comentarios(id)) || []); } catch (e) { d._comCache.set(id, []); } }
+    return d._comCache.get(id);
+}
+// Cópia do card com o texto dos comentários somado às Notas: assim o Motor lê tudo o que a equipe escreveu (máquina, local, quantidade...).
+async function cardComComentarios(cardRaw, d) {
+    const txt = Pistas.textoDosComentarios(await comentariosDe(String(cardRaw.id), d));
+    if (!txt) return cardRaw;
+    const campos = (cardRaw.fields || []).filter(f => !(f.field && f.field.id === "notas"));
+    const notas = campoDoCard(cardRaw, "notas");
+    return { ...cardRaw, fields: [...campos, { name: "Notas", value: [notas, txt].filter(Boolean).join("\n"), field: { id: "notas" } }] };
+}
+
 async function analisar(cardRaw, d) {
+    cardRaw = await cardComComentarios(cardRaw, d);
     const ctx = await d.contextoMotor();
     const cnpj = String(campoDoCard(cardRaw, "cnpj")).replace(/\D/g, "");
     const neg = d.papeis.get(cnpj) || {};
@@ -215,6 +235,46 @@ async function validarComMotor(cardRaw, estado, d) {
         if (!email) return { pciPlano, esperado: null, motivoSemEsperado: analise.geo && analise.geo.ibge ? "município sem Vendedor Técnico mapeado" : "não consegui localizar o município do lead (CNPJ/CEP)" };
         return { pciPlano, esperado: { email, nome: resp.nome, firme: false, motivo: `PCI ${codigoFinal}: Vendedor Técnico do município (planilha de áreas)` } };
     } catch (e) { return { pciPlano: null, esperado: null, erro: String(e.message || e).slice(0, 160) }; }
+}
+
+const ehFaseVendida = nome => /^(venda efetiva|entrega tecnica)$/.test(semAcento(nome));
+const JANELA_VENDIDO_DIAS = 45, MAX_VENDIDOS_ANALISADOS = 15;
+
+// Quando o card foi vendido: "Data de fechamento" (dd/mm/aaaa) ou, sem ela, a última atualização.
+function dataDoVendido(raw) {
+    const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(campoDoCard(raw, "data_de_fechamento"));
+    return m ? new Date(`${m[3]}-${m[2]}-${m[1]}T12:00:00`) : new Date(raw.updated_at || raw.created_at);
+}
+
+// Confere os cards vendidos (só leitura). Devolve { total, incompletos, recentes, porCampo, antigos, alertas[] }.
+async function verificarVendidos(cards, d) {
+    const r = { total: 0, incompletos: 0, recentes: 0, antigos: 0, porCampo: {}, alertas: [] };
+    let analisados = 0;
+    for (const raw of cards) {
+        if (!ehFaseVendida(raw.current_phase && raw.current_phase.name)) continue;
+        r.total++;
+        const cnpj = String(campoDoCard(raw, "cnpj")).replace(/\D/g, "");
+        const neg = d.papeis && d.papeis.get(cnpj);
+        const base = { pci: campoDoCard(raw, "perfil_pci"), cnpj, valorTotal: campoDoCard(raw, "valor_total"), revenda: campoDoCard(raw, "revenda_loja"), representante: campoDoCard(raw, "representante"), papelRevenda: !!(neg && neg.revenda) };
+        let lacunas = Pistas.lacunasDoVendido(base);
+        if (!lacunas.length) continue;
+        r.incompletos++;
+        for (const l of lacunas) r.porCampo[l.campo] = (r.porCampo[l.campo] || 0) + 1;
+        const recente = Date.now() - dataDoVendido(raw) <= JANELA_VENDIDO_DIAS * 86400000;
+        if (!recente) { r.antigos++; continue; }
+        r.recentes++;
+        // vendido recente: lê Notas, Aplicação, Histórico e comentários para sugerir o que falta (não grava nada)
+        if (analisados < MAX_VENDIDOS_ANALISADOS) {
+            analisados++;
+            const textos = [campoDoCard(raw, "notas"), campoDoCard(raw, "aplica_o"), campoDoCard(raw, "hist_rico_da_conversa"), campoDoCard(raw, "produtos"), Pistas.textoDosComentarios(await comentariosDe(String(raw.id), d))];
+            let sugestaoPci = null;
+            if (!base.pci.trim()) { const an = await analisarSeguro(raw, d); const plano = an && planejarPci({ pciCard: "", analise: an }); if (plano) sugestaoPci = `o Motor PCI sugere ${plano.para} (confiança alta)`; }
+            lacunas = Pistas.lacunasDoVendido({ ...base, textos, sugestaoPci });
+        }
+        const f = lacunas.map(l => l.campo + (l.sugestao ? ` (${l.sugestao})` : "")).join("; ");
+        r.alertas.push({ card: String(raw.id), titulo: raw.title || "", link: `https://app.pipefy.com/open-cards/${raw.id}`, tipo: "vendido_incompleto", motivo: `card vendido com campo obrigatório vazio: ${f}` });
+    }
+    return r;
 }
 
 async function rodar({ modo = modoAtual(), deps = {} } = {}) {
@@ -361,9 +421,16 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
                 else {
                     if (!d._opcoes) { const r = await d.pipefyFetch(`query($id: ID!) { pipe(id: $id) { start_form_fields { id options } } }`, { id: PIPE_ID }); const f = id => ((r.pipe.start_form_fields.find(x => x.id === id) || {}).options) || []; d._opcoes = { segmento: f("segmento_de_produto"), estado: f("estado") }; }
                     let cepInfo = null;
-                    const mc = !c.cep && /\bcep\D{0,3}(\d{5})\D?(\d{3})\b/i.exec(c.cidade || "");
+                    let mc = !c.cep && /\bcep\D{0,3}(\d{5})\D?(\d{3})\b/i.exec(c.cidade || "");
+                    // CEP escrito nas Notas, Aplicação, Histórico da conversa ou comentários: só vale se for único (dois CEPs = dúvida, não adivinha)
+                    let cepTexto = null;
+                    if (!c.cep && !mc) {
+                        const ps = Pistas.extrairPistas([campoDoCard(raw, "notas"), campoDoCard(raw, "aplica_o"), campoDoCard(raw, "hist_rico_da_conversa"), Pistas.textoDosComentarios(await comentariosDe(c.id, d))]);
+                        if (ps.ceps.length === 1) { cepTexto = ps.ceps[0]; mc = [null, cepTexto.slice(0, 5), cepTexto.slice(5)]; }
+                        else if (ps.ceps.length > 1) duvida(c, "cep", `há ${ps.ceps.length} CEPs diferentes nas notas/comentários (${ps.ceps.join(", ")}); defina qual é o do cliente`);
+                    }
                     if (mc) { try { d._cacheMotor = d._cacheMotor || { cache: { cep: new Map(), cnpj: new Map() } }; const ri = await d.motor.consultarCep(mc[1] + mc[2], d._cacheMotor); if (ri && ri.existe) cepInfo = { cidade: ri.cidade || ri.localidade || null }; } catch (e) { cepInfo = null; } }
-                    const campos = planejarCampos({ c, analise, opcoes: d._opcoes, cepInfo, soCep: !ehDeRevenda });
+                    const campos = planejarCampos({ c, analise, opcoes: d._opcoes, cepInfo, soCep: !ehDeRevenda, cepTexto });
                     for (const x of campos) {
                         n++;
                         if (aplicar) { await d.updateCardField(c.id, x.campo, x.para); await registrar(c, "campo", x.campo, x.de, x.para, "completado pelo Motor a partir da máquina/CNPJ"); comentarios.push(`${x.rotulo} preenchido: ${x.para} (${x.origem || "identificado pelo Motor a partir da máquina de interesse/CNPJ"}).`); }
@@ -377,7 +444,11 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             logger.warn({ message: "Auditor: correção falhou em um card", cardId: c.id, error: e.message });
         }
     }
-    // 5) Nova Negociação dos últimos 60 dias sem card no CRM: nada a completar sozinho, então avisa
+    // 5) Cards VENDIDOS: só leitura. Vendido recente (45 dias) incompleto vira alerta individual com sugestão; o legado migrado vira UM resumo.
+    try { res.vendidos = await verificarVendidos(cards, d); for (const x of res.vendidos.alertas) res.duvidas.push(x); }
+    catch (e) { res.erros.push({ card: "-", erro: "conferência dos vendidos: " + String(e.message || e).slice(0, 160) }); }
+
+    // 6) Nova Negociação dos últimos 60 dias sem card no CRM: nada a completar sozinho, então avisa
     try {
         const nomeNorm = t => semAcento(String(t || "")).replace(/[^a-z0-9]/g, "");
         const doCard = new Set(cards.map(r => String(campoDoCard(r, "cnpj")).replace(/\D/g, "")).filter(Boolean));
@@ -396,5 +467,5 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
 
 module.exports = {
     rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
-    ETIQUETA_INDUSTRIA, FASES_ABERTAS, LIMITE_POR_RODADA,
+    ETIQUETA_INDUSTRIA, FASES_ABERTAS, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida,
 };

@@ -32,8 +32,12 @@ describe("planejarEtiqueta (só acrescenta, só em card aberto)", () => {
         expect(C.planejarEtiqueta(card({ pci: "PCI 14" })).acao).toBe("duvida");
         expect(C.planejarEtiqueta(card({ pci: "" })).acao).toBe("duvida");
     });
-    test("etiqueta de campanha sozinha: o auditor não decide", () => {
+    test("etiqueta de campanha sozinha, sem PCI: o auditor não decide; com PCI da Indústria, acrescenta", () => {
         expect(C.planejarEtiqueta(card({ etiquetas: ["Meta Ads"] })).acao).toBe("nada");
+        expect(C.planejarEtiqueta(card({ etiquetas: ["Meta Ads"], pci: "PCI 6" })).acao).toBe("adicionar");
+    });
+    test('card só com "12A – Revenda atende" e PCI 12A (caso Terraplenagem Três Irmãos) recebe a etiqueta', () => {
+        expect(C.planejarEtiqueta(card({ etiquetas: ["12A – Revenda atende"], pci: "PCI 12A" })).acao).toBe("adicionar");
     });
 });
 

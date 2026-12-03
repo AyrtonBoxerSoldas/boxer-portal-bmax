@@ -1,0 +1,125 @@
+// Roteamento de leads de revenda (Marketing → Pipefy → Representante certo)
+// Chamado pelo auditor quando interesse = "Revenda" (revendaNova).
+// Consulta a planilha de áreas via Motor PCI para decidir:
+//   - "Interno - Cris"  → Cristina como responsável (comportamento original)
+//   - Representante     → André como responsável + campo Representante + upsert hub_leads_revenda
+//   - Cidade desconhecida → dúvida (alerta para o André)
+
+const { sbSistemasService } = require("../config/supabaseSistemas");
+const { logger } = require("../logger");
+
+const EMAIL_CRISTINA = "vendas.3@boxersoldas.com.br";
+const EMAIL_ANDRE = "andre.coelho@boxersoldas.com.br";
+const campoDoCard = (card, id) => { const f = (card.fields || []).find(x => x.field && x.field.id === id); return f && f.value != null ? String(f.value) : ""; };
+
+// Mapeamento: valor do campo "comercial" (planilha IBGE) → dados do representante
+const MAPA_COMERCIAL = {
+    "Interno - Cris": { tipo: "cris" },
+    "Victor Representante":          { tipo: "rep", erp: "25764", email: "victor@vlmrepresentacoes.com.br",             nome: "Victor (VLM Representações)" },
+    "Chico":                         { tipo: "rep", erp: "53685", email: "representacaofmc1@gmail.com",                 nome: "Francisco Campopiano" },
+    "Fernando Augusto":              { tipo: "rep", erp: "25776", email: "fergeorgetto@gmail.com",                      nome: "Fernando Augusto Georgetto" },
+    "Hugo Lestenski Carpanese":      { tipo: "rep", erp: "57905", email: "carpanesehugo@gmail.com",                     nome: "Hugo Lestenski Carpanese" },
+    "P Mancini":                     { tipo: "rep", erp: "25896", email: "caio@pmancini.com.br",                        nome: "P. Mancini Representações" },
+    "Fernando Marques Representante":{ tipo: "rep", erp: "26003", email: "marquesrep@hotmail.com",                     nome: "Fernando Marques" },
+    "Rodrigues Representacoes":      { tipo: "rep", erp: "25996", email: "rodriguescostarepresentacoes@gmail.com",     nome: "Rodrigues Representações" },
+    "Representacoes Patrick":        { tipo: "rep", erp: "25931", email: "thepartnerrepresentacoes@gmail.com",         nome: "Patrick Ferreira de Souza" },
+};
+
+// Cache de representante_id (UUID do hub) por erp_representante_id — evita N queries por rodada
+const _cacheRepId = new Map();
+async function hubRepresentanteId(erp) {
+    if (_cacheRepId.has(erp)) return _cacheRepId.get(erp);
+    try {
+        const rows = await sbSistemasService(`/hub_representantes?erp_representante_id=eq.${erp}&select=id&limit=1`, "GET", null, { "Accept-Profile": "comercial" });
+        const id = Array.isArray(rows) && rows[0] ? rows[0].id : null;
+        _cacheRepId.set(erp, id);
+        return id;
+    } catch (e) {
+        logger.warn({ message: "revendaLeads: erro ao buscar hub_representantes", erp, error: e.message });
+        return null;
+    }
+}
+
+// Grava/atualiza o lead na tabela hub_leads_revenda (upsert por card_id).
+// Roda em background — falha não derruba a rodada do auditor.
+async function upsertLead({ cardId, titulo, cidade, estado, ibge, comercial, erpRepresentante, cnpj, modeloLoja }) {
+    try {
+        const representante_id = erpRepresentante ? await hubRepresentanteId(erpRepresentante) : null;
+        const payload = {
+            card_id: String(cardId),
+            titulo: titulo || null,
+            cidade: cidade || null,
+            estado: estado || null,
+            ibge: ibge ? String(ibge) : null,
+            comercial: comercial || null,
+            representante_id,
+            cnpj: cnpj || null,
+            interesse: "Revenda",
+            modelo_loja: modeloLoja || null,
+            origem_marketing: true,
+            ativo: true,
+        };
+        const schema = { "Accept-Profile": "comercial", "Content-Profile": "comercial" };
+        await sbSistemasService(`/hub_leads_revenda?card_id=eq.${encodeURIComponent(cardId)}&select=id`, "GET", null, schema)
+        .then(async rows => {
+            if (Array.isArray(rows) && rows.length > 0) {
+                await sbSistemasService(`/hub_leads_revenda?card_id=eq.${encodeURIComponent(cardId)}`, "PATCH",
+                    { representante_id, ibge: payload.ibge, comercial: payload.comercial, cidade: payload.cidade, estado: payload.estado }, schema);
+            } else {
+                await sbSistemasService(`/hub_leads_revenda`, "POST", payload, schema);
+            }
+        });
+    } catch (e) {
+        logger.warn({ message: "revendaLeads: falha ao upsert hub_leads_revenda", cardId, error: e.message });
+    }
+}
+
+// Decide o roteamento do lead de revenda.
+// Retorna o mesmo formato que validarComMotor: { esperado, pciPlano, motivoSemEsperado? }
+// Efeito colateral: dispara upsertLead em background para representantes.
+async function rotearLeadRevenda(cardRaw, estadoCard, deps) {
+    const motor = deps.motor;
+    const cnpj = String(campoDoCard(cardRaw, "cnpj")).replace(/\D/g, "");
+    const modeloLoja = campoDoCard(cardRaw, "modelo_de_loja_se_revenda");
+
+    // Tenta resolver a geo para encontrar o município na planilha
+    let area = null;
+    let geo = null;
+    try {
+        const analise = await deps.motor.analisarCard(cardRaw, await deps.contextoMotor());
+        geo = analise && analise.geo;
+        if (geo && geo.ibge) area = motor.areaDoMunicipio(geo.ibge);
+    } catch {}
+
+    const comercial = area && area.comercial ? String(area.comercial).trim() : null;
+    const mapeado = comercial ? MAPA_COMERCIAL[comercial] : null;
+
+    // Cidade sem mapeamento ou completamente desconhecida: alerta o André
+    if (!comercial || !mapeado) {
+        return {
+            pciPlano: null,
+            esperado: { email: EMAIL_CRISTINA, nome: "Cristina A. Lima Perez", firme: true, motivo: "lead de revenda com cidade não identificada: Cristina recebe temporariamente até o André rotear" },
+            motivoSemEsperado: comercial ? `cidade mapeada como "${comercial}" não tem representante definido` : "cidade do lead não foi identificada (CEP/CNPJ insuficientes)",
+        };
+    }
+
+    if (mapeado.tipo === "cris") {
+        upsertLead({ cardId: cardRaw.id, titulo: cardRaw.title, cidade: estadoCard.cidade, estado: estadoCard.estado, ibge: geo && geo.ibge, comercial, cnpj, modeloLoja }).catch(() => {});
+        return {
+            pciPlano: null,
+            esperado: { email: EMAIL_CRISTINA, nome: "Cristina A. Lima Perez", firme: true, motivo: `lead de revenda em região Boxer Interno (${estadoCard.cidade || comercial}): a Cristina atende` },
+        };
+    }
+
+    // Representante externo: André fica como responsável no Pipefy (pode acompanhar),
+    // representante entra no campo "representante" do card e vê o lead no Hub.
+    upsertLead({ cardId: cardRaw.id, titulo: cardRaw.title, cidade: estadoCard.cidade, estado: estadoCard.estado, ibge: geo && geo.ibge, comercial, erpRepresentante: mapeado.erp, cnpj, modeloLoja }).catch(() => {});
+
+    return {
+        pciPlano: null,
+        esperado: { email: EMAIL_ANDRE, nome: "André Coelho", firme: true, motivo: `lead de revenda em região de ${mapeado.nome}: André acompanha no Pipefy, representante vê no Hub` },
+        representantePipefy: mapeado.nome,
+    };
+}
+
+module.exports = { rotearLeadRevenda, upsertLead, MAPA_COMERCIAL };

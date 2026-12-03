@@ -130,7 +130,7 @@ async function idDaEtiqueta(d, nome) {
 function planejarCampos({ c, analise, opcoes }) {
     const out = [];
     const r = (analise && analise.resultado) || {};
-    if (!c.segmento && r.segmentoSugerido && analise.produto && !analise.produto.fraca) {
+    if (!c.segmento && r.segmentoSugerido && analise.produto && !analise.produto.fraca && analise.produto.confianca === "alta") {   // Segmento só com CERTEZA (confiança alta do Motor)
         const o = (opcoes.segmento || []).find(x => semAcento(x) === semAcento(r.segmentoSugerido));
         if (o) out.push({ campo: "segmento_de_produto", rotulo: "Segmento de produto", de: null, para: o });
     }

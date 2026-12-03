@@ -495,3 +495,11 @@ Agente que confere o Portal 2x por dia (06h e 13h Brasília, `/api/cron/auditor?
 - **Reanálise:** card Incompleto volta quando alguém o altera; PCI preenchido à mão é mantido e os demais campos são completados. O agente lê o cache do Portal (até 30 min de atraso).
 - **Resumo diário (06h):** e-mail curto em tabela (✔ preencheu / ✎ alterou / — não mexeu) com seção de ação manual para Leads sem CNPJ válido, mais **planilha Excel anexa** com o detalhe (antes/depois). Um card = um registro por dia (`agentePciResumo.service.js`).
 - Registro completo: `Documentação/Registro_Mudancas_Portal_BMax_01-12-2026.md`.
+
+## Auditor diário: correções automáticas (03/12/2026)
+
+Regra do André (substitui "o auditor só avisa"): o auditor **corrige sozinho o que tem certeza** e deixa comentário no card; só alerta o que tem dúvida ou não consegue resolver.
+Código: `src/services/auditorCorrecoes.service.js` (roda no início de cada rodada do auditor, antes das checagens).
+- **Etiquetas:** só ACRESCENTA `RD: Indústria` (cards abertos "Qualificado"/"Via IA", ou sem etiqueta com PCI 1–12B) e só REMOVE a que ele mesmo inseriu (tabela `bmax_auditoria_correcoes`, tipo `etiqueta_add`), se o card virar RD: BMAX/SDR/Revenda. Nunca troca nem tira outra etiqueta. Card vendido/perdido nunca recebe (entraria na comissão).
+- **Responsável nos DOIS campos** (cabeçalho do card + campo ativo `respons_vel`; o arquivado é ignorado), em todos os PCIs: valida o PCI com o Motor PCI (`motorPciDados.analisarCard`), corrige o PCI 1–11 só com confiança ALTA e lead da Boxer, e grava o responsável: PCI 12/12A = André (firme); PCI 1–11 e 12B = Vendedor Técnico do município; PCI 13–16/X = só iguala se um campo estiver vazio. Divergência sem regra = dúvida (alerta).
+- **Modo:** `AUDITOR_CORRECOES` = `simulacao` (padrão; só mostra o que faria no e-mail/resultado) ou `ligado` (grava). `?dry=1` sempre simula. Limite de 40 ações por rodada. Cada ação é registrada em `bmax_auditoria_correcoes` (antes/depois).

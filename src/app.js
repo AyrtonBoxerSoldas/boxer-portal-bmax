@@ -22,6 +22,7 @@ const ALLOWED_ORIGINS = [
     "https://bmax.boxersoldas.com.br",
     "https://boxer-portal-bmax.vercel.app",
     "https://bmax-motor.pages.dev",
+    "https://app.boxersoldas.com.br",
     process.env.NODE_ENV !== "production" && "http://localhost:3000"
 ].filter(Boolean);
 
@@ -72,6 +73,7 @@ app.use("/api/cashback", cashbackRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/audit", auditRoutes);
 app.use("/api/termos", termosRoutes);
+app.use("/api/hub-leads", require("./routes/hubLeads.routes"));
 
 // Monitor dos robôs: registra cada execução de /api/cron/* e avisa o admin por e-mail se falhar (ver roboMonitor.service.js)
 app.use("/api/cron", require("./services/roboMonitor.service").cronTracker);

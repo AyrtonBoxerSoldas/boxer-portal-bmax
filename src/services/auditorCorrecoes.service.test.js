@@ -168,9 +168,16 @@ describe("CEP vazio (03/12/2026)", () => {
     });
 });
 
-describe("CEP digitado na Cidade que não existe (caso Edvaldo, 03/12/2026)", () => {
-    it("sem consulta válida do CEP, usa o cadastro do CNPJ e corrige a cidade", () => {
-        const r = C.planejarCampos({ c: { cep: "", cidade: "CEP 18730-000" }, analise: { geo: { cep: "18734280", cidade: "ITAI", fonteCnpj: "BrasilAPI" } }, opcoes: {}, cepInfo: null, soCep: true });
+describe("CEP digitado na Cidade de outra região do CNPJ (03/12/2026)", () => {
+    it("CEP digitado que não bate com a região do CNPJ e não é consultável: usa o cadastro do CNPJ", () => {
+        const r = C.planejarCampos({ c: { cep: "", cidade: "CEP 99999-000" }, analise: { geo: { cep: "18734280", cidade: "ITAI", fonteCnpj: "BrasilAPI" } }, opcoes: {}, cepInfo: null, soCep: true });
         expect(r).toEqual([expect.objectContaining({ campo: "cep", para: "18734280" }), expect.objectContaining({ campo: "cidade", para: "Itai" })]);
+    });
+});
+
+describe("CEP geral de município pequeno digitado na Cidade (caso Edvaldo)", () => {
+    it("CEP não consultável mas da mesma região do CNPJ: usa o digitado", () => {
+        const r = C.planejarCampos({ c: { cep: "", cidade: "CEP 18730-000" }, analise: { geo: { cep: "18734280", cidade: "ITAI", fonteCnpj: "BrasilAPI" } }, opcoes: {}, cepInfo: null, soCep: true });
+        expect(r).toEqual([expect.objectContaining({ campo: "cep", para: "18730000" }), expect.objectContaining({ campo: "cidade", para: "Itai" })]);
     });
 });

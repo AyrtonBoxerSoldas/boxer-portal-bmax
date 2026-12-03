@@ -143,9 +143,14 @@ function planejarCampos({ c, analise, opcoes, cepInfo = null, soCep = false }) {
     // CEP: o campo é obrigatório. Se estiver vazio, vem do que a pessoa digitou no campo Cidade ("CEP 18730-000") ou, na falta, do cadastro do CNPJ (certeza: é o endereço oficial)
     if (!c.cep) {
         const m = /\bcep\D{0,3}(\d{5})\D?(\d{3})\b/i.exec(c.cidade || "");
-        if (m && cepInfo) {   // só vale se o CEP digitado existe (consulta ao CEP); CEP inexistente cai no cadastro do CNPJ
+        const geoCnpj = analise && analise.geo && /^\d{8}$/.test(String(analise.geo.cep || "")) && analise.geo.fonteCnpj ? analise.geo : null;
+        const titulo = t => String(t).toLowerCase().replace(/(^|\s)(\S)/g, (x, a, b) => a + b.toUpperCase());
+        // o CEP digitado vale se a consulta o conhece OU se bate na região (4 primeiros dígitos) do CEP do cadastro do CNPJ (CEP "geral" de município pequeno não aparece nas bases)
+        const digitadoOk = m && (cepInfo || (geoCnpj && geoCnpj.cep.slice(0, 4) === m[1].slice(0, 4)));
+        if (digitadoOk) {
             out.push({ campo: "cep", rotulo: "CEP", de: null, para: m[1] + m[2], origem: "estava digitado no campo Cidade" });
-            if (cepInfo && cepInfo.cidade) out.push({ campo: "cidade", rotulo: "Cidade", de: c.cidade, para: cepInfo.cidade, origem: "o campo tinha o CEP em vez da cidade; cidade do CEP" });
+            const cid = (cepInfo && cepInfo.cidade) || (geoCnpj && geoCnpj.cidade && titulo(geoCnpj.cidade));
+            if (cid) out.push({ campo: "cidade", rotulo: "Cidade", de: c.cidade, para: cid, origem: "o campo tinha o CEP em vez da cidade" });
         } else if (analise && analise.geo && /^\d{8}$/.test(String(analise.geo.cep || "")) && analise.geo.fonteCnpj) {
             out.push({ campo: "cep", rotulo: "CEP", de: null, para: String(analise.geo.cep), origem: "CEP do cadastro do CNPJ na Receita" });
             if (/^\s*cep\b/i.test(c.cidade || "") && analise.geo.cidade) out.push({ campo: "cidade", rotulo: "Cidade", de: c.cidade, para: String(analise.geo.cidade).toLowerCase().replace(/(^|\s)(\S)/g, (x, a, b) => a + b.toUpperCase()), origem: "o campo tinha um CEP inválido em vez da cidade; cidade do cadastro do CNPJ" });

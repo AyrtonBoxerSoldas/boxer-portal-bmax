@@ -66,6 +66,9 @@ function produtoDoCard(c) {
     if (seg.includes("maquina")) return resp("maquina", "segmento do card", "alta");
     // 4) texto livre
     if (modeloNoTexto) return resp("maquina", "modelo citado na aplicação/conversa", "media");
+    // texto que cita o MODELO de laser/robô (LQ 1250, RM/B500) E diz a palavra laser/robô: duas pistas concordando, é certeza (caso Edvaldo, 03/12/2026)
+    if (/\blq\s*-?\d{3,4}/.test(livre) && /\blaser\b/.test(livre)) return resp("laser", "modelo e palavra 'laser' citados na aplicação/conversa", "alta");
+    if (/\b(rm\s*-?\d{3,4}|b50\d\w*)/.test(livre) && /\brobo\w*|\bcobot\b/.test(livre)) return resp("robo", "modelo e palavra 'robô' citados na aplicação/conversa", "alta");
     if (pista(RE_LASER, livre)) return resp("laser", "texto da aplicação/conversa", "fraca");
     if (pista(RE_ROBO, livre)) return resp("robo", "texto da aplicação/conversa", "fraca");
     if (pista(RE_MAQ_TEXTO, livre)) return resp("maquina", "texto da aplicação/conversa", "fraca");

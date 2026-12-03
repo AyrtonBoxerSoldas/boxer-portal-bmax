@@ -264,3 +264,14 @@ describe("normalizarCep: só números e espaços ao redor", () => {
     });
     test("7 dígitos com espaços também recompõe o zero", () => { expect(n("  1310100 ")).toMatchObject({ cep: "01310100", status: "corrigido" }); });
 });
+
+describe("produto: modelo + palavra no texto livre = certeza (03/12/2026)", () => {
+    const { produtoDoCard } = require("./motorPci.service");
+    it("laser: 'Solda a laser ... LQ 1250' tem confiança alta", () => {
+        const r = produtoDoCard({ aplicacao: "Solda a laser - chapas. Recebeu catalogos LQ 1250, LQ 1550/2050 e LQ 3050." });
+        expect(r.produto).toBe("laser"); expect(r.confianca).toBe("alta");
+    });
+    it("só a palavra laser, sem modelo, continua fraca", () => {
+        expect(produtoDoCard({ aplicacao: "quer saber de solda a laser" }).confianca).toBe("fraca");
+    });
+});

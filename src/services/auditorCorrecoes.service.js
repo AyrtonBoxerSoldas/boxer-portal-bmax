@@ -417,7 +417,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             if (!precisaResp && !precisaCampos) { if (comentarios.length && aplicar) await d.createComment(c.id, "🤖 Auditor: " + comentarios.join(" ")); continue; }
             if (precisaResp) {
                 const v = revendaNova
-                    ? { pciPlano: null, esperado: { email: EMAIL_CRISTINA, nome: "Cristina A. Lima Perez", firme: true, motivo: "lead que quer ser revendedor: a Cristina é a vendedora desse tipo de cliente" } }
+                    ? await require("./revendaLeads.service").rotearLeadRevenda(raw, c, d)
                     : await validarComMotor(raw, c, d);
                 if (v.erro) { res.erros.push({ card: c.id, erro: "motor: " + v.erro }); }
                 if (v.pciPlano) {
@@ -438,6 +438,10 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
                             await d.updateCardField(c.id, "respons_vel", [membro.id]);
                             await registrar(c, "responsavel", "cabecalho+formulario", `${c.header.join(",") || "(vazio)"} | ${c.form.join(",") || "(vazio)"}`, membro.email, pr.motivo);
                             comentarios.push(`Responsável gravado nos dois campos: ${membro.name} (${pr.motivo}).`);
+                            // Lead de revenda com representante externo: grava o nome no campo "representante" do card
+                            if (v.representantePipefy && !campoDoCard(raw, "representante").trim()) {
+                                try { await d.updateCardField(c.id, "representante", v.representantePipefy); comentarios.push(`Representante definido: ${v.representantePipefy}.`); } catch {}
+                            }
                         }
                         feito(c, `${aplicar ? "gravou" : "gravaria"} o responsável ${membro.name} nos dois campos: ${pr.motivo}`);
                     }

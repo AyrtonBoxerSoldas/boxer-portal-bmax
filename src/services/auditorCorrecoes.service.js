@@ -235,8 +235,8 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
     const duvida = (c, tipo, motivo) => res.duvidas.push({ card: c.id, titulo: c.titulo, link: `https://app.pipefy.com/open-cards/${c.id}`, tipo, motivo });
 
     let n = 0;
-    for (const raw of cards) {
-        const c = estadoDoCard(raw, membros);
+    for (let raw of cards) {
+        let c = estadoDoCard(raw, membros);
         if (!FASES_ABERTAS.has(c.fase) && !(inseridas.has(c.id) && deveRemoverEtiquetaInserida(c, true))) continue;
         res.examinados++;
         if (n >= LIMITE_POR_RODADA) break;
@@ -258,11 +258,18 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             if (!FASES_ABERTAS.has(c.fase)) continue;
 
             // 2) etiqueta: acrescentar RD: Indústria (ou RD: Revenda, para quem quer ser revendedor)
-            const pe = planejarEtiqueta(c);
+            let pe = planejarEtiqueta(c);
+            // card sem etiqueta e sem PCI: o Motor lê máquina de interesse + CNPJ/CEP; com confiança alta ele define o PCI e, com ele, a etiqueta da Indústria
+            let pciViaMotor = false;
+            if (pe.acao === "duvida" && !A.pciKey(c.pci) && !(c.etiquetas || []).length) {
+                const an = await analisarSeguro(raw, d);
+                const plano = planejarPci({ pciCard: c.pci, analise: an });
+                if (plano) { pe = { acao: "adicionar", etiqueta: ETIQUETA_INDUSTRIA, motivo: `o Motor PCI classificou o card como ${plano.para} com confiança alta (máquina de interesse e localização pelo CNPJ/CEP)` }; pciViaMotor = true; }
+            }
             if (pe.acao === "duvida") duvida(c, "etiqueta", pe.motivo);
             const revendaNova = pe.acao === "adicionar" && pe.etiqueta.name === ETIQUETA_REVENDA.name;
             if (pe.acao === "adicionar") {
-                n++;
+                let gravou = !aplicar;   // em modo ligado só conta/relata se de fato gravou (o cache pode estar defasado e o card já ter a etiqueta)
                 if (aplicar) {
                     const idEtq = pe.etiqueta.id || await idDaEtiqueta(d, pe.etiqueta.name);
                     const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { labels { id name } current_phase { name } } }`, { id: c.id })).card;
@@ -271,9 +278,10 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
                         await d.pipefyFetch(`mutation($id: ID!, $l: [ID]) { updateCard(input: { id: $id, label_ids: $l }) { card { id } } }`, { id: c.id, l: ids });
                         await registrar(c, "etiqueta_add", "etiqueta", null, pe.etiqueta.name, pe.motivo);
                         comentarios.push(`Etiqueta "${pe.etiqueta.name}" acrescentada (${pe.motivo}). As outras etiquetas não foram alteradas.`);
+                        gravou = true;
                     }
                 }
-                feito(c, `${aplicar ? "acrescentou" : "acrescentaria"} a etiqueta "${pe.etiqueta.name}": ${pe.motivo}`);
+                if (gravou) { n++; feito(c, `${aplicar ? "acrescentou" : "acrescentaria"} a etiqueta "${pe.etiqueta.name}": ${pe.motivo}`); }
             }
 
             // 3) responsável nos DOIS campos, validando o PCI com o motor antes
@@ -281,13 +289,23 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             const ehPci12 = /^PCI12A?$/.test(A.pciKey(c.pci));
             const ehAndre = consistente && c.header[0] === EMAIL_ANDRE;
             // campos iguais e coerentes: nada a fazer (PCI 12/12A com outra pessoa é a única exceção: regra firme do projeto)
-            const precisaResp = revendaNova ? !(consistente && c.header[0] === EMAIL_CRISTINA) : !(consistente && !(ehPci12 && !ehAndre));
+            let precisaResp = pciViaMotor || (revendaNova ? !(consistente && c.header[0] === EMAIL_CRISTINA) : !(consistente && !(ehPci12 && !ehAndre)));
             // card de revenda criado pelo Portal antes da correção dos campos: falta Segmento e/ou Estado
             // card que nasceu de uma Nova Negociação do Portal (últimos 60 dias) também deve estar completo, qualquer que seja o PCI
             const _neg = d.papeis.get(String(campoDoCard(raw, "cnpj")).replace(/\D/g, ""));
             const recente = !!(_neg && _neg.em && Date.now() - new Date(_neg.em) <= 60 * 86400000 && Math.abs(new Date(raw.created_at) - new Date(_neg.em)) <= 3 * 86400000);
             const ehDeRevenda = c.etiquetas.includes("RD: BMAX") || /^PCI1[3-6]$/.test(A.pciKey(c.pci)) || recente;
-            const precisaCampos = ehDeRevenda && (!c.segmento || !c.estado);
+            let precisaCampos = ehDeRevenda && (!c.segmento || !c.estado);
+            // o cache do Portal pode estar defasado: antes de gravar, relê o card ao vivo e refaz a conta (evita regravar e comentar em dobro)
+            if (aplicar && (precisaResp || precisaCampos)) {
+                const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { id title created_at current_phase { name } labels { id name } assignees { id name email } fields { name value field { id } } } }`, { id: c.id })).card;
+                if (vivo) {
+                    raw = vivo; c = estadoDoCard(vivo, membros);
+                    precisaResp = pciViaMotor || (revendaNova ? !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0] && c.header[0] === EMAIL_CRISTINA) : !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0] && !(/^PCI12A?$/.test(A.pciKey(c.pci)) && c.header[0] !== EMAIL_ANDRE)));
+                    if (pciViaMotor && A.pciKey(c.pci)) pciViaMotor = false, precisaResp = revendaNova ? precisaResp : !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0]);
+                    precisaCampos = ehDeRevenda && (!c.segmento || !c.estado);
+                }
+            }
             if (!precisaResp && !precisaCampos) { if (comentarios.length && aplicar) await d.createComment(c.id, "🤖 Auditor: " + comentarios.join(" ")); continue; }
             if (precisaResp) {
                 const v = revendaNova
@@ -340,11 +358,13 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
     }
     // 5) Nova Negociação dos últimos 60 dias sem card no CRM: nada a completar sozinho, então avisa
     try {
+        const nomeNorm = t => semAcento(String(t || "")).replace(/[^a-z0-9]/g, "");
         const doCard = new Set(cards.map(r => String(campoDoCard(r, "cnpj")).replace(/\D/g, "")).filter(Boolean));
-        const negs = await sequelize.query(`SELECT regexp_replace(n.cnpj, '\D', '', 'g') AS cnpj, n.nome, n.revenda, n."createdAt" AS em FROM "Negociacoes" n WHERE n."createdAt" >= now() - interval '60 days' ORDER BY n."createdAt" DESC`, { type: QueryTypes.SELECT });
+        const nomesCard = new Set(cards.map(r => nomeNorm(r.title)).filter(Boolean));   // card migrado sem CNPJ preenchido: casa pelo nome
+        const negs = await sequelize.query(`SELECT regexp_replace(n.cnpj, '\D', '', 'g') AS cnpj, n.nome, n.revenda, n."createdAt" AS em FROM "Negociacoes" n WHERE n."createdAt" >= now() - interval '60 days' AND COALESCE(n.status, 'Ativa') = 'Ativa' ORDER BY n."createdAt" DESC`, { type: QueryTypes.SELECT });
         const vistos = new Set();
         for (const g of negs) {
-            if (!g.cnpj || vistos.has(g.cnpj) || doCard.has(g.cnpj)) continue;
+            if (!g.cnpj || vistos.has(g.cnpj) || doCard.has(g.cnpj) || nomesCard.has(nomeNorm(g.nome))) continue;
             vistos.add(g.cnpj);
             res.duvidas.push({ card: g.cnpj, titulo: g.nome, link: "", tipo: "negociacao_sem_card", motivo: `a Nova Negociação de ${g.nome} (CNPJ ${g.cnpj}${g.revenda ? ", revenda " + g.revenda : ""}, ${new Date(g.em).toLocaleDateString("pt-BR")}) não tem card no CRM` });
         }

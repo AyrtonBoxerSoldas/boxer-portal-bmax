@@ -102,3 +102,42 @@ describe("leitura do card", () => {
         expect(C.nomesDoCampoResponsavel(null)).toEqual([]);
     });
 });
+
+describe("lead que quer ser revendedor (caso Nelson Ferramentas)", () => {
+    test('interesse "Revenda" sem etiqueta de funil recebe RD: Revenda, mesmo com PCI vazio', () => {
+        const r = C.planejarEtiqueta(card({ interesse: "Revenda" }));
+        expect(r.acao).toBe("adicionar");
+        expect(r.etiqueta.name).toBe("RD: Revenda");
+    });
+    test("com etiqueta de funil já definida, não mexe", () => {
+        expect(C.planejarEtiqueta(card({ interesse: "Revenda", etiquetas: ["RD: Revenda"] })).acao).toBe("nada");
+        expect(C.planejarEtiqueta(card({ interesse: "Revenda", etiquetas: ["RD: Indústria"] })).acao).toBe("nada");
+    });
+});
+
+describe("responsável escrito pelo Portal no comentário do card", () => {
+    const com = (text, created_at = "2026-12-02T20:19:32Z") => ({ text, created_at });
+    test('"responsável Revenda" é lido; "não informado" é ignorado; vale o mais antigo com nome', () => {
+        const lista = [
+            com("[Tarefa · task · prazo sem prazo · responsável não informado]\nLead BMAX", "2026-12-02T20:19:31Z"),
+            com("[Tarefa · task · prazo sem prazo · responsável Revenda]\nRevenda conduz o atendimento", "2026-12-02T20:19:32Z"),
+            com("ORCAMENTO anexado no Portal BMAX", "2026-12-02T20:19:32Z"),
+        ];
+        expect(C.responsavelDosComentarios(lista)).toBe("Revenda");
+        expect(C.responsavelDosComentarios([com("sem nada")])).toBeNull();
+        expect(C.responsavelDosComentarios([])).toBeNull();
+    });
+});
+
+describe("completar Segmento e Estado de card de revenda", () => {
+    const opcoes = { segmento: ["Máquinas", "Laser", "Robo"], estado: ["São Paulo (SP)", "Minas Gerais (MG)"] };
+    const analise = (seg, uf, fraca = false) => ({ resultado: { segmentoSugerido: seg }, produto: { fraca }, geo: { uf } });
+    test("preenche o que falta, com o texto exato das opções do Pipefy", () => {
+        const r = C.planejarCampos({ c: card({ segmento: "", estado: "" }), analise: analise("Laser", "SP"), opcoes });
+        expect(r.map(x => [x.campo, x.para])).toEqual([["segmento_de_produto", "Laser"], ["estado", "São Paulo (SP)"]]);
+    });
+    test("não sobrescreve o que já existe nem usa produto deduzido de dica fraca", () => {
+        expect(C.planejarCampos({ c: card({ segmento: "Laser", estado: "São Paulo (SP)" }), analise: analise("Máquinas", "MG"), opcoes })).toEqual([]);
+        expect(C.planejarCampos({ c: card({ segmento: "", estado: "" }), analise: analise("Máquinas", null, true), opcoes })).toEqual([]);
+    });
+});

@@ -716,17 +716,9 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
             atuais.push({ chave: `correcao_duvida:${x.tipo}:${x.card}`, grupo: "cards", checagem: "correcao_duvida", severidade: "media",
                 titulo: `"${x.titulo}": ${x.motivo}`, detalhe: { card: x.card, tipo: x.tipo, motivo: x.motivo }, link: x.link,
                 acao: x.tipo === "etiqueta" ? "Definir no Pipefy se o card é da Indústria e marcar a etiqueta."
-                    : x.tipo === "vendido_incompleto" ? "Preencher no Pipefy o que falta no card vendido (PCI, CNPJ, valor total, revenda/representante): comissão e histórico da revenda dependem disso. O auditor não grava em card vendido."
+                    : x.tipo === "vendido_incompleto" ? "Preencher no Pipefy o que falta no card vendido (PCI, CNPJ, valor total, revenda/representante): comissão e histórico da revenda dependem disso. O auditor já preencheu o que tinha certeza."
                     : x.tipo === "cep" ? "Conferir qual é o CEP do cliente e preencher o campo CEP."
                     : "Definir quem é o responsável e preencher os dois campos (cabeçalho e formulário)." });
-        }
-        // vendidos antigos (migrados) incompletos: UM resumo, não um alerta por card
-        const vv = correcoes.vendidos;
-        if (vv && vv.antigos > 0) {
-            const pc = Object.entries(vv.porCampo).map(([k, n]) => `${k}: ${n}`).join(", ");
-            atuais.push({ chave: "correcao_duvida:vendido_legado:resumo", grupo: "cards", checagem: "correcao_duvida", severidade: "baixa",
-                titulo: `${vv.antigos} card(s) vendido(s) antigos com campo obrigatório vazio, de ${vv.total} vendidos (${pc})`, detalhe: { tipo: "vendido_legado", ...vv, alertas: undefined }, link: "",
-                acao: "Definir com o André se o legado migrado do RD será completado em lote (CNPJ/PCI/valor/revenda). Vendas novas já geram alerta individual." });
         }
         for (const e of correcoes.erros) ctx.avisos.push(`Correção do card ${e.card}: ${e.erro}`);
     } catch (e) {

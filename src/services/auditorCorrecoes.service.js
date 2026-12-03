@@ -18,6 +18,9 @@ const FASES_ABERTAS = new Set(["Lead", "Em contato", "Negociação", "Demonstra�
 const ETIQUETA_INDUSTRIA = { id: "318205346", name: "RD: Indústria" };
 const OUTROS_FUNIS = ["RD: SDR", "RD: Revenda", "RD: BMAX"];
 const ORIGEM_SDR_IA = ["Qualificado", "Via IA (WhatsApp)"];
+// Lead que quer ser REVENDEDOR (formulário "Interesse = Revenda", ex.: loja física): etiqueta RD: Revenda e responsável Cristina, a vendedora desse tipo de cliente
+const ETIQUETA_REVENDA = { id: null, name: "RD: Revenda" };     // o id é resolvido pelo nome no pipe
+const EMAIL_CRISTINA = "vendas.3@boxersoldas.com.br";
 const LIMITE_POR_RODADA = 40;
 const EMAIL_ANDRE = "andre.coelho@boxersoldas.com.br";
 
@@ -44,6 +47,7 @@ function estadoDoCard(card, membros) {
     return {
         id: String(card.id), titulo: card.title || "", fase: card.current_phase && card.current_phase.name, etiquetas: (card.labels || []).map(l => l.name),
         pci: campoDoCard(card, "perfil_pci"), header, form,
+        interesse: campoDoCard(card, "interesse_compra_ou_revenda").trim(), segmento: campoDoCard(card, "segmento_de_produto").trim(), estado: campoDoCard(card, "estado").trim(),
     };
 }
 
@@ -55,6 +59,7 @@ function planejarEtiqueta(c) {
     const et = c.etiquetas || [];
     if (et.includes(ETIQUETA_INDUSTRIA.name)) return { acao: "nada" };
     if (et.some(e => OUTROS_FUNIS.includes(e))) return { acao: "nada" };            // já tem funil definido (SDR, Revenda, BMAX): não é da Indústria
+    if (c.interesse === "Revenda") return { acao: "adicionar", etiqueta: ETIQUETA_REVENDA, motivo: 'o lead quer ser revendedor (formulário "Interesse = Revenda"): é do funil Revenda, não da Indústria' };
     if (et.some(e => ORIGEM_SDR_IA.includes(e))) return { acao: "adicionar", etiqueta: ETIQUETA_INDUSTRIA, motivo: 'lead do SDR-IA ("Qualificado"/"Via IA") é da Indústria e ficava fora do Portal' };
     const k = A.pciKey(c.pci);
     const pciIndustria = /^PCI([1-9]|1[0-2])[AB]?$/.test(k);
@@ -79,6 +84,15 @@ function planejarPci({ pciCard, analise }) {
     if (k === `PCI${r.codigo}`) return null;
     if (k && !/^PCI([1-9]|1[01])$/.test(k)) return null;
     return { de: pciCard || null, para: `PCI ${r.codigo}`, codigo: r.codigo };
+}
+
+// Lê os comentários do card e devolve o responsável que o Portal escreveu na criação ("[Tarefa · task · prazo ... · responsável Revenda]"). "não informado" não conta.
+function responsavelDosComentarios(comentarios) {
+    for (const c of [...(comentarios || [])].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))) {
+        const m = /responsável\s+([^\]·]+?)\s*\]/i.exec(String(c.text || ""));
+        if (m && !/n[ãa]o informado/i.test(m[1])) return m[1].trim();
+    }
+    return null;
 }
 
 // RESPONSÁVEL. header/form: e-mails (form pode ter "?nome" quando o nome não é de nenhum membro). esperado: { email, nome, firme, motivo } ou null.
@@ -106,21 +120,55 @@ async function garantirTabela(sequelize) {
     await sequelize.query(`CREATE INDEX IF NOT EXISTS bmax_auditoria_correcoes_card ON bmax_auditoria_correcoes (card_id)`, { type: QueryTypes.RAW });
 }
 
+async function idDaEtiqueta(d, nome) {
+    const lista = (await d.pipefyFetch(`query($id: ID!) { pipe(id: $id) { labels { id name } } }`, { id: PIPE_ID })).pipe.labels || [];
+    const l = lista.find(x => semAcento(x.name) === semAcento(nome));
+    if (!l) throw new Error(`etiqueta "${nome}" não existe no pipe`);
+    return String(l.id);
+}
+// Segmento e Estado de um card de revenda que nasceu incompleto: vêm do Motor (produto pelo texto da máquina; UF pelo CNPJ/CEP), só quando o motor está seguro
+function planejarCampos({ c, analise, opcoes }) {
+    const out = [];
+    const r = (analise && analise.resultado) || {};
+    if (!c.segmento && r.segmentoSugerido && analise.produto && !analise.produto.fraca) {
+        const o = (opcoes.segmento || []).find(x => semAcento(x) === semAcento(r.segmentoSugerido));
+        if (o) out.push({ campo: "segmento_de_produto", rotulo: "Segmento de produto", de: null, para: o });
+    }
+    const uf = analise && analise.geo && analise.geo.uf;
+    if (!c.estado && uf) {
+        const o = (opcoes.estado || []).find(x => x.endsWith(`(${uf})`));
+        if (o) out.push({ campo: "estado", rotulo: "Estado", de: null, para: o });
+    }
+    return out;
+}
+
 function emailDoResponsavel(nome) { return require("./motorPciRunner.service").emailDoResponsavel(nome); }
+
+// Análise do Motor PCI para o card (lê CNPJ/CEP; não grava nada). Mesmo preparo do Agente PCI: papel da negociação e blindagem.
+async function analisar(cardRaw, d) {
+    const ctx = await d.contextoMotor();
+    const cnpj = String(campoDoCard(cardRaw, "cnpj")).replace(/\D/g, "");
+    const neg = d.papeis.get(cnpj) || {};
+    const nasceu = !!(neg.em && Math.abs(new Date(cardRaw.created_at) - new Date(neg.em)) <= 3 * 86400000);
+    const blindagem = await d.blindagem(cnpj, cardRaw.id).catch(() => null);
+    return d.motor.analisarCard(cardRaw, ctx, { negociacaoPapel: nasceu ? neg.papel || null : null, negociacaoRevenda: nasceu ? neg.revenda || null : null, blindagem });
+}
+async function analisarSeguro(cardRaw, d) { try { return await analisar(cardRaw, d); } catch (e) { return null; } }
 
 // O que o motor diz para o card: { pciPlano, esperado, erro }
 async function validarComMotor(cardRaw, estado, d) {
     const k = A.pciKey(estado.pci);
     // PCI 12 e 12A: regra firme do projeto (André), sem depender de geografia
     if (k === "PCI12" || k === "PCI12A") return { pciPlano: null, esperado: { email: EMAIL_ANDRE, nome: "André Coelho", firme: true, motivo: `${estado.pci}: o André acompanha (regra do projeto)` } };
-    if (/^PCI1[3-6]$/.test(k) || k === "PCIX") return { pciPlano: null, esperado: null };
+    if (k === "PCIX") return { pciPlano: null, esperado: null };
+    // PCI 13 a 16 (lead da revenda pelo Portal): o Portal já escreveu quem é o responsável no primeiro comentário do card ("[Tarefa ... responsável Revenda]"; "Revenda" = André)
+    if (/^PCI1[3-6]$/.test(k)) {
+        const nome = responsavelDosComentarios(await d.comentarios(estado.id));
+        const email = nome ? (/^revenda$/i.test(nome) ? EMAIL_ANDRE : emailDoResponsavel(nome)) : null;
+        return email ? { pciPlano: null, esperado: { email, nome: /^revenda$/i.test(nome) ? "André Coelho" : nome, firme: true, motivo: `${estado.pci}: responsável definido pelo Portal na criação do card (comentário: "responsável ${nome}")` } } : { pciPlano: null, esperado: null, motivoSemEsperado: "o comentário do Portal não traz o responsável" };
+    }
     try {
-        const ctx = await d.contextoMotor();
-        const cnpj = String(campoDoCard(cardRaw, "cnpj")).replace(/\D/g, "");
-        const neg = d.papeis.get(cnpj) || {};
-        const nasceu = !!(neg.em && Math.abs(new Date(cardRaw.created_at) - new Date(neg.em)) <= 3 * 86400000);
-        const blindagem = await d.blindagem(cnpj, cardRaw.id).catch(() => null);
-        const analise = await d.motor.analisarCard(cardRaw, ctx, { negociacaoPapel: nasceu ? neg.papel || null : null, negociacaoRevenda: nasceu ? neg.revenda || null : null, blindagem });
+        const analise = await analisar(cardRaw, d);
         const pciPlano = planejarPci({ pciCard: estado.pci, analise });
         const codigoFinal = pciPlano ? pciPlano.codigo : (/^PCI([1-9]|1[01])$/.test(k) ? Number(k.slice(3)) : k === "PCI12B" ? 12 : null);
         if (codigoFinal == null) return { pciPlano, esperado: null };
@@ -137,7 +185,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
     const sequelize = (deps.sequelize || require("../database").sequelize);
     const P = require("./pipefy.service");
     const d = {
-        pipefyFetch: P.pipefyFetch, updateCardField: P.updateCardField, updateCardAssignees: P.updateCardAssignees, createComment: P.createComment,
+        pipefyFetch: P.pipefyFetch, updateCardField: P.updateCardField, updateCardAssignees: P.updateCardAssignees, createComment: P.createComment, comentarios: id => P.getCardComments(id),
         motor: require("./motorPciDados.service"), blindagem: (cnpj, id) => require("./motorPciBlindagem.service").verificar(sequelize, cnpj, id), ...deps,
     };
     const res = { modo, aplicadas: [], simuladas: [], duvidas: [], erros: [], examinados: 0 };
@@ -191,21 +239,23 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             }
             if (!FASES_ABERTAS.has(c.fase)) continue;
 
-            // 2) etiqueta: acrescentar RD: Indústria
+            // 2) etiqueta: acrescentar RD: Indústria (ou RD: Revenda, para quem quer ser revendedor)
             const pe = planejarEtiqueta(c);
             if (pe.acao === "duvida") duvida(c, "etiqueta", pe.motivo);
+            const revendaNova = pe.acao === "adicionar" && pe.etiqueta.name === ETIQUETA_REVENDA.name;
             if (pe.acao === "adicionar") {
                 n++;
                 if (aplicar) {
+                    const idEtq = pe.etiqueta.id || await idDaEtiqueta(d, pe.etiqueta.name);
                     const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { labels { id name } current_phase { name } } }`, { id: c.id })).card;
-                    if (vivo && vivo.current_phase && FASES_ABERTAS.has(vivo.current_phase.name) && !(vivo.labels || []).some(l => String(l.id) === ETIQUETA_INDUSTRIA.id)) {
-                        const ids = [...new Set([...(vivo.labels || []).map(l => String(l.id)), ETIQUETA_INDUSTRIA.id])];   // acrescenta, preservando as demais
+                    if (vivo && vivo.current_phase && FASES_ABERTAS.has(vivo.current_phase.name) && !(vivo.labels || []).some(l => String(l.id) === idEtq)) {
+                        const ids = [...new Set([...(vivo.labels || []).map(l => String(l.id)), idEtq])];   // acrescenta, preservando as demais
                         await d.pipefyFetch(`mutation($id: ID!, $l: [ID]) { updateCard(input: { id: $id, label_ids: $l }) { card { id } } }`, { id: c.id, l: ids });
-                        await registrar(c, "etiqueta_add", "etiqueta", null, ETIQUETA_INDUSTRIA.name, pe.motivo);
-                        comentarios.push(`Etiqueta "${ETIQUETA_INDUSTRIA.name}" acrescentada (${pe.motivo}). As outras etiquetas não foram alteradas.`);
+                        await registrar(c, "etiqueta_add", "etiqueta", null, pe.etiqueta.name, pe.motivo);
+                        comentarios.push(`Etiqueta "${pe.etiqueta.name}" acrescentada (${pe.motivo}). As outras etiquetas não foram alteradas.`);
                     }
                 }
-                feito(c, `${aplicar ? "acrescentou" : "acrescentaria"} a etiqueta "${ETIQUETA_INDUSTRIA.name}": ${pe.motivo}`);
+                feito(c, `${aplicar ? "acrescentou" : "acrescentaria"} a etiqueta "${pe.etiqueta.name}": ${pe.motivo}`);
             }
 
             // 3) responsável nos DOIS campos, validando o PCI com o motor antes
@@ -213,31 +263,52 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             const ehPci12 = /^PCI12A?$/.test(A.pciKey(c.pci));
             const ehAndre = consistente && c.header[0] === EMAIL_ANDRE;
             // campos iguais e coerentes: nada a fazer (PCI 12/12A com outra pessoa é a única exceção: regra firme do projeto)
-            if (consistente && !(ehPci12 && !ehAndre)) { if (comentarios.length && aplicar) await d.createComment(c.id, "🤖 Auditor: " + comentarios.join(" ")); continue; }
-            const v = await validarComMotor(raw, c, d);
-            if (v.erro) { res.erros.push({ card: c.id, erro: "motor: " + v.erro }); }
-            let pciAtual = c.pci;
-            if (v.pciPlano) {
-                n++;
-                if (aplicar) { await d.updateCardField(c.id, "perfil_pci", v.pciPlano.para); await registrar(c, "pci", "perfil_pci", v.pciPlano.de, v.pciPlano.para, "motor PCI com confiança alta"); }
-                comentarios.push(`PCI corrigido de ${v.pciPlano.de || "(vazio)"} para ${v.pciPlano.para}: o Motor PCI classificou com confiança alta.`);
-                feito(c, `${aplicar ? "corrigiu" : "corrigiria"} o PCI de ${v.pciPlano.de || "(vazio)"} para ${v.pciPlano.para} (motor, confiança alta)`);
-                pciAtual = v.pciPlano.para;
-            }
-            const pr = planejarResponsavel({ header: c.header, form: c.form, esperado: v.esperado });
-            if (pr.acao === "duvida") duvida(c, "responsavel", pr.motivo + (v.motivoSemEsperado ? ` (${v.motivoSemEsperado})` : "") + (v.erro ? ` (motor indisponível: ${v.erro})` : ""));
-            if (pr.acao === "definir" || pr.acao === "copiar") {
-                const membro = membros.get(pr.para);
-                if (!membro) { duvida(c, "responsavel", `${pr.para} não é membro do pipe`); }
-                else {
+            const precisaResp = revendaNova ? !(consistente && c.header[0] === EMAIL_CRISTINA) : !(consistente && !(ehPci12 && !ehAndre));
+            // card de revenda criado pelo Portal antes da correção dos campos: falta Segmento e/ou Estado
+            const ehDeRevenda = c.etiquetas.includes("RD: BMAX") || /^PCI1[3-6]$/.test(A.pciKey(c.pci));
+            const precisaCampos = ehDeRevenda && (!c.segmento || !c.estado);
+            if (!precisaResp && !precisaCampos) { if (comentarios.length && aplicar) await d.createComment(c.id, "🤖 Auditor: " + comentarios.join(" ")); continue; }
+            if (precisaResp) {
+                const v = revendaNova
+                    ? { pciPlano: null, esperado: { email: EMAIL_CRISTINA, nome: "Cristina A. Lima Perez", firme: true, motivo: "lead que quer ser revendedor: a Cristina é a vendedora desse tipo de cliente" } }
+                    : await validarComMotor(raw, c, d);
+                if (v.erro) { res.erros.push({ card: c.id, erro: "motor: " + v.erro }); }
+                if (v.pciPlano) {
                     n++;
-                    if (aplicar) {
-                        await d.updateCardAssignees(c.id, [membro.id]);
-                        await d.updateCardField(c.id, "respons_vel", [membro.id]);
-                        await registrar(c, "responsavel", "cabecalho+formulario", `${c.header.join(",") || "(vazio)"} | ${c.form.join(",") || "(vazio)"}`, membro.email, pr.motivo);
-                        comentarios.push(`Responsável gravado nos dois campos: ${membro.name} (${pr.motivo}).`);
+                    if (aplicar) { await d.updateCardField(c.id, "perfil_pci", v.pciPlano.para); await registrar(c, "pci", "perfil_pci", v.pciPlano.de, v.pciPlano.para, "motor PCI com confiança alta"); }
+                    comentarios.push(`PCI corrigido de ${v.pciPlano.de || "(vazio)"} para ${v.pciPlano.para}: o Motor PCI classificou com confiança alta.`);
+                    feito(c, `${aplicar ? "corrigiu" : "corrigiria"} o PCI de ${v.pciPlano.de || "(vazio)"} para ${v.pciPlano.para} (motor, confiança alta)`);
+                }
+                const pr = planejarResponsavel({ header: c.header, form: c.form, esperado: v.esperado });
+                if (pr.acao === "duvida") duvida(c, "responsavel", pr.motivo + (v.motivoSemEsperado ? ` (${v.motivoSemEsperado})` : "") + (v.erro ? ` (motor indisponível: ${v.erro})` : ""));
+                if (pr.acao === "definir" || pr.acao === "copiar") {
+                    const membro = membros.get(pr.para);
+                    if (!membro) { duvida(c, "responsavel", `${pr.para} não é membro do pipe`); }
+                    else {
+                        n++;
+                        if (aplicar) {
+                            await d.updateCardAssignees(c.id, [membro.id]);
+                            await d.updateCardField(c.id, "respons_vel", [membro.id]);
+                            await registrar(c, "responsavel", "cabecalho+formulario", `${c.header.join(",") || "(vazio)"} | ${c.form.join(",") || "(vazio)"}`, membro.email, pr.motivo);
+                            comentarios.push(`Responsável gravado nos dois campos: ${membro.name} (${pr.motivo}).`);
+                        }
+                        feito(c, `${aplicar ? "gravou" : "gravaria"} o responsável ${membro.name} nos dois campos: ${pr.motivo}`);
                     }
-                    feito(c, `${aplicar ? "gravou" : "gravaria"} o responsável ${membro.name} nos dois campos: ${pr.motivo}`);
+                }
+            }
+
+            // 4) Segmento e Estado que faltam em card de revenda (o Motor identifica o produto pela máquina e a UF pelo CNPJ/CEP)
+            if (precisaCampos) {
+                const analise = await analisarSeguro(raw, d);
+                if (!analise) { res.erros.push({ card: c.id, erro: "motor indisponível para completar Segmento/Estado" }); }
+                else {
+                    if (!d._opcoes) { const r = await d.pipefyFetch(`query($id: ID!) { pipe(id: $id) { start_form_fields { id options } } }`, { id: PIPE_ID }); const f = id => ((r.pipe.start_form_fields.find(x => x.id === id) || {}).options) || []; d._opcoes = { segmento: f("segmento_de_produto"), estado: f("estado") }; }
+                    const campos = planejarCampos({ c, analise, opcoes: d._opcoes });
+                    for (const x of campos) {
+                        n++;
+                        if (aplicar) { await d.updateCardField(c.id, x.campo, x.para); await registrar(c, "campo", x.campo, x.de, x.para, "completado pelo Motor a partir da máquina/CNPJ"); comentarios.push(`${x.rotulo} preenchido: ${x.para} (identificado pelo Motor a partir da máquina de interesse/CNPJ).`); }
+                        feito(c, `${aplicar ? "preencheu" : "preencheria"} ${x.rotulo}: ${x.para}`);
+                    }
                 }
             }
             if (aplicar && comentarios.length) await d.createComment(c.id, "🤖 Auditor: " + comentarios.join(" "));
@@ -251,6 +322,6 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
 }
 
 module.exports = {
-    rodar, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
+    rodar, responsavelDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
     ETIQUETA_INDUSTRIA, FASES_ABERTAS, LIMITE_POR_RODADA,
 };

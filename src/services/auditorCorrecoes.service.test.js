@@ -77,10 +77,10 @@ describe("planejarResponsavel (os dois campos)", () => {
         expect(C.planejarResponsavel({ header: [CARLOS], form: [CARLOS], esperado: esp(ANDRE, "André Coelho", true) })).toMatchObject({ acao: "definir", para: ANDRE });
         expect(C.planejarResponsavel({ header: [ANDRE], form: [ANDRE], esperado: esp(ANDRE, "André Coelho", true) }).acao).toBe("nada");
     });
-    test("PCI 1 a 11 (motor): campos incoerentes recebem o vendedor do município; campos iguais em outra pessoa viram dúvida", () => {
+    test("PCI 1 a 11 (motor): campos incoerentes recebem o vendedor do município; campos iguais em outra pessoa são respeitados", () => {
         expect(C.planejarResponsavel({ header: [CARLOS], form: [], esperado: esp(MAX, "Max", false) })).toMatchObject({ acao: "definir", para: MAX });
         expect(C.planejarResponsavel({ header: [], form: [], esperado: esp(MAX, "Max", false) })).toMatchObject({ acao: "definir", para: MAX });
-        expect(C.planejarResponsavel({ header: [CARLOS], form: [CARLOS], esperado: esp(MAX, "Max", false) }).acao).toBe("duvida");
+        expect(C.planejarResponsavel({ header: [CARLOS], form: [CARLOS], esperado: esp(MAX, "Max", false) }).acao).toBe("nada");   // campos iguais em outra pessoa: troca deliberada, respeita (caso Edvaldo/Lucas, 03/12)
     });
     test("sem regra do PCI: copia o campo preenchido para o vazio; divergência ou vazio nos dois é dúvida", () => {
         expect(C.planejarResponsavel({ header: [CARLOS], form: [], esperado: null })).toMatchObject({ acao: "copiar", para: CARLOS });
@@ -150,5 +150,27 @@ describe("caminho dos comentários (regra 'Boxer vende' de 03/12/2026)", () => {
         expect(caminhoDosComentarios([{ created_at: "1", text: "Caminho: Revenda vende." }])).toBe("BOX>REV");
         expect(caminhoDosComentarios([{ created_at: "1", text: "sem nada" }])).toBeNull();
         expect(caminhoDosComentarios(null)).toBeNull();
+    });
+});
+
+describe("CEP vazio (03/12/2026)", () => {
+    const opcoes = { segmento: [], estado: [] };
+    it("CEP digitado no campo Cidade vai para o CEP e a cidade vem do CEP", () => {
+        const r = C.planejarCampos({ c: { cep: "", cidade: "CEP 18730-000", segmento: "x", estado: "y" }, analise: null, opcoes, cepInfo: { cidade: "Itaí" }, soCep: true });
+        expect(r).toEqual([expect.objectContaining({ campo: "cep", para: "18730000" }), expect.objectContaining({ campo: "cidade", para: "Itaí" })]);
+    });
+    it("sem CEP em lugar nenhum: usa o CEP do cadastro do CNPJ", () => {
+        const r = C.planejarCampos({ c: { cep: "", cidade: "Itaí" }, analise: { geo: { cep: "18734280", fonteCnpj: "BrasilAPI" } }, opcoes, soCep: true });
+        expect(r).toEqual([expect.objectContaining({ campo: "cep", para: "18734280" })]);
+    });
+    it("CEP já preenchido: não mexe", () => {
+        expect(C.planejarCampos({ c: { cep: "13015000", cidade: "CEP 1" }, analise: null, opcoes, soCep: true })).toEqual([]);
+    });
+});
+
+describe("CEP digitado na Cidade que não existe (caso Edvaldo, 03/12/2026)", () => {
+    it("sem consulta válida do CEP, usa o cadastro do CNPJ e corrige a cidade", () => {
+        const r = C.planejarCampos({ c: { cep: "", cidade: "CEP 18730-000" }, analise: { geo: { cep: "18734280", cidade: "ITAI", fonteCnpj: "BrasilAPI" } }, opcoes: {}, cepInfo: null, soCep: true });
+        expect(r).toEqual([expect.objectContaining({ campo: "cep", para: "18734280" }), expect.objectContaining({ campo: "cidade", para: "Itai" })]);
     });
 });

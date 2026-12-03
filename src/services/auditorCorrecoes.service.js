@@ -48,6 +48,7 @@ function estadoDoCard(card, membros) {
         id: String(card.id), titulo: card.title || "", fase: card.current_phase && card.current_phase.name, etiquetas: (card.labels || []).map(l => l.name),
         pci: campoDoCard(card, "perfil_pci"), header, form,
         interesse: campoDoCard(card, "interesse_compra_ou_revenda").trim(), segmento: campoDoCard(card, "segmento_de_produto").trim(), estado: campoDoCard(card, "estado").trim(),
+        cep: campoDoCard(card, "cep").trim(), cidade: campoDoCard(card, "cidade").trim(),
     };
 }
 
@@ -110,7 +111,7 @@ function planejarResponsavel({ header, form, esperado }) {
     const iguais = header.length === 1 && form.length === 1 && header[0] === form[0];
     if (esperado) {
         if (iguais && header[0] === esperado.email) return { acao: "nada" };
-        if (iguais && !esperado.firme) return { acao: "duvida", motivo: `os dois campos concordam (${header[0]}), mas o motor indica ${esperado.nome} (${esperado.motivo}); pode ter sido troca manual, então não alterei` };
+        if (iguais && !esperado.firme) return { acao: "nada" };   // os dois campos concordam numa pessoa: troca deliberada (ex.: vendedor que já está em contato). Só a regra firme (PCI 12/12A, 13-16, revenda nova) sobrescreve.
         return { acao: "definir", para: esperado.email, motivo: esperado.motivo };
     }
     if (iguais) return { acao: "nada" };
@@ -136,9 +137,21 @@ async function idDaEtiqueta(d, nome) {
     return String(l.id);
 }
 // Segmento e Estado de um card de revenda que nasceu incompleto: vêm do Motor (produto pelo texto da máquina; UF pelo CNPJ/CEP), só quando o motor está seguro
-function planejarCampos({ c, analise, opcoes }) {
+function planejarCampos({ c, analise, opcoes, cepInfo = null, soCep = false }) {
     const out = [];
     const r = (analise && analise.resultado) || {};
+    // CEP: o campo é obrigatório. Se estiver vazio, vem do que a pessoa digitou no campo Cidade ("CEP 18730-000") ou, na falta, do cadastro do CNPJ (certeza: é o endereço oficial)
+    if (!c.cep) {
+        const m = /\bcep\D{0,3}(\d{5})\D?(\d{3})\b/i.exec(c.cidade || "");
+        if (m && cepInfo) {   // só vale se o CEP digitado existe (consulta ao CEP); CEP inexistente cai no cadastro do CNPJ
+            out.push({ campo: "cep", rotulo: "CEP", de: null, para: m[1] + m[2], origem: "estava digitado no campo Cidade" });
+            if (cepInfo && cepInfo.cidade) out.push({ campo: "cidade", rotulo: "Cidade", de: c.cidade, para: cepInfo.cidade, origem: "o campo tinha o CEP em vez da cidade; cidade do CEP" });
+        } else if (analise && analise.geo && /^\d{8}$/.test(String(analise.geo.cep || "")) && analise.geo.fonteCnpj) {
+            out.push({ campo: "cep", rotulo: "CEP", de: null, para: String(analise.geo.cep), origem: "CEP do cadastro do CNPJ na Receita" });
+            if (/^\s*cep\b/i.test(c.cidade || "") && analise.geo.cidade) out.push({ campo: "cidade", rotulo: "Cidade", de: c.cidade, para: String(analise.geo.cidade).toLowerCase().replace(/(^|\s)(\S)/g, (x, a, b) => a + b.toUpperCase()), origem: "o campo tinha um CEP inválido em vez da cidade; cidade do cadastro do CNPJ" });
+        }
+    }
+    if (soCep) return out;
     if (!c.segmento && r.segmentoSugerido && analise.produto && !analise.produto.fraca && analise.produto.confianca === "alta") {   // Segmento só com CERTEZA (confiança alta do Motor)
         const o = (opcoes.segmento || []).find(x => semAcento(x) === semAcento(r.segmentoSugerido));
         if (o) out.push({ campo: "segmento_de_produto", rotulo: "Segmento de produto", de: null, para: o });
@@ -295,7 +308,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             const _neg = d.papeis.get(String(campoDoCard(raw, "cnpj")).replace(/\D/g, ""));
             const recente = !!(_neg && _neg.em && Date.now() - new Date(_neg.em) <= 60 * 86400000 && Math.abs(new Date(raw.created_at) - new Date(_neg.em)) <= 3 * 86400000);
             const ehDeRevenda = c.etiquetas.includes("RD: BMAX") || /^PCI1[3-6]$/.test(A.pciKey(c.pci)) || recente;
-            let precisaCampos = ehDeRevenda && (!c.segmento || !c.estado);
+            let precisaCampos = (ehDeRevenda && (!c.segmento || !c.estado)) || !c.cep;
             // o cache do Portal pode estar defasado: antes de gravar, relê o card ao vivo e refaz a conta (evita regravar e comentar em dobro)
             if (aplicar && (precisaResp || precisaCampos)) {
                 const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { id title created_at current_phase { name } labels { id name } assignees { id name email } fields { name value field { id } } } }`, { id: c.id })).card;
@@ -303,7 +316,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
                     raw = vivo; c = estadoDoCard(vivo, membros);
                     precisaResp = pciViaMotor || (revendaNova ? !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0] && c.header[0] === EMAIL_CRISTINA) : !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0] && !(/^PCI12A?$/.test(A.pciKey(c.pci)) && c.header[0] !== EMAIL_ANDRE)));
                     if (pciViaMotor && A.pciKey(c.pci)) pciViaMotor = false, precisaResp = revendaNova ? precisaResp : !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0]);
-                    precisaCampos = ehDeRevenda && (!c.segmento || !c.estado);
+                    precisaCampos = (ehDeRevenda && (!c.segmento || !c.estado)) || !c.cep;
                 }
             }
             if (!precisaResp && !precisaCampos) { if (comentarios.length && aplicar) await d.createComment(c.id, "🤖 Auditor: " + comentarios.join(" ")); continue; }
@@ -342,10 +355,13 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
                 if (!analise) { res.erros.push({ card: c.id, erro: "motor indisponível para completar Segmento/Estado" }); }
                 else {
                     if (!d._opcoes) { const r = await d.pipefyFetch(`query($id: ID!) { pipe(id: $id) { start_form_fields { id options } } }`, { id: PIPE_ID }); const f = id => ((r.pipe.start_form_fields.find(x => x.id === id) || {}).options) || []; d._opcoes = { segmento: f("segmento_de_produto"), estado: f("estado") }; }
-                    const campos = planejarCampos({ c, analise, opcoes: d._opcoes });
+                    let cepInfo = null;
+                    const mc = !c.cep && /\bcep\D{0,3}(\d{5})\D?(\d{3})\b/i.exec(c.cidade || "");
+                    if (mc) { try { d._cacheMotor = d._cacheMotor || { cache: { cep: new Map(), cnpj: new Map() } }; const ri = await d.motor.consultarCep(mc[1] + mc[2], d._cacheMotor); if (ri && ri.existe) cepInfo = { cidade: ri.cidade || ri.localidade || null }; } catch (e) { cepInfo = null; } }
+                    const campos = planejarCampos({ c, analise, opcoes: d._opcoes, cepInfo, soCep: !ehDeRevenda });
                     for (const x of campos) {
                         n++;
-                        if (aplicar) { await d.updateCardField(c.id, x.campo, x.para); await registrar(c, "campo", x.campo, x.de, x.para, "completado pelo Motor a partir da máquina/CNPJ"); comentarios.push(`${x.rotulo} preenchido: ${x.para} (identificado pelo Motor a partir da máquina de interesse/CNPJ).`); }
+                        if (aplicar) { await d.updateCardField(c.id, x.campo, x.para); await registrar(c, "campo", x.campo, x.de, x.para, "completado pelo Motor a partir da máquina/CNPJ"); comentarios.push(`${x.rotulo} preenchido: ${x.para} (${x.origem || "identificado pelo Motor a partir da máquina de interesse/CNPJ"}).`); }
                         feito(c, `${aplicar ? "preencheu" : "preencheria"} ${x.rotulo}: ${x.para}`);
                     }
                 }

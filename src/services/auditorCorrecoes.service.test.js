@@ -142,3 +142,13 @@ describe("completar Segmento e Estado de card de revenda", () => {
         expect(C.planejarCampos({ c: card({ segmento: "", estado: "" }), analise: analise("Máquinas", null, false, "media"), opcoes })).toEqual([]);   // só com certeza
     });
 });
+
+describe("caminho dos comentários (regra 'Boxer vende' de 03/12/2026)", () => {
+    const { caminhoDosComentarios } = require("./auditorCorrecoes.service");
+    it("lê 'Boxer vende' e 'Revenda vende'", () => {
+        expect(caminhoDosComentarios([{ created_at: "1", text: "[Tarefa] Lead trazido pela revenda (PCI 14). Caminho: Boxer vende e a revenda ganha comissao." }])).toBe("BOX+REV>IND");
+        expect(caminhoDosComentarios([{ created_at: "1", text: "Caminho: Revenda vende." }])).toBe("BOX>REV");
+        expect(caminhoDosComentarios([{ created_at: "1", text: "sem nada" }])).toBeNull();
+        expect(caminhoDosComentarios(null)).toBeNull();
+    });
+});

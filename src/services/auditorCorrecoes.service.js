@@ -95,6 +95,15 @@ function responsavelDosComentarios(comentarios) {
     return null;
 }
 
+// Caminho que o Portal escreveu no comentário do card: "Boxer vende ..." (BOX+REV>IND) ou "Revenda vende" (BOX>REV). null se não achar.
+function caminhoDosComentarios(comentarios) {
+    for (const c of [...(comentarios || [])].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))) {
+        const m = /Caminho:\s*(Boxer vende|Revenda vende)/i.exec(String(c.text || ""));
+        if (m) return /^boxer/i.test(m[1]) ? "BOX+REV>IND" : "BOX>REV";
+    }
+    return null;
+}
+
 // RESPONSÁVEL. header/form: e-mails (form pode ter "?nome" quando o nome não é de nenhum membro). esperado: { email, nome, firme, motivo } ou null.
 // Devolve { acao: "nada"|"definir"|"copiar"|"duvida", para (e-mail), motivo }.
 function planejarResponsavel({ header, form, esperado }) {
@@ -163,7 +172,16 @@ async function validarComMotor(cardRaw, estado, d) {
     if (k === "PCIX") return { pciPlano: null, esperado: null };
     // PCI 13 a 16 (lead da revenda pelo Portal): o Portal já escreveu quem é o responsável no primeiro comentário do card ("[Tarefa ... responsável Revenda]"; "Revenda" = André)
     if (/^PCI1[3-6]$/.test(k)) {
-        const nome = responsavelDosComentarios(await d.comentarios(estado.id));
+        const coment = await d.comentarios(estado.id);
+        let nome = responsavelDosComentarios(coment);
+        // Revenda atende, mas a BOXER vende (BOX+REV>IND): o responsável é o Vendedor Técnico do município (regra de 03/12/2026), não o André
+        if (nome && /^revenda$/i.test(nome) && caminhoDosComentarios(coment) === "BOX+REV>IND") {
+            const analise = await analisarSeguro(cardRaw, d);
+            const area = analise && analise.geo && analise.geo.ibge ? d.motor.areaDoMunicipio(analise.geo.ibge) : null;
+            const vend = area && area.vendedorTecnico;
+            if (vend && emailDoResponsavel(vend)) return { pciPlano: null, esperado: { email: emailDoResponsavel(vend), nome: vend, firme: true, motivo: `${estado.pci}: a Boxer vende (BOX+REV>IND), então o responsável é o Vendedor Técnico do município` } };
+            return { pciPlano: null, esperado: null, motivoSemEsperado: "a Boxer vende, mas não achei o Vendedor Técnico do município do lead" };
+        }
         const email = nome ? (/^revenda$/i.test(nome) ? EMAIL_ANDRE : emailDoResponsavel(nome)) : null;
         return email ? { pciPlano: null, esperado: { email, nome: /^revenda$/i.test(nome) ? "André Coelho" : nome, firme: true, motivo: `${estado.pci}: responsável definido pelo Portal na criação do card (comentário: "responsável ${nome}")` } } : { pciPlano: null, esperado: null, motivoSemEsperado: "o comentário do Portal não traz o responsável" };
     }
@@ -265,7 +283,10 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             // campos iguais e coerentes: nada a fazer (PCI 12/12A com outra pessoa é a única exceção: regra firme do projeto)
             const precisaResp = revendaNova ? !(consistente && c.header[0] === EMAIL_CRISTINA) : !(consistente && !(ehPci12 && !ehAndre));
             // card de revenda criado pelo Portal antes da correção dos campos: falta Segmento e/ou Estado
-            const ehDeRevenda = c.etiquetas.includes("RD: BMAX") || /^PCI1[3-6]$/.test(A.pciKey(c.pci));
+            // card que nasceu de uma Nova Negociação do Portal (últimos 60 dias) também deve estar completo, qualquer que seja o PCI
+            const _neg = d.papeis.get(String(campoDoCard(raw, "cnpj")).replace(/\D/g, ""));
+            const recente = !!(_neg && _neg.em && Date.now() - new Date(_neg.em) <= 60 * 86400000 && Math.abs(new Date(raw.created_at) - new Date(_neg.em)) <= 3 * 86400000);
+            const ehDeRevenda = c.etiquetas.includes("RD: BMAX") || /^PCI1[3-6]$/.test(A.pciKey(c.pci)) || recente;
             const precisaCampos = ehDeRevenda && (!c.segmento || !c.estado);
             if (!precisaResp && !precisaCampos) { if (comentarios.length && aplicar) await d.createComment(c.id, "🤖 Auditor: " + comentarios.join(" ")); continue; }
             if (precisaResp) {
@@ -317,11 +338,22 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             logger.warn({ message: "Auditor: correção falhou em um card", cardId: c.id, error: e.message });
         }
     }
+    // 5) Nova Negociação dos últimos 60 dias sem card no CRM: nada a completar sozinho, então avisa
+    try {
+        const doCard = new Set(cards.map(r => String(campoDoCard(r, "cnpj")).replace(/\D/g, "")).filter(Boolean));
+        const negs = await sequelize.query(`SELECT regexp_replace(n.cnpj, '\D', '', 'g') AS cnpj, n.nome, n.revenda, n."createdAt" AS em FROM "Negociacoes" n WHERE n."createdAt" >= now() - interval '60 days' ORDER BY n."createdAt" DESC`, { type: QueryTypes.SELECT });
+        const vistos = new Set();
+        for (const g of negs) {
+            if (!g.cnpj || vistos.has(g.cnpj) || doCard.has(g.cnpj)) continue;
+            vistos.add(g.cnpj);
+            res.duvidas.push({ card: g.cnpj, titulo: g.nome, link: "", tipo: "negociacao_sem_card", motivo: `a Nova Negociação de ${g.nome} (CNPJ ${g.cnpj}${g.revenda ? ", revenda " + g.revenda : ""}, ${new Date(g.em).toLocaleDateString("pt-BR")}) não tem card no CRM` });
+        }
+    } catch (e) { res.erros.push({ card: "-", erro: "conferência negociação x card: " + String(e.message || e).slice(0, 160) }); }
     res.limitado = n >= LIMITE_POR_RODADA;
     return res;
 }
 
 module.exports = {
-    rodar, responsavelDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
+    rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
     ETIQUETA_INDUSTRIA, FASES_ABERTAS, LIMITE_POR_RODADA,
 };

@@ -160,8 +160,8 @@ function atualizarRoteamentoNeg() {
 
   // textos na voz de quem usa: revenda fala em "eu"; representante/admin, em "a revenda"
   const txt = ehRevenda
-    ? ["Eu assumo a venda (revenda atende)", "Boxer vende, eu ganho comissao", "Eu atendo o cliente (o lead não vai para vendedor Boxer)", "Um vendedor Boxer atende o cliente"]
-    : ["Revenda vende (a revenda atende)", "Boxer vende e a revenda ganha comissão", "A revenda atende o cliente (o lead não vai para vendedor Boxer)", "Um vendedor Boxer atende o cliente"];
+    ? ["Eu assumo a venda (revenda atende)", "Boxer vende, eu ganho comissao", "Eu atendo o cliente (o vendedor Boxer da região só acompanha o pedido, sem contatar o cliente)", "Um vendedor Boxer atende o cliente"]
+    : ["Revenda vende (a revenda atende)", "Boxer vende e a revenda ganha comissão", "A revenda atende o cliente (o vendedor Boxer da região só acompanha o pedido, sem contatar o cliente)", "Um vendedor Boxer atende o cliente"];
   const optsCam = $("negCaminho").options, optsAt = $("negAtendimento").options;
   optsCam[1].textContent = txt[0]; optsCam[2].textContent = txt[1];
   optsAt[1].textContent = txt[2]; optsAt[2].textContent = txt[3];

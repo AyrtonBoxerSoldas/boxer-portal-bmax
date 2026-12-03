@@ -6,8 +6,21 @@ const { getRepresentativeEmailByName, getRevendaEmailByName } = require("./user.
 const { aplicarCaminhoVenda, encaminharLeadDaRevenda } = require("./caminhoVenda.service");
 const { RD_OWNERS, RD_OWNER_DEFAULT, EMAIL_FALLBACK, PCI_POR_SEGMENTO } = require("../config/constants");
 const { logger } = require("../logger");
+const { descobrirUf } = require("./ufDoLead.service");
 
 const { Negociacao, User, Representante } = db;
+
+// Quando a REVENDA atende o cliente: se a Boxer vende (BOX+REV>IND), o responsável do card é o vendedor técnico da região (André, 03/12/2026):
+// ele NÃO contata o cliente, mas acompanha o orçamento e o pedido, senão ninguém do comercial assume a venda. Se a revenda vende sozinha (BOX>REV),
+// o responsável continua "Revenda" (André). Sem vendedor mapeado para a cidade, cai em "Revenda" e o auditor avisa.
+async function responsavelQuandoRevendaAtende(data) {
+    if (data.caminho !== "BOX+REV>IND") return "Revenda";
+    const { lerPlanilhaResponsavel } = require("./responsavel.service");
+    const resp = await lerPlanilhaResponsavel(data.cidade, data.estado);
+    if (resp && RD_OWNERS[resp]) return resp;
+    logger.warn({ message: "Sem vendedor técnico mapeado para a cidade: responsável fica com Revenda", cidade: data.cidade, estado: data.estado });
+    return "Revenda";
+}
 
 async function createNegociacao(data) {
 
@@ -36,6 +49,9 @@ async function createNegociacao(data) {
     if (!cnpjValido(cnpjToSearch)) {
         throw new Error(`CNPJ inválido ("${cnpjToSearch}"): o dígito verificador não confere. Confira os 14 números — um CNPJ errado pode cadastrar o mesmo cliente duas vezes.`);
     }
+
+    // ESTADO obrigatório e automático (03/12/2026): o CRM exige o campo e o vendedor da região depende dele. Vale para TODOS os perfis.
+    data.estado = (await descobrirUf({ estado: data.estado, cep: data.cep, cnpj: cnpjToSearch })).uf;
 
     const existingLead = await getLeadByCnpj(cnpjToSearch);
     if (existingLead) {
@@ -71,6 +87,7 @@ async function createNegociacao(data) {
         // Revenda vende -> ela mesma atende; Boxer vende -> precisa dizer quem atende o cliente
         if (data.caminho === "BOX>REV") data.atendimento = "revenda";
         if (!["revenda", "boxer"].includes(data.atendimento)) throw new Error("Informe quem atenderá o cliente: a revenda ou um vendedor da Boxer.");
+        if (data.atendimento === "revenda") data.responsavel = await responsavelQuandoRevendaAtende(data);
         // Se a Boxer vai atender, já confere o vendedor da região ANTES de criar o card (não deixa lead pela metade)
         if (data.atendimento === "boxer") {
             const { lerPlanilhaResponsavel } = require("./responsavel.service");
@@ -95,7 +112,7 @@ async function createNegociacao(data) {
             if (data.caminho === "BOX>REV") data.atendimento = "revenda";
             if (!["revenda", "boxer"].includes(data.atendimento)) throw new Error("Informe quem atenderá o cliente: a revenda ou um vendedor da Boxer.");
             data.funil = "bmax"; // nasce no BMAX; se a Boxer atende, é movido para Negociação (Indústria) pelo encaminhamento
-            if (data.atendimento === "revenda") data.responsavel = "Revenda"; // não aparece para vendedor Boxer
+            if (data.atendimento === "revenda") data.responsavel = await responsavelQuandoRevendaAtende(data);
             fluxoEncaminhar = true;
         }
     }

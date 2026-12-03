@@ -312,7 +312,9 @@ async function encaminharLeadDaRevenda(dealId, { caminho, atendimento, cidade, e
         await createTask({
             deal_id: dealId,
             name: "Revenda conduz o atendimento",
-            notes: `Lead trazido pela revenda (${pci}). A REVENDA atende o cliente - vendedor Boxer nao deve contatar o cliente. Caminho: ${descCaminho}.`,
+            notes: caminho === "BOX+REV>IND"
+                ? `Lead trazido pela revenda (${pci}). A REVENDA atende o cliente - o vendedor Boxer responsavel pelo card NAO deve contatar o cliente, mas acompanha o orcamento e o pedido (a Boxer vende). Caminho: ${descCaminho}.`
+                : `Lead trazido pela revenda (${pci}). A REVENDA atende o cliente - vendedor Boxer nao deve contatar o cliente. Caminho: ${descCaminho}.`,
             owner_id: RD_OWNERS["Revenda"],
             type: "task"
         });

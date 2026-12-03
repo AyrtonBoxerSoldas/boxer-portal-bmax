@@ -1,0 +1,662 @@
+{
+ "tirado_em": "2026-12-03",
+ "pipe": "CRM BOXER SOLDAS",
+ "campos": [
+  {
+   "id": "emb_id",
+   "label": "emb_id",
+   "type": "short_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "statement_0cc0786f_70ac_4df4_ac12_f923c025f778",
+   "label": "Statement-0cc0786f-70ac-4df4-ac12-f923c025f778",
+   "type": "statement",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "nome_fantasia",
+   "label": "Nome Fantasia",
+   "type": "short_text",
+   "required": true,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "cnpj",
+   "label": "CNPJ",
+   "type": "cnpj",
+   "required": true,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "cep",
+   "label": "CEP",
+   "type": "number",
+   "required": true,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "interesse_compra_ou_revenda",
+   "label": "Interesse (compra ou revenda)",
+   "type": "select",
+   "required": false,
+   "options": [
+    "Compra",
+    "Revenda",
+    "Ambas"
+   ],
+   "qtd_opcoes": 3
+  },
+  {
+   "id": "modelo_de_loja_se_revenda",
+   "label": "Modelo de loja (se revenda)",
+   "type": "select",
+   "required": false,
+   "options": [
+    "Loja fisica",
+    "Loja online",
+    "Ambas"
+   ],
+   "qtd_opcoes": 3
+  },
+  {
+   "id": "aplica_o",
+   "label": "Aplicação (material, espessura, uso)",
+   "type": "long_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "valor_total",
+   "label": "Valor total",
+   "type": "currency",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "previs_o_de_fechamento",
+   "label": "Prazo estimado de fechamento",
+   "type": "date",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "origem",
+   "label": "Origem",
+   "type": "select",
+   "required": false,
+   "options": [
+    "Google",
+    "Redes sociais",
+    "Indicação",
+    "Evento",
+    "Revenda",
+    "Outro",
+    "Meta Ads",
+    "Google Ads",
+    "Site"
+   ],
+   "qtd_opcoes": 9
+  },
+  {
+   "id": "campanha",
+   "label": "Campanha",
+   "type": "short_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "estado",
+   "label": "Estado",
+   "type": "select",
+   "required": true,
+   "options": [
+    "Acre (AC)",
+    "Alagoas (AL)",
+    "Amapá (AP)",
+    "Amazonas (AM)",
+    "Bahia (BA)",
+    "Ceará (CE)",
+    "Distrito Federal (DF)",
+    "Espírito Santo (ES)",
+    "Goiás (GO)",
+    "Maranhão (MA)",
+    "Mato Grosso (MT)",
+    "Mato Grosso do Sul (MS)",
+    "Minas Gerais (MG)",
+    "Pará (PA)",
+    "Paraíba (PB)",
+    "Paraná (PR)",
+    "Pernambuco (PE)",
+    "Piauí (PI)",
+    "Rio de Janeiro (RJ)",
+    "Rio Grande do Norte (RN)",
+    "Rio Grande do Sul (RS)",
+    "Rondônia (RO)",
+    "Roraima (RR)",
+    "Santa Catarina (SC)",
+    "São Paulo (SP)",
+    "Sergipe (SE)",
+    "Tocantins (TO)"
+   ],
+   "qtd_opcoes": 27
+  },
+  {
+   "id": "cidade",
+   "label": "Cidade",
+   "type": "short_text",
+   "required": true,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "respons_vel",
+   "label": "Responsável",
+   "type": "assignee_select",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "statement_929d2582_c319_45ca_8886_31b773703936",
+   "label": "Statement-929d2582-c319-45ca-8886-31b773703936",
+   "type": "statement",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "nome_do_contato",
+   "label": "Nome do contato",
+   "type": "short_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "e_mail",
+   "label": "E-mail",
+   "type": "email",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "telefone",
+   "label": "Telefone",
+   "type": "phone",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "notas",
+   "label": "Notas",
+   "type": "long_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "statement_e99f40d2_2a90_4760_8a4b_c18a0665bf61",
+   "label": "Statement-e99f40d2-2a90-4760-8a4b-c18a0665bf61",
+   "type": "statement",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "cnae",
+   "label": "CNAE 🤖",
+   "type": "long_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "prioridade",
+   "label": "Prioridade 🤖",
+   "type": "select",
+   "required": false,
+   "options": [
+    "Prioridade 1",
+    "Prioridade 2",
+    "Sem prioridade"
+   ],
+   "qtd_opcoes": 3
+  },
+  {
+   "id": "perfil_pci",
+   "label": "Perfil PCI 🤖",
+   "type": "select",
+   "required": false,
+   "options": [
+    "PCI 1",
+    "PCI 2",
+    "PCI 3",
+    "PCI 4",
+    "PCI 5",
+    "PCI 6",
+    "PCI 7",
+    "PCI 8",
+    "PCI 9",
+    "PCI 10",
+    "PCI 11",
+    "PCI 12",
+    "PCI 12A",
+    "PCI 12B",
+    "PCI 13",
+    "PCI 14",
+    "PCI 15",
+    "PCI 16",
+    "PCI 17",
+    "PCI 18",
+    "Sem PCI",
+    "PCI X"
+   ],
+   "qtd_opcoes": 22
+  },
+  {
+   "id": "investimento",
+   "label": "Investimento🤖",
+   "type": "short_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "hist_rico_da_conversa",
+   "label": "Histórico da Conversa 🤖",
+   "type": "long_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "oportunidade_comercial",
+   "label": "Oportunidade Comercial 🤖",
+   "type": "long_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "produto_recomendado",
+   "label": "Produto Recomendado🤖",
+   "type": "long_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "anexos",
+   "label": "Anexos 🤖",
+   "type": "attachment",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "status_qualifica_o",
+   "label": "Status Qualificação 🤖",
+   "type": "label_select",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "id_conversa",
+   "label": "ID Conversa",
+   "type": "short_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "id_no_rd",
+   "label": "ID no RD",
+   "type": "short_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "etapa_no_rd",
+   "label": "Etapa no RD",
+   "type": "short_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "respons_vel_no_rd",
+   "label": "Responsável no RD",
+   "type": "short_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "data_de_cria_o_rd",
+   "label": "Data de criação (RD)",
+   "type": "date",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "data_de_fechamento",
+   "label": "Data de fechamento",
+   "type": "date",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "hist_rico_de_etapas",
+   "label": "Histórico de etapas",
+   "type": "long_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "fonte",
+   "label": "Fonte",
+   "type": "select",
+   "required": false,
+   "options": [
+    "Busca Orgânica | Bing",
+    "Busca Orgânica | DuckDuckGo",
+    "Busca Orgânica | Google",
+    "Busca Orgânica | Yahoo",
+    "Busca Paga | Facebook Ads",
+    "Busca Paga | Google",
+    "Busca Paga | google",
+    "Cliente Ativo",
+    "Contato pelo Site",
+    "Contato por E-mail",
+    "Contato por Telefone",
+    "Desconhecido",
+    "E-mail Marketing",
+    "Email | email_3_-_boas_vindas__formulario_segmentacao",
+    "Email | email_landing_page_industrial",
+    "Feiras e Eventos",
+    "Google e Outros Buscadores",
+    "Indicação por Clientes",
+    "Indicação por Parceiros",
+    "Outros | bio",
+    "Outros | paid",
+    "Outros | qa",
+    "Prospecção Ativa",
+    "Redes Sociais",
+    "Referência | 90.1",
+    "Referência | boxersoldas.com.br",
+    "Referência | force.com",
+    "Referência | informamarkets.com.br",
+    "Referência | infosolda.com.br",
+    "Referência | linktr.ee",
+    "Referência | qrco.de",
+    "Referência | rdstation.com.br",
+    "Referência | static.microsoft",
+    "Site Boxer / SAC",
+    "Social | Facebook",
+    "Social | Instagram",
+    "Social | LinkedIn",
+    "Social | YouTube",
+    "Tráfego Direto"
+   ],
+   "qtd_opcoes": 39
+  },
+  {
+   "id": "motivo_de_perda",
+   "label": "Motivo de perda",
+   "type": "select",
+   "required": false,
+   "options": [
+    "AGENDAMENTO CANCELADO",
+    "ATENDIMENTO TRANFERIDO AO REPRESENTANTE",
+    "BUSCANDO ACESSORIOS E CONSUMIVEIS/LOJA ONLINE BOXER",
+    "BUSCANDO ASSISTENCIA TECNICA",
+    "BUSCANDO SAC/SUPORTE TECNICO",
+    "BUSCOU O SITE PARA CADASTRAR A GARANTIA DA MAQUINA",
+    "CNPJ INADIMPLENTE",
+    "COMPROU EM LOJA FISICA",
+    "COMPROU EM PARCEIROS BOXER SOLDAS",
+    "CONSUMIDOR FINAL (CPF), INDICADO A COMPRAR NO FLEXY",
+    "CONSUMIDOR FINAL/ INDICADO A REVENDA",
+    "DADOS INCORRETOS / INVALIDO",
+    "DEMORA NO ATENDIMENTO",
+    "E-COMMERCE",
+    "ENCONTROU PREÇO ABAIXO DO PMA",
+    "ERRO DO BOT",
+    "FALTA DE ESTOQUE",
+    "INFORMAÇÕES MARKETING",
+    "INTERESSE A LONGO PRAZO",
+    "JÁ É CLIENTE BOXER",
+    "LOJINHA BOXER",
+    "NÃO APROVADO PELO FINANCEIRO",
+    "OPORTUNIDADE DUPLICADA",
+    "OPTOU POR COMPRAR COM OUTRO FORNECEDOR",
+    "OUTROS",
+    "PREÇO FORA DE MERCADO/NÃO APROVOU PREÇO",
+    "PRODUTO/SERVIÇO NÃO O ATENDE",
+    "SEM INTERESSE DE COMPRA",
+    "SEM PERFIL",
+    "SEM PERFIL INDUSTRIA",
+    "SEM PERFIL REVENDA/LOJA FISICA",
+    "SEM PERFIL/ INDICADO COMPRAR NA REVENDA",
+    "SEM RETORNO",
+    "SEM RETORNO/FEIRA FEIMEC",
+    "TESTE",
+    "TRANSFERÊNCIA ERRADA"
+   ],
+   "qtd_opcoes": 36
+  },
+  {
+   "id": "observa_o_da_perda",
+   "label": "Observação da perda",
+   "type": "long_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "produtos",
+   "label": "Produtos",
+   "type": "long_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "representante",
+   "label": "Representante",
+   "type": "select",
+   "required": false,
+   "options": [
+    "Sem representante",
+    "Caio P Mancini",
+    "Carlos",
+    "Cristina Perez",
+    "Célio Almeida",
+    "Daniela Gelsleichter",
+    "Fernando Augusto",
+    "Fernando Marques",
+    "Francisco Campopiano",
+    "Francisco Garra",
+    "Hugo Carpanese",
+    "José Maria",
+    "Joyce Florencio",
+    "Kleber Vasconcelos",
+    "Lorena Leite",
+    "Lucas do Vale",
+    "Manoel Messias",
+    "Mayron Welds",
+    "Outro",
+    "Patrick",
+    "Paulo Machado",
+    "Ronaldo/Marcus Macieira",
+    "RPC - Robertinho",
+    "SANTOS",
+    "Sergio Serlam",
+    "Silvio Valente",
+    "Victor VLM",
+    "Weberson"
+   ],
+   "qtd_opcoes": 28
+  },
+  {
+   "id": "segmento_de_produto",
+   "label": "Segmento de produto",
+   "type": "select",
+   "required": false,
+   "options": [
+    "Máquinas",
+    "Laser",
+    "Robo",
+    "Não se aplica"
+   ],
+   "qtd_opcoes": 4
+  },
+  {
+   "id": "m_quina_de_interesse",
+   "label": "Máquina de interesse",
+   "type": "checklist_vertical",
+   "required": false,
+   "options": [
+    "Laser LQ1250",
+    "Laser LQ1550",
+    "Laser LQ2050",
+    "Laser LQ3050",
+    "Robô / braço robótico",
+    "Hardmig 316 MV",
+    "Hardmig 325 Flex",
+    "Hardmig 450 MV",
+    "Hardmig 555 MV",
+    "Hardcut 82",
+    "Hardcut 105X",
+    "Alumig 400 DP",
+    "Alutig 200",
+    "Alutig 280 AC/DC",
+    "Alutig 350 AC/DC",
+    "Migflex 160",
+    "Migflex 250",
+    "Migflex 280",
+    "Duramax 285",
+    "Duramax 326 MV",
+    "Tigon 220",
+    "Tigon 320",
+    "RM1450",
+    "Régua Inox",
+    "Q25",
+    "Banco de carga",
+    "Consumíveis",
+    "Laser (modelo não informado)",
+    "Não sabe",
+    "Outro"
+   ],
+   "qtd_opcoes": 30
+  },
+  {
+   "id": "revenda_loja",
+   "label": "Revenda/Loja",
+   "type": "select",
+   "required": false,
+   "qtd_opcoes": 73
+  },
+  {
+   "id": "frente_de_trabalho",
+   "label": "Frente de trabalho",
+   "type": "select",
+   "required": false,
+   "options": [
+    "Hobista",
+    "Profissional",
+    "Industrial",
+    "Outros"
+   ],
+   "qtd_opcoes": 4
+  },
+  {
+   "id": "classe_de_pre_o",
+   "label": "Classe de preço",
+   "type": "select",
+   "required": false,
+   "options": [
+    "Classe 1",
+    "Classe 2",
+    "Classe 3",
+    "Classe 4",
+    "Classe 5",
+    "Classe 6",
+    "Classe 7",
+    "Sem Classe"
+   ],
+   "qtd_opcoes": 8
+  },
+  {
+   "id": "empresa",
+   "label": "Empresa",
+   "type": "connector",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "contatos",
+   "label": "Contatos",
+   "type": "connector",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "faixa_de_valor",
+   "label": "Faixa de valor",
+   "type": "radio_vertical",
+   "required": false,
+   "options": [
+    "Até R$ 25 mil",
+    "Acima de R$ 25 mil",
+    "Não se aplica (robô ou laser)"
+   ],
+   "qtd_opcoes": 3
+  },
+  {
+   "id": "revenda_assumiu_em_12a",
+   "label": "Revenda assumiu em (12A)",
+   "type": "date",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "prazo_12a_vence_em",
+   "label": "Prazo 12A vence em",
+   "type": "date",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  },
+  {
+   "id": "cep_da_empresa",
+   "label": "CEP da empresa",
+   "type": "short_text",
+   "required": false,
+   "options": [],
+   "qtd_opcoes": 0
+  }
+ ]
+}

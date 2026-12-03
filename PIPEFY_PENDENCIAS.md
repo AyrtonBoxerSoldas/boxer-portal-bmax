@@ -509,5 +509,5 @@ continua sendo RD-only — não é mais uma pendência em aberto.
 - **Pendente:** juntar/encerrar cards duplicados de verdade no CRM (mesma venda em 2 cards, herdados do RD).
 
 - **03/12/2026 (feito):** auditor lê notas/comentários, preenche CEP vazio, corrige vendas novas (PCI/CNPJ/valor com certeza) e alerta o resto; legado de vendidos não é tocado. Detalhes em `DOCUMENTACAO_TECNICA.md`.
-- **Pendente:** leads que querem ser revendedor/loja: encaminhar dados ao vendedor da cidade usando `Documentação/Base IBGE_Area Vendedores Boxer_30-11-2026.xlsx` (ainda não lida).
+- **Em outro chat (03/12/2026):** fluxo dos leads de revenda (roteamento por cidade, Hub "Meus leads", agente ZEN, métricas de marketing). Ver `Documentação/Handoff_Leads_Revenda_Hub_03-12-2026.md`. O Portal BMax só recebe depois o roteamento no auditor.
 - **Pendente (decisão do André):** completar o legado de vendidos em lote, com revisão antes de gravar.

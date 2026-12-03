@@ -106,7 +106,7 @@ async function gerarPlanilha(linhas, { geradoEm = new Date(), apenasResponsavel 
     rs.columns = [{ header: "Responsável", key: "responsavel", width: 30 }, { header: "Ações em aberto", key: "total", width: 16 }, { header: "Novas", key: "novos", width: 9 }, { header: "Gravidade alta", key: "altas", width: 15 }, { header: "Mais antiga (dias)", key: "maisAntigoDias", width: 18 }];
     resumoPorResponsavel(dados).forEach(r => rs.addRow(r));
     rs.getRow(1).font = topo; rs.getRow(1).fill = fundo;
-    rs.addRow({}); rs.addRow({ responsavel: `Gerado em ${new Date(geradoEm).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} · Auditor diário do Portal BMAX. O auditor só avisa; quem corrige é o responsável, direto no Pipefy.` });
+    rs.addRow({}); rs.addRow({ responsavel: `Gerado em ${new Date(geradoEm).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} · Auditor diário do Portal BMAX. O auditor corrige sozinho o que tem certeza; aqui só estão os casos de dúvida ou que ele não consegue resolver.` });
     if (apenasResponsavel) { aba("Minhas ações", dados, false); }
     else {
         aba("Todas as ações", dados, true);

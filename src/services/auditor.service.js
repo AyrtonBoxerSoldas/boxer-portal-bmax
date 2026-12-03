@@ -4,13 +4,16 @@ const { sendEmail } = require("./email.service");
 const { ESPERADOS, LIM_CREDITOS_24H, LIM_VALOR_24H } = require("./roboMonitor.service");
 const A = require("./auditorCards.service");
 const R = require("./auditorRelatorio.service");
+const Corr = require("./auditorCorrecoes.service");
 const C = require("../config/constants");
 const { logger } = require("../logger");
 
-// AUDITOR DIÁRIO (25/11/2026). Regra do André: o auditor SÓ AVISA, nunca corrige nada. As checagens apenas leem; a única coisa que ele
-// grava são as tabelas dele (bmax_auditoria_*). O e-mail vai só para EMAIL_AUDITOR e só quando há achado novo ou um achado antigo que
-// venceu o lembrete semanal. Um achado continua "aberto" até uma rodada não o encontrar mais; checagem que falhou ao rodar NUNCA marca
-// seus achados como resolvidos.
+// AUDITOR DIÁRIO (25/11/2026). REGRA ATUAL (André, 03/12/2026): o auditor CORRIGE sozinho o que tem CERTEZA (ver auditorCorrecoes.service.js: etiqueta
+// "RD: Indústria" e responsável nos dois campos, validando o PCI com o Motor PCI) e deixa comentário no card; só AVISA o que tem dúvida ou não
+// consegue resolver. Etiquetas: só acrescenta e só remove as que ele mesmo inseriu. (A regra antiga, "só avisa, nunca corrige", foi SUBSTITUÍDA.)
+// As checagens abaixo apenas leem; o que ele grava no Portal são as tabelas dele (bmax_auditoria_*). O e-mail vai só para EMAIL_AUDITOR e só quando há
+// achado novo ou um achado antigo que venceu o lembrete semanal. Um achado continua "aberto" até uma rodada não o encontrar mais; checagem que falhou
+// ao rodar NUNCA marca seus achados como resolvidos.
 
 const REAVISO_DIAS = 7;
 const DIAS_MUDANCA_ABERTA = 3;      // uma mudança de PCI/produto/classe fica "aberta" por 3 dias e some sozinha
@@ -616,6 +619,7 @@ const TEMAS = [
     ["venda_valor_zen", "14. Valor do card diferente da nota do ZEN (acima de 1%)"],
     ["venda_produto_zen", "15. Produto do card diferente da nota do ZEN"],
     ["venda_sem_cnpj_zen", "16. Venda sem CNPJ válido no card"],
+    ["correcao_duvida", "19. Dúvida do auditor: etiqueta ou responsável que ele não corrigiu"],
     ["cheque_usado_sem_baixa", "17. Cheque de cashback usado no ZEN sem baixa no Portal"],
     ["cheque_codigo_desconhecido", "18. Pedido do ZEN cita cheque que não existe no Portal"],
 ];
@@ -644,7 +648,17 @@ function blocoCobranca12a(achados) {
 
 // E-mail do auditor (30/11/2026): sai enquanto houver caso ABERTO. Destaca os NOVOS, mostra há quantos dias cada pendência está aberta e quem é o RESPONSÁVEL pela ação.
 // Casos resolvidos NÃO são reportados. A planilha anexa traz as mesmas ações separadas por responsável, com link do card no Pipefy.
-function montarEmail({ novos = [], pendentes = [], lembretes = [], abertosTotal = 0, atuais = [], linhas = [] }) {
+function blocoCorrecoes(corr) {
+    if (!corr) return "";
+    const lista = corr.modo === "ligado" ? corr.aplicadas : corr.simuladas;
+    if (!lista.length) return "";
+    const ate = 25;
+    const li = x => `<li style="margin:0 0 4px">${x.link ? `<a href="${esc(x.link)}">${esc(x.titulo)}</a>` : esc(x.titulo)}: ${esc(x.texto)}</li>`;
+    return `<h3 style="margin:22px 0 6px;color:#166534">${corr.modo === "ligado" ? `O auditor corrigiu sozinho (${lista.length})` : `SIMULAÇÃO: o que o auditor corrigiria sozinho (${lista.length}), nada foi gravado`}</h3>
+        <ul style="margin:0;padding-left:18px;font-size:13px">${lista.slice(0, ate).map(li).join("")}${lista.length > ate ? `<li style="list-style:none;margin-left:-18px;color:#555">... e mais ${lista.length - ate}.</li>` : ""}</ul>`;
+}
+
+function montarEmail({ novos = [], pendentes = [], lembretes = [], abertosTotal = 0, atuais = [], linhas = [], correcoes = null }) {
     const pend = pendentes.length ? pendentes : lembretes;   // "lembretes" = nome antigo, mantido por compatibilidade
     const porChave = new Map();
     for (const l of linhas) if (!porChave.has(l.chave)) porChave.set(l.chave, l);
@@ -679,8 +693,8 @@ function montarEmail({ novos = [], pendentes = [], lembretes = [], abertosTotal 
     const html = `<div style="font-family:Arial,sans-serif;max-width:720px;margin:0 auto;padding:20px">
         <h2 style="color:#1d327b;margin-bottom:4px">Auditor diário do BMAX</h2>
         <p style="margin-top:0;color:#555"><strong>${abertosTotal}</strong> caso(s) em aberto · <strong style="color:#b45309">${novos.length} novo(s)</strong> nesta rodada · ${antigas} aberto(s) há 7 dias ou mais. Só aparecem casos que ainda precisam de ação.</p>
-        ${bloco("Novos nesta rodada", novos.filter(a => !ehCobranca(a)), true)}${tabelaResp}${bloco("Pendentes de resolução", pend.filter(a => !ehCobranca(a)), false)}${atuais.some(ehCobranca) ? blocoCobranca12a(atuais.filter(ehCobranca)) : ""}
-        <p style="font-size:12px;color:#666;margin-top:24px">Aviso automático do Portal BMAX. O auditor só lê e avisa: nunca corrige nada; quem corrige é o responsável, direto no Pipefy. O que foi resolvido deixa de aparecer. Detalhes em Gestão &gt; Auditor diário.</p></div>`;
+        ${blocoCorrecoes(correcoes)}${bloco("Novos nesta rodada", novos.filter(a => !ehCobranca(a)), true)}${tabelaResp}${bloco("Pendentes de resolução", pend.filter(a => !ehCobranca(a)), false)}${atuais.some(ehCobranca) ? blocoCobranca12a(atuais.filter(ehCobranca)) : ""}
+        <p style="font-size:12px;color:#666;margin-top:24px">Aviso automático do Portal BMAX. O auditor corrige sozinho o que tem certeza (etiqueta &quot;RD: Indústria&quot; e responsável nos dois campos) e deixa um comentário no card; aqui só aparece o que ele tem dúvida ou não consegue resolver. O que foi resolvido deixa de aparecer. Detalhes em Gestão &gt; Auditor diário.</p></div>`;
     return { assunto, html };
 }
 
@@ -692,6 +706,24 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
     const ctx = criarContexto({ dryRun, rodada });
     const atuais = [], checagensOk = [], tempos = [];
     let erros = 0;
+
+    // Correções automáticas (etiqueta e responsável) ANTES das checagens. ?dry=1 sempre simula; AUDITOR_CORRECOES=ligado grava de verdade.
+    let correcoes = null;
+    try {
+        correcoes = await Corr.rodar({ modo: dryRun ? "simulacao" : Corr.modoAtual() });
+        checagensOk.push("correcao_duvida", "auditor_checagem_falhou:correcoes");
+        for (const x of correcoes.duvidas) {
+            atuais.push({ chave: `correcao_duvida:${x.tipo}:${x.card}`, grupo: "cards", checagem: "correcao_duvida", severidade: "media",
+                titulo: `"${x.titulo}": ${x.motivo}`, detalhe: { card: x.card, tipo: x.tipo, motivo: x.motivo }, link: x.link,
+                acao: x.tipo === "etiqueta" ? "Definir no Pipefy se o card é da Indústria e marcar a etiqueta." : "Definir quem é o responsável e preencher os dois campos (cabeçalho e formulário)." });
+        }
+        for (const e of correcoes.erros) ctx.avisos.push(`Correção do card ${e.card}: ${e.erro}`);
+    } catch (e) {
+        erros++;
+        logger.error({ message: "Auditor: correções automáticas falharam", error: e.message });
+        atuais.push({ chave: "auditor_checagem_falhou:correcoes", grupo: "cards", checagem: "auditor_checagem_falhou", severidade: "alta",
+            titulo: `As correções automáticas do auditor falharam ao rodar: ${e.message}`, detalhe: { checagem: "correcoes", erro: e.message }, acao: "Ver o log da Vercel. Enquanto isso o auditor não está corrigindo nada." });
+    }
 
     for (const c of CHECAGENS) {
         const c0 = Date.now();
@@ -715,7 +747,8 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
         .catch(e => { if (!dryRun) throw e; tabelasAusentes = true; return []; });   // simulação funciona antes de o DDL ser aplicado
     const r = reconciliar(atuais, abertos, checagensOk);
     // Política de envio (30/11/2026): de manhã sai o relatório completo sempre que houver caso aberto; à tarde (e em rodada manual) só se houver caso NOVO.
-    const devePublicar = atuais.length > 0 && (rodada === "manha" || r.novos.length > 0);
+    const temCorrecoes = !!(correcoes && (correcoes.aplicadas.length || correcoes.simuladas.length));
+    const devePublicar = (atuais.length > 0 || temCorrecoes) && (rodada === "manha" || r.novos.length > 0 || !!(correcoes && correcoes.aplicadas.length));
     // Responsável por ação: o do card no Pipefy (fica gravado no detalhe do achado, para a tela e a planilha sob demanda)
     let cardsPorId = new Map();
     try { cardsPorId = new Map((await ctx.cards()).map(c => [String(c.id), { responsavel: c.responsavel, nome: c.nome, revenda: c.revenda, representante: c.representante }])); } catch (e) { ctx.avisos.push("Responsável por card não resolvido (Pipefy indisponível): " + String(e.message).slice(0, 100)); }
@@ -724,7 +757,7 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
     const resumo = {
         ok: erros === 0, rodada, dryRun, duracaoMs: 0, checagens: tempos,
         total: atuais.length, novos: r.novos.length, persistentes: r.persistentes.length, resolvidos: r.resolvidos.length,
-        lembretes: r.lembretes.length, avisados: 0, emailEnviado: false, avisos: ctx.avisos,
+        lembretes: r.lembretes.length, avisados: 0, emailEnviado: false, avisos: ctx.avisos, correcoes,
     };
     if (dryRun) {
         resumo.duracaoMs = Date.now() - t0;
@@ -760,7 +793,7 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
             logger.error({ message: resumo.erroEmail });
         } else {
             const linhas = R.linhasDeAcao(atuais, { novos: new Set(r.novos.map(a => a.chave)), primeiraVez: new Map(abertos.map(a => [a.chave, a.primeira_vez])), temas: new Map(TEMAS), agora: new Date(), cardsPorId });
-            const { assunto, html } = montarEmail({ novos: r.novos, pendentes: r.persistentes, abertosTotal: atuais.length, atuais, linhas });
+            const { assunto, html } = montarEmail({ novos: r.novos, pendentes: r.persistentes, abertosTotal: atuais.length, atuais, linhas, correcoes });
             const anexos = [];
             try { anexos.push({ filename: `Auditor_BMAX_acoes_por_responsavel_${hojeBRT()}.xlsx`, content: await R.gerarPlanilha(linhas) }); } catch (e) { ctx.avisos.push("Planilha do auditor não gerada: " + String(e.message).slice(0, 100)); }
             const enviado = await sendEmail(destino, assunto, html, { anexos }).catch(() => false);
@@ -782,7 +815,7 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
     await sequelize.query(
         `INSERT INTO bmax_auditoria_execucoes (rodada, duracao_ms, total_achados, novos, resolvidos, avisados, email_enviado, resumo, erro)
          VALUES (:rodada, :ms, :total, :novos, :resolvidos, :avisados, :email, CAST(:resumo AS jsonb), :erro)`,
-        { replacements: { rodada, ms: resumo.duracaoMs, total: resumo.total, novos: resumo.novos, resolvidos: resumo.resolvidos, avisados: resumo.avisados, email: resumo.emailEnviado, resumo: JSON.stringify({ checagens: tempos, avisos: ctx.avisos }), erro: resumo.erroEmail || null }, type: QueryTypes.INSERT }
+        { replacements: { rodada, ms: resumo.duracaoMs, total: resumo.total, novos: resumo.novos, resolvidos: resumo.resolvidos, avisados: resumo.avisados, email: resumo.emailEnviado, resumo: JSON.stringify({ checagens: tempos, avisos: ctx.avisos, correcoes: correcoes ? { modo: correcoes.modo, aplicadas: correcoes.aplicadas.length, simuladas: correcoes.simuladas.length, duvidas: correcoes.duvidas.length, erros: correcoes.erros.length } : null }), erro: resumo.erroEmail || null }, type: QueryTypes.INSERT }
     );
     return resumo;
 }

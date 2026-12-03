@@ -76,7 +76,7 @@ describe("e-mail do auditor", () => {
         expect(html).not.toContain("<b>X</b>");
         expect(html).not.toContain("Resolvidos desde");
         expect(html).not.toMatch(/responsável: Billy<br>/);   // o sufixo do título não se repete
-        expect(html).toContain("nunca corrige nada");
+        expect(html).toContain("corrige sozinho o que tem certeza");
     });
 });
 

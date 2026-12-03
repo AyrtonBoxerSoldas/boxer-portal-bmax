@@ -1,0 +1,100 @@
+jest.mock("../database", () => ({ sequelize: { query: jest.fn() } }));
+
+const C = require("./auditorCorrecoes.service");
+const ANDRE = "andre.coelho@boxersoldas.com.br", CARLOS = "vendas.2@boxersoldas.com.br", MAX = "max.santos@boxersoldas.com.br";
+const card = (o = {}) => ({ id: "1", titulo: "Card", fase: "Lead", etiquetas: [], pci: "", header: [], form: [], ...o });
+
+describe("modo", () => {
+    test("padrão é simulação; só 'ligado' grava", () => {
+        expect(C.modoAtual({})).toBe("simulacao");
+        expect(C.modoAtual({ AUDITOR_CORRECOES: "ligado" })).toBe("ligado");
+        expect(C.modoAtual({ AUDITOR_CORRECOES: "qualquer" })).toBe("simulacao");
+    });
+});
+
+describe("planejarEtiqueta (só acrescenta, só em card aberto)", () => {
+    test('"Qualificado" e "Via IA" sem funil recebem RD: Indústria', () => {
+        expect(C.planejarEtiqueta(card({ etiquetas: ["Qualificado"] })).acao).toBe("adicionar");
+        expect(C.planejarEtiqueta(card({ etiquetas: ["Qualificado", "Via IA (WhatsApp)", "⚠ Incompleto"] })).acao).toBe("adicionar");
+        expect(C.planejarEtiqueta(card({ etiquetas: ["Meta Ads", "Qualificado"] })).acao).toBe("adicionar");
+    });
+    test("já tem Indústria ou outro funil: não mexe", () => {
+        expect(C.planejarEtiqueta(card({ etiquetas: ["RD: Indústria", "Qualificado"] })).acao).toBe("nada");
+        for (const f of ["RD: BMAX", "RD: SDR", "RD: Revenda"]) expect(C.planejarEtiqueta(card({ etiquetas: [f, "Qualificado"] })).acao).toBe("nada");
+    });
+    test("card vendido ou perdido nunca recebe a etiqueta (entraria na comissão)", () => {
+        expect(C.planejarEtiqueta(card({ fase: "Venda Efetiva", etiquetas: ["Qualificado"] })).acao).toBe("nada");
+        expect(C.planejarEtiqueta(card({ fase: "Perdidos | Sem Perfil", etiquetas: ["Qualificado"] })).acao).toBe("nada");
+    });
+    test("sem etiqueta: PCI da Indústria acrescenta; PCI de revenda ou vazio é dúvida", () => {
+        expect(C.planejarEtiqueta(card({ pci: "PCI 6" })).acao).toBe("adicionar");
+        expect(C.planejarEtiqueta(card({ pci: "PCI 12A" })).acao).toBe("adicionar");
+        expect(C.planejarEtiqueta(card({ pci: "PCI 14" })).acao).toBe("duvida");
+        expect(C.planejarEtiqueta(card({ pci: "" })).acao).toBe("duvida");
+    });
+    test("etiqueta de campanha sozinha: o auditor não decide", () => {
+        expect(C.planejarEtiqueta(card({ etiquetas: ["Meta Ads"] })).acao).toBe("nada");
+    });
+});
+
+describe("remoção só do que o auditor inseriu", () => {
+    test("remove a Indústria que ele pôs quando o card passou a ser BMAX", () => {
+        expect(C.deveRemoverEtiquetaInserida(card({ etiquetas: ["RD: Indústria", "RD: BMAX"] }), true)).toBe(true);
+    });
+    test("nunca remove etiqueta que já estava (não inserida por ele)", () => {
+        expect(C.deveRemoverEtiquetaInserida(card({ etiquetas: ["RD: Indústria", "RD: BMAX"] }), false)).toBe(false);
+    });
+    test("não remove se o card continua só da Indústria", () => {
+        expect(C.deveRemoverEtiquetaInserida(card({ etiquetas: ["RD: Indústria", "Qualificado"] }), true)).toBe(false);
+    });
+});
+
+describe("planejarPci (motor com confiança alta)", () => {
+    const analise = (codigo, confianca = "alta", origem = "boxer", estado = "definido") => ({ resultado: { estado, codigo, confianca }, origem: { origem } });
+    test("corrige PCI 1 a 11 e preenche vazio quando o motor tem confiança alta", () => {
+        expect(C.planejarPci({ pciCard: "PCI 4", analise: analise(6) })).toEqual({ de: "PCI 4", para: "PCI 6", codigo: 6 });
+        expect(C.planejarPci({ pciCard: "", analise: analise(6) }).para).toBe("PCI 6");
+    });
+    test("não mexe com confiança menor, dúvida, origem revenda ou PCI igual", () => {
+        expect(C.planejarPci({ pciCard: "PCI 4", analise: analise(6, "media") })).toBeNull();
+        expect(C.planejarPci({ pciCard: "PCI 4", analise: analise(6, "alta", "revenda") })).toBeNull();
+        expect(C.planejarPci({ pciCard: "PCI 4", analise: analise(null, "alta", "boxer", "duvida") })).toBeNull();
+        expect(C.planejarPci({ pciCard: "PCI 6", analise: analise(6) })).toBeNull();
+    });
+    test("nunca sobrescreve 12/12A/12B, 13 a 16 e X, nem grava PCI 12", () => {
+        for (const p of ["PCI 12", "PCI 12A", "PCI 12B", "PCI 13", "PCI 15", "PCI X"]) expect(C.planejarPci({ pciCard: p, analise: analise(6) })).toBeNull();
+        expect(C.planejarPci({ pciCard: "PCI 4", analise: analise(12) })).toBeNull();
+    });
+});
+
+describe("planejarResponsavel (os dois campos)", () => {
+    const esp = (email, nome, firme) => ({ email, nome, firme, motivo: "regra" });
+    test("PCI 12/12A (regra firme): grava André nos dois, mesmo com os campos iguais em outra pessoa", () => {
+        expect(C.planejarResponsavel({ header: [CARLOS], form: [CARLOS], esperado: esp(ANDRE, "André Coelho", true) })).toMatchObject({ acao: "definir", para: ANDRE });
+        expect(C.planejarResponsavel({ header: [ANDRE], form: [ANDRE], esperado: esp(ANDRE, "André Coelho", true) }).acao).toBe("nada");
+    });
+    test("PCI 1 a 11 (motor): campos incoerentes recebem o vendedor do município; campos iguais em outra pessoa viram dúvida", () => {
+        expect(C.planejarResponsavel({ header: [CARLOS], form: [], esperado: esp(MAX, "Max", false) })).toMatchObject({ acao: "definir", para: MAX });
+        expect(C.planejarResponsavel({ header: [], form: [], esperado: esp(MAX, "Max", false) })).toMatchObject({ acao: "definir", para: MAX });
+        expect(C.planejarResponsavel({ header: [CARLOS], form: [CARLOS], esperado: esp(MAX, "Max", false) }).acao).toBe("duvida");
+    });
+    test("sem regra do PCI: copia o campo preenchido para o vazio; divergência ou vazio nos dois é dúvida", () => {
+        expect(C.planejarResponsavel({ header: [CARLOS], form: [], esperado: null })).toMatchObject({ acao: "copiar", para: CARLOS });
+        expect(C.planejarResponsavel({ header: [], form: [MAX], esperado: null })).toMatchObject({ acao: "copiar", para: MAX });
+        expect(C.planejarResponsavel({ header: [CARLOS], form: [MAX], esperado: null }).acao).toBe("duvida");
+        expect(C.planejarResponsavel({ header: [], form: [], esperado: null }).acao).toBe("duvida");
+        expect(C.planejarResponsavel({ header: [ANDRE, CARLOS], form: [ANDRE], esperado: null }).acao).toBe("duvida");
+        expect(C.planejarResponsavel({ header: [], form: ["?fulano"], esperado: null }).acao).toBe("duvida");
+    });
+});
+
+describe("leitura do card", () => {
+    test("campo Responsável do formulário é lista JSON de nomes; casa com o membro pelo nome (sem espaço sobrando)", () => {
+        const m = C.indexarMembros([{ id: "308413442", name: "Carlos Alberto Fernandes ", email: "VENDAS.2@boxersoldas.com.br" }]);
+        const e = C.estadoDoCard({ id: "9", title: "T", current_phase: { name: "Lead" }, labels: [{ name: "Qualificado" }], assignees: [{ email: "vendas.2@boxersoldas.com.br" }],
+            fields: [{ field: { id: "respons_vel" }, value: '["Carlos Alberto Fernandes "]' }, { field: { id: "perfil_pci" }, value: "PCI 6" }] }, m);
+        expect(e).toMatchObject({ header: [CARLOS], form: [CARLOS], pci: "PCI 6", etiquetas: ["Qualificado"], fase: "Lead" });
+        expect(C.nomesDoCampoResponsavel("[]")).toEqual([]);
+        expect(C.nomesDoCampoResponsavel(null)).toEqual([]);
+    });
+});

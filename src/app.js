@@ -878,7 +878,7 @@ app.get("/api/cron/vigia-robos", async (req, res) => {
 });
 
 // Auditor diário (25/11/2026): confere dinheiro, cards, prazos, cadastro e robôs, e avisa o André por e-mail (EMAIL_AUDITOR) SÓ quando há
-// achado. Nunca corrige nada. ?dry=1 = simulação (não grava, não envia e-mail e não entra no monitor dos robôs); ?rodada=manha|tarde.
+// achado. Corrige sozinho só o que tem certeza (etiqueta RD: Indústria e responsável; AUDITOR_CORRECOES=ligado, padrão = simulação). ?dry=1 = simulação (não grava, não envia e-mail e não entra no monitor dos robôs); ?rodada=manha|tarde.
 app.get("/api/cron/auditor", async (req, res) => {
     const secret = req.headers["authorization"];
     const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||

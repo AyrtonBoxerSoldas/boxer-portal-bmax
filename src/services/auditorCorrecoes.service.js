@@ -58,7 +58,8 @@ function planejarEtiqueta(c) {
     if (et.some(e => ORIGEM_SDR_IA.includes(e))) return { acao: "adicionar", etiqueta: ETIQUETA_INDUSTRIA, motivo: 'lead do SDR-IA ("Qualificado"/"Via IA") é da Indústria e ficava fora do Portal' };
     const k = A.pciKey(c.pci);
     const pciIndustria = /^PCI([1-9]|1[0-2])[AB]?$/.test(k);
-    if (!et.length && pciIndustria) return { acao: "adicionar", etiqueta: ETIQUETA_INDUSTRIA, motivo: `card sem nenhuma etiqueta e com ${c.pci} (PCI de lead da Indústria)` };
+    // PCI da Indústria (1 a 12B) e nenhuma etiqueta de funil: o PCI manda, o card é da Indústria (etiquetas de campanha ou "12A – Revenda atende" não são funil)
+    if (pciIndustria) return { acao: "adicionar", etiqueta: ETIQUETA_INDUSTRIA, motivo: `${c.pci} é PCI de lead da Indústria e o card não tinha etiqueta de funil` };
     if (!et.length && !k) return { acao: "duvida", motivo: "card sem etiqueta e sem PCI: não dá para saber se é da Indústria" };
     if (!et.length) return { acao: "duvida", motivo: `card sem etiqueta com ${c.pci}: não dá para saber se é da Indústria` };
     return { acao: "nada" };                                                        // etiquetas de campanha etc.: o auditor não decide

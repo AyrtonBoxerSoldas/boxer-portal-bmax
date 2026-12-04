@@ -45,7 +45,7 @@ async function candidatos(sequelize, limite, modo) {
     return sequelize.query(`
         SELECT c.card, u.action AS ult_acao, u.status AS ult_status, u.metadata AS ult_meta FROM bmax_pipefy_cache_cards c
         LEFT JOIN LATERAL (SELECT a.action, a.status, a.metadata, a."createdAt" FROM "AuditLogs" a WHERE a.action LIKE 'agente_pci_%' AND a.entity_type = 'card' AND a.entity_id = c.card_id::text ORDER BY a."createdAt" DESC LIMIT 1) u ON true
-        WHERE c.pipe = 'CRM BOXER SOLDAS' AND c.card->'current_phase'->>'name' = 'Lead'
+        WHERE c.pipe = 'CRM BOXER SOLDAS' AND c.card->'current_phase'->>'name' IN ('Lead', 'Em contato')
           AND length(regexp_replace(COALESCE(NULLIF(btrim(jsonb_path_query_first(c.card, '$.fields[*] ? (@.field.id == "cnpj").value') #>> '{}', '[]" '), ''), ''), '\\D', '', 'g')) = 14
           AND (:modo <> 'simulacao' OR NOT EXISTS (SELECT 1 FROM "AuditLogs" s WHERE s.action = 'sim_agente_pci' AND s.entity_type = 'card' AND s.entity_id = c.card_id::text))
           AND (u.action IS NULL
@@ -76,7 +76,7 @@ async function idDoMembro(email, deps) {
 
 async function gravarPlano(plano, deps) {
     const vivo = (await deps.pipefyFetch(LER_VIVO, { id: plano.cardId })).card;
-    if (!vivo || !vivo.current_phase || vivo.current_phase.name !== "Lead") return { gravou: false, motivo: "card não está mais na fase Lead" };
+    if (!vivo || !vivo.current_phase || !A.FASES_AGENTE.includes(vivo.current_phase.name)) return { gravou: false, motivo: "card saiu das fases Lead/Em contato" };
     const feitos = [], falhas = [];
     // TRAVA DE ESCOPO: o agente só mexe nestes campos (CAMPOS_GRAVAVEIS), no responsável, na etiqueta ⚠ Incompleto e em comentário. Nada além disso, nunca muda de fase.
     const permitido = x => CAMPOS_GRAVAVEIS.has(x.campo) || (plano.acao === "blindado" && CAMPOS_BLINDADO.has(x.campo));

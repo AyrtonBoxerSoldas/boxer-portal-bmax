@@ -42,7 +42,7 @@ function cnpjValido(raw) {
 
 async function listarLeadsSemCnpj(sequelize, { agora = new Date() } = {}) {
     const { QueryTypes } = require("sequelize");
-    const rows = await sequelize.query("SELECT card_id::text AS id, card FROM bmax_pipefy_cache_cards WHERE pipe = 'CRM BOXER SOLDAS' AND card->'current_phase'->>'name' = 'Lead' ORDER BY (card->>'created_at') DESC", { type: QueryTypes.SELECT });
+    const rows = await sequelize.query("SELECT card_id::text AS id, card FROM bmax_pipefy_cache_cards WHERE pipe = 'CRM BOXER SOLDAS' AND card->'current_phase'->>'name' IN ('Lead', 'Em contato') ORDER BY (card->>'created_at') DESC", { type: QueryTypes.SELECT });
     const campo = (card, id) => { const x = (card.fields || []).find(y => y.field && y.field.id === id); return x && x.value != null ? String(x.value).replace(/^\[\s*"?|"?\s*\]$/g, "").replace(/\\"/g, '"').trim() : ""; };
     const out = [];
     for (const { id, card } of rows) {

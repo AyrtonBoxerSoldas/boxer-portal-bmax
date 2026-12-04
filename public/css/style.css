@@ -1164,6 +1164,8 @@ input::placeholder{color:#9aa1b0; font-weight:500}
 .pcix-bar{display:inline-flex;align-items:center;gap:6px;margin:0 0 10px;padding:7px 14px;border-radius:999px;background:#dff3fc;border:1px solid #7cc8ec;color:#0b5c80;font-size:13px;font-weight:600;cursor:pointer}
 .pcix-bar.active{background:#25bbee;border-color:#25bbee;color:#fff}
 .lead-pcix{background:#eaf7fd;border-color:#8fd3f0}
+/* PCI 12 aguardando a revenda escolher o caminho: borda vermelha mais grossa em todo o card (04/12/2026) */
+.lead.lead-pci12-pendente{border:3px solid #e30613;box-shadow:0 0 0 1px rgba(227,6,19,.18),0 2px 14px rgba(0,8,59,.07)}
 .lead-pcix-vencido{background:#fde8e8;border-color:#f3a3a3}
 .pcix-tag{display:inline-block;margin:-4px 0 8px;padding:3px 10px;border-radius:6px;background:#25bbee;color:#fff;font-size:11px;font-weight:700;letter-spacing:.3px}
 .lead-pcix-vencido .pcix-tag{background:#e05a5a}

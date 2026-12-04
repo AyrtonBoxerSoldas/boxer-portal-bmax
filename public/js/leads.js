@@ -330,8 +330,16 @@ const TAG_ORDEM = {
   "Lead": 4
 };
 
+// PCI 12 ainda sem caminho escolhido e PCI 12a em aberto: são os cards em que a revenda precisa agir (escolher o caminho / informar o que está fazendo).
+// Para a REVENDA eles vêm sempre no topo: primeiro os PCI 12 pendentes, depois os 12a em aberto (André, 04/12/2026).
+const TAGS_FINAIS_12 = ["Vendido", "Perdido", "Venda Efetivada", "Entrega Técnica"];
+function pci12Pendente(l) { return normalizePci(l.pci) === "PCI12" && !l.fechado && !TAGS_FINAIS_12.includes(l.tag); }
+function pci12aAberto(l) { return normalizePci(l.pci) === "PCI12A" && !l.fechado && !TAGS_FINAIS_12.includes(l.tag); }
+function prioridadeRevenda(l) { return pci12Pendente(l) ? 0 : pci12aAberto(l) ? 1 : 2; }
+
 function ordenarCards(data) {
   return [...data].sort((a, b) => {
+    if (session.role === "revenda") { const pa = prioridadeRevenda(a), pb = prioridadeRevenda(b); if (pa !== pb) return pa - pb; }
     const oa = TAG_ORDEM[a.tag] ?? 5;
     const ob = TAG_ORDEM[b.tag] ?? 5;
     if (oa !== ob) return oa - ob;
@@ -377,7 +385,7 @@ function renderGrid(data) {
   ordenarCards(data).forEach(l => {
     const el = document.createElement("div");
     const pcixCard = ehPciX(l);
-    el.className = "lead" + (pcixCard ? (l.pcix && l.pcix.vencido && !l.fechado ? " lead-pcix lead-pcix-vencido" : " lead-pcix") : "");
+    el.className = "lead" + (pcixCard ? (l.pcix && l.pcix.vencido && !l.fechado ? " lead-pcix lead-pcix-vencido" : " lead-pcix") : "") + (pci12Pendente(l) ? " lead-pci12-pendente" : "");
     el.dataset.leadJson = JSON.stringify(l);
     const cb = Number(l.cashback || 0);
     const cbClass = cb > 0 ? "cashback cashback-pos" : "cashback";

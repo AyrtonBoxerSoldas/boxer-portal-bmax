@@ -1,0 +1,26 @@
+# Disparo manual do auditor diario (04/12/2026), fora da agenda normal (06h/13h BRT),
+# pra verificar sem esperar o proximo ciclo se o roteamento de leads de revenda
+# (correcoes bd28099 + 8bdee40) esta de fato gravando em hub_leads_revenda e
+# corrigindo o responsavel nos cards do Pipefy. So workflow_dispatch (nunca agenda).
+# dry=1 (padrao) = so simula, nao grava nada nem no Pipefy nem no Supabase.
+name: Auditor manual (sob demanda)
+on:
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: '1 = so simula (nao grava nada); 0 = roda de verdade'
+        required: false
+        default: '1'
+jobs:
+  chamar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Chamar /api/cron/auditor
+        env:
+          CHAVE: ${{ secrets.CRON_TRIGGER_KEY }}
+          DRY: ${{ github.event.inputs.dry || '1' }}
+        run: |
+          if [ -z "$CHAVE" ]; then echo "CRON_TRIGGER_KEY nao configurado"; exit 1; fi
+          curl -fsS --max-time 290 \
+            -H "Authorization: Bearer $CHAVE" \
+            "https://bmax.boxersoldas.com.br/api/cron/auditor?rodada=manual&dry=${DRY}" | tee resultado.json

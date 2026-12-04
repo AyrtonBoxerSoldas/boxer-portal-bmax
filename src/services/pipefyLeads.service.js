@@ -945,6 +945,7 @@ async function createLeadPipefy(negociacao) {
 
             const nomeOwner = negociacao.responsavel || (negociacao.atendimento === "revenda" ? "Revenda" : null);
             let assigneeId = nomeOwner && RD_OWNERS[nomeOwner] ? await resolverAssigneeId(RD_OWNERS[nomeOwner]) : null;
+            if (!assigneeId && nomeOwner) assigneeId = await membroPipefyPorNome(nomeOwner).catch(() => null);   // nome da lista = membro real do pipe
             if (!assigneeId && process.env.EMAIL_FALLBACK) assigneeId = PIPEFY_MEMBROS[String(process.env.EMAIL_FALLBACK).trim().toLowerCase()] || PIPEFY_MEMBROS[process.env.EMAIL_FALLBACK] || null;
             if (assigneeId) {
                 assigneeIds = [String(assigneeId)];   // o campo Responsável do FORMULÁRIO é gravado depois da criação (um deles está arquivado e recusaria o card inteiro)
@@ -1627,9 +1628,31 @@ async function getOpcoesCampoCrmPipefy(rotulo) {
     return campo ? campo.options : [];
 }
 
+// Contas de sistema do pipe: não são pessoas e nunca devem aparecer como "Responsável" na Nova Negociação.
+const MEMBRO_DE_SISTEMA = /suporte|brainchat|^sac$|prospect|bot/i;
+const normNomeMembro = n => String(n || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+// Nomes que o formulário oferece como Responsável = membros reais do pipe (sem contas de sistema nem nome que é e-mail).
+async function getResponsaveisPipefy() {
+    const vistos = new Set();
+    return (await getMembrosCrmPipefy())
+        .map(m => String(m.nome).replace(/\s+/g, " ").trim())
+        .filter(n => n && !n.includes("@") && !MEMBRO_DE_SISTEMA.test(n))
+        .filter(n => { const k = normNomeMembro(n); if (vistos.has(k)) return false; vistos.add(k); return true; })
+        .sort((a, b) => a.localeCompare(b, "pt-BR"));
+}
+// Id do membro do Pipefy pelo nome (igual depois de tirar acento/espaço/maiúscula). Nunca chuta: sem correspondência exata, null.
+async function membroPipefyPorNome(nome) {
+    const k = normNomeMembro(nome);
+    if (!k) return null;
+    const m = (await getMembrosCrmPipefy()).find(x => normNomeMembro(x.nome) === k);
+    return m ? String(m.id) : null;
+}
+
 module.exports = {
     fetchAllDealsPipefy,
     getMembrosCrmPipefy,
+    getResponsaveisPipefy,
+    membroPipefyPorNome,
     getOpcoesCampoCrmPipefy,
     createLeadPipefy,
     updateLeadPipefy,

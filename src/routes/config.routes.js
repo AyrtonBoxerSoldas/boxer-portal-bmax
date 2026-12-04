@@ -63,6 +63,12 @@ function invalidateConfigCache() {
 // não usuários reais (ver RD_OWNERS/resolverResponsavelId).
 async function fetchResponsaveis() {
     try {
+        if ((process.env.CRM_PROVIDER || "pipefy") === "pipefy") {
+            // lista = membros reais do pipe (mesma fonte que resolve o responsável no card): nada que caia em silêncio no responsável de reserva
+            const nomes = await require("../services/pipefyLeads.service").getResponsaveisPipefy();
+            if (nomes.length) return [...nomes, "Revenda", "Representante"];
+            return RESPONSAVEIS;
+        }
         const usuarios = await getRdUsuariosAtivos();
         return [...usuarios.map(u => u.nome), "Revenda", "Representante"];
     } catch {

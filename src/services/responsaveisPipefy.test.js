@@ -21,3 +21,12 @@ describe("responsáveis do Portal vêm dos membros do Pipefy", () => {
         expect(await L.membroPipefyPorNome("")).toBeNull();
     });
 });
+
+describe("Representante 'Sem representante' no Pipefy", () => {
+    test("N/D e 'Sem Representante' viram a opção real do Pipefy; nome de representante passa igual", () => {
+        expect(L.representanteParaPipefy("N/D")).toBe("Sem representante");
+        expect(L.representanteParaPipefy("Sem Representante")).toBe("Sem representante");
+        expect(L.representanteParaPipefy("")).toBe("Sem representante");
+        expect(L.representanteParaPipefy("Victor VLM")).toBe("Victor VLM");
+    });
+});

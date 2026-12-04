@@ -899,7 +899,7 @@ async function createLeadPipefy(negociacao) {
     if (configPipe.campos["CNPJ"]) camposCard.push({ field_id: configPipe.campos["CNPJ"], field_value: negociacao.cnpj || "" });
     if (configPipe.campos["Cidade"]) camposCard.push({ field_id: configPipe.campos["Cidade"], field_value: negociacao.cidade || "" });
     if (configPipe.campos["Revenda/Loja"]) camposCard.push({ field_id: configPipe.campos["Revenda/Loja"], field_value: revendaParaPipefy(nomePipe, negociacao.revenda || "") });
-    if (configPipe.campos["Representante"]) camposCard.push({ field_id: configPipe.campos["Representante"], field_value: negociacao.representante || "" });
+    if (configPipe.campos["Representante"]) camposCard.push({ field_id: configPipe.campos["Representante"], field_value: representanteParaPipefy(negociacao.representante) });
     if (configPipe.campos["Máquina de interesse"]) camposCard.push({ field_id: configPipe.campos["Máquina de interesse"], field_value: negociacao.maquinainteresse || "" });
     camposCard.push({ field_id: campoPci, field_value: pciParaPipefy(nomePipe, pciValor) });
 
@@ -1527,7 +1527,7 @@ async function reatribuirRepresentanteDaRevendaNoPipefy(revendaNome, novoRep, op
     const repNoRd = novoRep ? (usernameToRd[novoRep] || novoRep) : novoRep;
     return varrerEAtualizarCampoNoPipefy(
         ["BMAX", "REVENDA - INTERNO"],
-        { campoBusca: "Revenda/Loja", valorBusca: revendaNome, campoGrava: "Representante", valorGrava: repNoRd || "N/D" },
+        { campoBusca: "Revenda/Loja", valorBusca: revendaNome, campoGrava: "Representante", valorGrava: repNoRd || "Sem representante" },
         opts
     );
 }
@@ -1610,6 +1610,12 @@ async function syncRevendasToPipefy(revendaNomes) {
     );
 }
 
+// O formulário do Portal manda "N/D" para "Sem Representante"; no Pipefy a opção existente é "Sem representante" ("N/D" não existe e o card era recusado).
+function representanteParaPipefy(v) {
+    const t = String(v == null ? "" : v).trim();
+    return !t || /^n\/?d$/i.test(t) || /^sem representante$/i.test(t) ? "Sem representante" : t;
+}
+
 // Leituras que o Portal fazia no RD (lista de responsáveis, opções de Revenda/Representante) — agora do CRM BOXER SOLDAS (04/12/2026).
 let _cacheCrm = { membros: null, ts: 0 };
 const TTL_CRM = 60 * 60 * 1000;
@@ -1651,6 +1657,7 @@ async function membroPipefyPorNome(nome) {
 module.exports = {
     fetchAllDealsPipefy,
     getMembrosCrmPipefy,
+    representanteParaPipefy,
     getResponsaveisPipefy,
     membroPipefyPorNome,
     getOpcoesCampoCrmPipefy,

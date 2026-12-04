@@ -517,6 +517,13 @@ Código: `src/services/auditorCorrecoes.service.js` (roda no início de cada rod
 - **Cards vendidos (Venda Efetiva / Entrega técnica), só vendas a partir de 03/12/2026** (`MARCO_VENDIDOS`; data = Data de fechamento ou, sem ela, primeira entrada na fase vendida via `phases_history`): obrigatórios PCI, CNPJ, Valor total e, havendo revenda no caminho (PCI 13–16, Portal diz que veio de revenda, ou um dos dois preenchidos), Revenda/Loja e Representante. O auditor **corrige o que tem certeza**, relendo o card ao vivo antes de gravar, registrando em `bmax_auditoria_correcoes` e comentando no card: PCI pelo Motor com confiança alta, CNPJ se houver UM único CNPJ válido nas notas/comentários, Valor total se Produtos tem uma única linha 1x. O que sobra (revenda, representante etc.) vira alerta `vendido_incompleto` no e-mail diário; o que ele gravou aparece em Correções. Até 15 vendidos por rodada. **O legado migrado do RD (607 incompletos em 03/12) não é tocado e não gera alerta.**
 - Cards Perdidos: nenhuma varredura nem aviso.
 
+## PCI 12 em destaque e Agente PCI em Em contato (04/12/2026)
+- **Tela (leads.js v39, style.css v25):** card PCI 12 ainda sem caminho escolhido ganha a classe `lead-pci12-pendente` (borda vermelha de 3 px). Para o login de revenda, `ordenarCards` põe primeiro os PCI 12 pendentes, depois os PCI 12a em aberto, depois o resto (etapa/data como antes). Card vendido/perdido não sobe.
+- **Agente PCI:** fases Lead e Em contato (`FASES_AGENTE` em `motorPciAgente.service.js`; candidatos, releitura ao vivo e lista de "sem CNPJ" do resumo seguem as duas fases).
+- **Lição do caso RWKA:** card criado direto no Pipefy sem a etiqueta `RD: Indústria` não existe para o Portal (painel, revenda, robô de 48 h). Etiquetas aceitas são configuráveis em `PORTAL_ETIQUETAS_VENDA_INDUSTRIA`. **SUPERADO em 05/12/2026:** a regra de entrada mudou (ver a seção de 05/12 abaixo).
+- **Motor:** Consulta de Lead identifica o Pipefy como fonte (Cloudflare Pages, Action `deploy_on_push.yml`).
+- Registro: `Documentação/Registro_Mudancas_Portal_BMax_04-12-2026.md`.
+
 ## Quem entra no Portal, vendas retidas e campos obrigatórios (05/12/2026)
 
 Regras definidas pelo André em 05/12/2026 (substituem a "regra final de 25/11"):

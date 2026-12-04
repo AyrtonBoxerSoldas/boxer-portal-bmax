@@ -47,3 +47,6 @@ Todas as gravações de campo (282) voltaram "Acesso negado": o `PIPEFY_TOKEN` d
 
 **Why:** o André quer o agente agindo direto, com limite diário, resumo claro e possibilidade de corrigir (por ele ou por mim), sem mexer fora dos campos definidos e respeitando a blindagem da revenda.
 **How to apply:** antes de mudar o agente, ler este arquivo e `project_bmax_regra_responsavel_do_card.md`. Campos permitidos = `CAMPOS_GRAVAVEIS` (+ `CAMPOS_BLINDADO` só no blindado) em `motorPciRunner.service.js` + teste de escopo; nunca ampliar escopo sem pedido do André. Conferir o resumo das 06h antes de aumentar o limite. Push e deploy só com confirmação.
+
+## 04/12/2026
+- O agente atua nas fases **Lead e Em contato** (`FASES_AGENTE`; o desfazer de um blindado devolve à fase de origem). Acrescenta a etiqueta `RD: Indústria` (318205346) nos leads Boxer que classifica, **sem remover nenhuma outra**. Em produção desde o deploy 359b829.

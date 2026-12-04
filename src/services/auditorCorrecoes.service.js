@@ -409,7 +409,11 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             const ehAndre = consistente && c.header[0] === EMAIL_ANDRE;
             // campos iguais e coerentes: nada a fazer (PCI 12/12A com outra pessoa é a única exceção: regra firme do projeto)
             const pciErrado = r => !!A.pciIncompativelComProduto({ pci: estadoDoCard(r, membros).pci, segmento: estadoDoCard(r, membros).segmento, maquina: campoDoCard(r, "m_quina_de_interesse") });   // PCI de outro produto: o Motor revalida
-            let precisaResp = pciErrado(raw) || pciViaMotor || (revendaNova ? !(consistente && c.header[0] === EMAIL_CRISTINA) : !(consistente && !(ehPci12 && !ehAndre)));
+            // revendaNova sempre reavalia (nunca "ja esta consistente, pode pular"): o card pode
+            // estar consistentemente com a pessoa ERRADA (ex.: Cristina travada de uma rodada
+            // antiga, quando devia ser o representante externo do mapa IBGE) -- so quem decide
+            // se esta certo e planejarResponsavel comparando com v.esperado, nao esse atalho.
+            let precisaResp = pciErrado(raw) || pciViaMotor || (revendaNova ? true : !(consistente && !(ehPci12 && !ehAndre)));
             // card de revenda criado pelo Portal antes da correção dos campos: falta Segmento e/ou Estado
             // card que nasceu de uma Nova Negociação do Portal (últimos 60 dias) também deve estar completo, qualquer que seja o PCI
             const _neg = d.papeis.get(String(campoDoCard(raw, "cnpj")).replace(/\D/g, ""));
@@ -421,7 +425,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
                 const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { id title created_at current_phase { name } labels { id name } assignees { id name email } fields { name value field { id } } } }`, { id: c.id })).card;
                 if (vivo) {
                     raw = vivo; c = estadoDoCard(vivo, membros);
-                    precisaResp = pciErrado(vivo) || pciViaMotor || (revendaNova ? !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0] && c.header[0] === EMAIL_CRISTINA) : !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0] && !(/^PCI12A?$/.test(A.pciKey(c.pci)) && c.header[0] !== EMAIL_ANDRE)));
+                    precisaResp = pciErrado(vivo) || pciViaMotor || (revendaNova ? true : !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0] && !(/^PCI12A?$/.test(A.pciKey(c.pci)) && c.header[0] !== EMAIL_ANDRE)));
                     if (pciViaMotor && A.pciKey(c.pci)) pciViaMotor = false, precisaResp = revendaNova ? precisaResp : !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0]);
                     precisaCampos = (ehDeRevenda && (!c.segmento || !c.estado)) || !c.cep;
                 }

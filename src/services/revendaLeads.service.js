@@ -104,7 +104,10 @@ async function rotearLeadRevenda(cardRaw, estadoCard, deps) {
     }
 
     if (mapeado.tipo === "cris") {
-        upsertLead({ cardId: cardRaw.id, titulo: cardRaw.title, cidade: estadoCard.cidade, estado: estadoCard.estado, ibge: geo && geo.ibge, comercial, cnpj, modeloLoja }).catch(() => {});
+        // await: sem isso o upsert roda fire-and-forget e a Vercel pode congelar a função
+        // antes da gravação terminar (encontrado em 04/12 — 4 dos 6 leads citados pelo André
+        // tinham o responsável certo no Pipefy mas nunca ganharam linha em hub_leads_revenda).
+        await upsertLead({ cardId: cardRaw.id, titulo: cardRaw.title, cidade: estadoCard.cidade, estado: estadoCard.estado, ibge: geo && geo.ibge, comercial, cnpj, modeloLoja }).catch(() => {});
         return {
             pciPlano: null,
             esperado: { email: EMAIL_CRISTINA, nome: "Cristina A. Lima Perez", firme: true, motivo: `lead de revenda em região Boxer Interno (${estadoCard.cidade || comercial}): a Cristina atende` },
@@ -113,7 +116,7 @@ async function rotearLeadRevenda(cardRaw, estadoCard, deps) {
 
     // Representante externo: André fica como responsável no Pipefy (pode acompanhar),
     // representante entra no campo "representante" do card e vê o lead no Hub.
-    upsertLead({ cardId: cardRaw.id, titulo: cardRaw.title, cidade: estadoCard.cidade, estado: estadoCard.estado, ibge: geo && geo.ibge, comercial, erpRepresentante: mapeado.erp, cnpj, modeloLoja }).catch(() => {});
+    await upsertLead({ cardId: cardRaw.id, titulo: cardRaw.title, cidade: estadoCard.cidade, estado: estadoCard.estado, ibge: geo && geo.ibge, comercial, erpRepresentante: mapeado.erp, cnpj, modeloLoja }).catch(() => {});
 
     return {
         pciPlano: null,

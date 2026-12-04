@@ -31,7 +31,8 @@ const vendaOuPerdidoStages = new Set([RD_STAGE_VENDIDO, RD_STAGE_VENDA_EFETIVADA
 // (CRM_PROVIDER ausente = "rd"). As funções já preparadas (fetchAllDealsFromRD,
 // createLead, updateLead, getLeadByCnpj, createTask/createNote/updateTask/
 // getLeadNotes, getDealById) despacham pro Pipefy quando a flag está ligada.
-const CRM_PROVIDER = process.env.CRM_PROVIDER || "rd";
+// Padrão agora é Pipefy (04/12/2026): só volta ao RD se alguém setar CRM_PROVIDER=rd de propósito.
+const CRM_PROVIDER = process.env.CRM_PROVIDER || "pipefy";
 
 // Toda função de ESCRITA no RD ainda não migrada passa por aqui — regra
 // não-negociável da migração (bmax_pipefy_correcoes.md, "Regras para a
@@ -420,6 +421,7 @@ let _rdUsersCache = { data: null, ts: 0 };
 const RD_USERS_CACHE_TTL = 60 * 60 * 1000;
 
 async function getRdUsuariosAtivos() {
+    if (CRM_PROVIDER === "pipefy") return (await require("./pipefyLeads.service").getMembrosCrmPipefy()).map(m => ({ nome: m.nome, id: m.id }));
     if (_rdUsersCache.data && Date.now() - _rdUsersCache.ts < RD_USERS_CACHE_TTL) return _rdUsersCache.data;
     const json = await rdFetch("/users");
     const usuarios = (json.users || [])
@@ -839,6 +841,7 @@ async function getRDCustomFieldById(fieldId) {
 // Revenda.name (Postgres): nunca copiar um nome pro login sem confirmar
 // que ele bate exato com uma opção que já existe de verdade no RD.
 async function getOpcoesRevendaRD() {
+    if (CRM_PROVIDER === "pipefy") return require("./pipefyLeads.service").getOpcoesCampoCrmPipefy("revenda/loja");
     const fieldId = await getRDCustomFieldId("REVENDA/LOJA");
     if (!fieldId) return [];
     const campo = await getRDCustomFieldById(fieldId);
@@ -846,6 +849,7 @@ async function getOpcoesRevendaRD() {
 }
 
 async function getOpcoesRepresentanteRD() {
+    if (CRM_PROVIDER === "pipefy") return require("./pipefyLeads.service").getOpcoesCampoCrmPipefy("representante");
     const fieldId = await getRDCustomFieldId("REPRESENTANTE");
     if (!fieldId) return [];
     const campo = await getRDCustomFieldById(fieldId);

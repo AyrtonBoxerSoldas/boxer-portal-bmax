@@ -1600,15 +1600,17 @@ async function syncRevendasToPipefy(revendaNomes) {
 // Leituras que o Portal fazia no RD (lista de responsáveis, opções de Revenda/Representante) — agora do CRM BOXER SOLDAS (04/12/2026).
 let _cacheCrm = { membros: null, ts: 0 };
 const TTL_CRM = 60 * 60 * 1000;
+// id do pipe CRM BOXER SOLDAS: usa o mapa e, se ele não vier (ambiente sem PIPEFY_MAPA_JSON), o id fixo conhecido.
+const idPipeCrm = () => String(configDoPipe("CRM BOXER SOLDAS").id || "307242360");
 async function getMembrosCrmPipefy() {
     if (_cacheCrm.membros && Date.now() - _cacheCrm.ts < TTL_CRM) return _cacheCrm.membros;
-    const r = await pipefyFetch(`query($id: ID!) { pipe(id: $id) { members { user { id name email } } } }`, { id: configDoPipe("CRM BOXER SOLDAS").id });
+    const r = await pipefyFetch(`query($id: ID!) { pipe(id: $id) { members { user { id name email } } } }`, { id: idPipeCrm() });
     const membros = ((r.pipe && r.pipe.members) || []).map(m => m.user).filter(u => u && u.name).map(u => ({ nome: u.name, id: u.id, email: u.email }));
     _cacheCrm = { membros, ts: Date.now() };
     return membros;
 }
 async function getOpcoesCampoCrmPipefy(rotulo) {
-    const campos = await getStartFormFields(configDoPipe("CRM BOXER SOLDAS").id);
+    const campos = await getStartFormFields(idPipeCrm());
     const campo = campos.find(c => String(c.label || "").trim().toLowerCase() === rotulo && Array.isArray(c.options));
     return campo ? campo.options : [];
 }

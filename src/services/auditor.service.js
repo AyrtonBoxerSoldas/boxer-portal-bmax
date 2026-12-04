@@ -5,6 +5,7 @@ const { ESPERADOS, LIM_CREDITOS_24H, LIM_VALOR_24H } = require("./roboMonitor.se
 const A = require("./auditorCards.service");
 const R = require("./auditorRelatorio.service");
 const Corr = require("./auditorCorrecoes.service");
+const AgenteZen = require("./agenteZen.service");
 const C = require("../config/constants");
 const { logger } = require("../logger");
 
@@ -728,6 +729,21 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
             titulo: `As correções automáticas do auditor falharam ao rodar: ${e.message}`, detalhe: { checagem: "correcoes", erro: e.message }, acao: "Ver o log da Vercel. Enquanto isso o auditor não está corrigindo nada." });
     }
 
+    // Fase 3 do projeto "leads de revenda" (Agente ZEN): cruza CNPJ/NF do ZEN com os
+    // leads confirmados pelo representante e cobra quem está parado. Roda por fora
+    // do cache de cards do Pipefy — não compete com o orçamento de Corr.rodar().
+    let agenteZen = null;
+    try {
+        agenteZen = await AgenteZen.rodar({ dryRun });
+        for (const p of agenteZen.parados) atuais.push(p);
+        for (const e of agenteZen.erros) ctx.avisos.push(`Agente ZEN (lead ${e.lead || "?"}): ${e.erro}`);
+    } catch (e) {
+        erros++;
+        logger.error({ message: "Auditor: agente ZEN (leads de revenda) falhou", error: e.message });
+        atuais.push({ chave: "auditor_checagem_falhou:agente_zen", grupo: "cards", checagem: "auditor_checagem_falhou", severidade: "alta",
+            titulo: `O agente ZEN (leads de revenda) falhou ao rodar: ${e.message}`, detalhe: { checagem: "agente_zen", erro: e.message }, acao: "Ver o log da Vercel. Enquanto isso cadastro/venda de leads de revenda não está sendo detectado." });
+    }
+
     for (const c of CHECAGENS) {
         const c0 = Date.now();
         try {
@@ -760,7 +776,7 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
     const resumo = {
         ok: erros === 0, rodada, dryRun, duracaoMs: 0, checagens: tempos,
         total: atuais.length, novos: r.novos.length, persistentes: r.persistentes.length, resolvidos: r.resolvidos.length,
-        lembretes: r.lembretes.length, avisados: 0, emailEnviado: false, avisos: ctx.avisos, correcoes,
+        lembretes: r.lembretes.length, avisados: 0, emailEnviado: false, avisos: ctx.avisos, correcoes, agenteZen,
     };
     if (dryRun) {
         resumo.duracaoMs = Date.now() - t0;
@@ -818,7 +834,7 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
     await sequelize.query(
         `INSERT INTO bmax_auditoria_execucoes (rodada, duracao_ms, total_achados, novos, resolvidos, avisados, email_enviado, resumo, erro)
          VALUES (:rodada, :ms, :total, :novos, :resolvidos, :avisados, :email, CAST(:resumo AS jsonb), :erro)`,
-        { replacements: { rodada, ms: resumo.duracaoMs, total: resumo.total, novos: resumo.novos, resolvidos: resumo.resolvidos, avisados: resumo.avisados, email: resumo.emailEnviado, resumo: JSON.stringify({ checagens: tempos, avisos: ctx.avisos, correcoes: correcoes ? { modo: correcoes.modo, aplicadas: correcoes.aplicadas.length, simuladas: correcoes.simuladas.length, duvidas: correcoes.duvidas.length, erros: correcoes.erros.length } : null }), erro: resumo.erroEmail || null }, type: QueryTypes.INSERT }
+        { replacements: { rodada, ms: resumo.duracaoMs, total: resumo.total, novos: resumo.novos, resolvidos: resumo.resolvidos, avisados: resumo.avisados, email: resumo.emailEnviado, resumo: JSON.stringify({ checagens: tempos, avisos: ctx.avisos, correcoes: correcoes ? { modo: correcoes.modo, aplicadas: correcoes.aplicadas.length, simuladas: correcoes.simuladas.length, duvidas: correcoes.duvidas.length, erros: correcoes.erros.length } : null, agenteZen: agenteZen ? { cadastrados: agenteZen.cadastrados.length, vendidos: agenteZen.vendidos.length, cobrados3: agenteZen.cobrados3.length, cobrados7: agenteZen.cobrados7.length, parados: agenteZen.parados.length, erros: agenteZen.erros.length } : null }), erro: resumo.erroEmail || null }, type: QueryTypes.INSERT }
     );
     return resumo;
 }

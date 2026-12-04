@@ -130,7 +130,7 @@ app.get("/api/motor/consulta-lead", async (req, res) => {
         const { buscarLead } = require("./services/rd.leads.service");
         const resultado = await buscarLead(req.query.q);
         // o Motor mostra de onde veio a consulta (Pipefy, não o RD): CNPJ é sempre ao vivo; nome/e-mail/telefone vêm do índice atualizado até 3x/dia
-        const doPipefy = (process.env.CRM_PROVIDER || "rd") === "pipefy";
+        const doPipefy = (process.env.CRM_PROVIDER || "pipefy") === "pipefy";
         res.json({ ...resultado, fonte: { sistema: doPipefy ? "Pipefy (CRM BOXER SOLDAS)" : "RD Station CRM", tipo: resultado.tipoDetectado === "cnpj" ? "ao_vivo" : "indice" } });
     } catch (err) {
         logger.error({ message: "Erro na consulta de lead", error: err.message, stack: err.stack });

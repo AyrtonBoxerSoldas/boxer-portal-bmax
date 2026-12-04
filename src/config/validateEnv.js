@@ -1,7 +1,6 @@
 const { logger } = require("../logger");
 
 const REQUIRED = [
-    "RD_CRM_TOKEN",
     "JWT_SECRET",
     "SUPABASE_ANON_KEY_SISTEMAS"
 ];
@@ -17,11 +16,10 @@ function validateEnv() {
         if (!process.env[key]) missing.push(key);
     });
 
-    // CRM_PROVIDER=pipefy liga o lado Pipefy (ainda desativado por padrão —
-    // ver guia_bmax_pipefy.md e rd.leads.service.js). RD_CRM_TOKEN continua
-    // exigido sempre: mesmo com a flag ligada, boa parte do arquivo
-    // (sync de picklist, Consulta de Lead, etc.) sempre chama o RD.
-    if (process.env.CRM_PROVIDER === "pipefy") {
+    // Pipefy é o CRM padrão (04/12/2026). RD_CRM_TOKEN só é exigido se alguém
+    // setar CRM_PROVIDER=rd de propósito (rollback).
+    if (process.env.CRM_PROVIDER === "rd" && !process.env.RD_CRM_TOKEN) missing.push("RD_CRM_TOKEN");
+    if ((process.env.CRM_PROVIDER || "pipefy") === "pipefy") {
         if (!process.env.PIPEFY_TOKEN) {
             missing.push("PIPEFY_TOKEN");
         }

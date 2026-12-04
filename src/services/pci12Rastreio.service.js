@@ -32,7 +32,7 @@ const somaDias = (d, n) => new Date(new Date(d).getTime() + n * 86400000);
 
 function padrao() {
     const P = require("./pipefy.service");
-    return { pipefyFetch: P.pipefyFetch, updateCardField: P.updateCardField, createComment: P.createComment, resolverCardId: require("./pipefyLeads.service").resolverCardId, modo: process.env.CRM_PROVIDER || "rd" };
+    return { pipefyFetch: P.pipefyFetch, updateCardField: P.updateCardField, createComment: P.createComment, resolverCardId: require("./pipefyLeads.service").resolverCardId, modo: process.env.CRM_PROVIDER || "pipefy" };
 }
 
 // Soma a etiqueta às que o card já tem (nunca remove nenhuma)

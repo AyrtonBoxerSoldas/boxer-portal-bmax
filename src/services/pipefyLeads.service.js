@@ -45,6 +45,7 @@ const {
     getTableRecord,
     getStartFormFields,
     moveCardToPhase,
+    pipefyFetch,
     updateCardAssignees,
     updateCardField,
     updateCardFieldsEmLote,
@@ -1608,8 +1609,26 @@ async function syncRevendasToPipefy(revendaNomes) {
     );
 }
 
+// Leituras que o Portal fazia no RD (lista de responsáveis, opções de Revenda/Representante) — agora do CRM BOXER SOLDAS (04/12/2026).
+let _cacheCrm = { membros: null, ts: 0 };
+const TTL_CRM = 60 * 60 * 1000;
+async function getMembrosCrmPipefy() {
+    if (_cacheCrm.membros && Date.now() - _cacheCrm.ts < TTL_CRM) return _cacheCrm.membros;
+    const r = await pipefyFetch(`query($id: ID!) { pipe(id: $id) { members { user { id name email } } } }`, { id: configDoPipe("CRM BOXER SOLDAS").id });
+    const membros = ((r.pipe && r.pipe.members) || []).map(m => m.user).filter(u => u && u.name).map(u => ({ nome: u.name, id: u.id, email: u.email }));
+    _cacheCrm = { membros, ts: Date.now() };
+    return membros;
+}
+async function getOpcoesCampoCrmPipefy(rotulo) {
+    const campos = await getStartFormFields(configDoPipe("CRM BOXER SOLDAS").id);
+    const campo = campos.find(c => String(c.label || "").trim().toLowerCase() === rotulo && Array.isArray(c.options));
+    return campo ? campo.options : [];
+}
+
 module.exports = {
     fetchAllDealsPipefy,
+    getMembrosCrmPipefy,
+    getOpcoesCampoCrmPipefy,
     createLeadPipefy,
     updateLeadPipefy,
     getLeadByCnpjPipefy,

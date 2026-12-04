@@ -353,7 +353,19 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
         let c = estadoDoCard(raw, membros);
         if (!FASES_ABERTAS.has(c.fase) && !(inseridas.has(c.id) && deveRemoverEtiquetaInserida(c, true))) continue;
         res.examinados++;
-        if (n >= LIMITE_POR_RODADA) break;
+        if (n >= LIMITE_POR_RODADA) {
+            // orçamento de ações no Pipefy (etiqueta/responsável/campo) esgotado nesta rodada —
+            // mas a gravação em hub_leads_revenda é só Supabase, não consome essa cota. Sem isso,
+            // um lead de revenda que caia depois da 40ª ação fica órfão PRA SEMPRE: a ordem dos
+            // cards vem de um SELECT estável no cache, então ele nunca seria alcançado em rodada
+            // nenhuma (achado em 04/12 com José Maria Nobre, Casa dos Parafusos e Oliveira Epis —
+            // os 3 nunca apareceram nem em aplicadas/simuladas nem em dúvidas, em rodada alguma).
+            if (c.interesse === "Revenda") {
+                try { await require("./revendaLeads.service").rotearLeadRevenda(raw, c, d); }
+                catch (e) { res.erros.push({ card: c.id, erro: "upsert hub_leads_revenda (orçamento do Pipefy esgotado): " + String(e.message || e).slice(0, 160) }); }
+            }
+            continue;
+        }
         try {
             const comentarios = [];
             // 1) etiqueta: remover só a que o auditor pôs, se o card virou de outro funil

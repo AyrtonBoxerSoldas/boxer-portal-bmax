@@ -246,6 +246,18 @@ async function validarComMotor(cardRaw, estado, d) {
 const ehFaseVendida = nome => /^(venda efetiva|entrega tecnica)$/.test(semAcento(nome));
 // MARCO (André, 03/12/2026): só as vendas fechadas a partir de hoje são conferidas/corrigidas. O legado migrado do RD não é tocado nem gera alerta.
 const MARCO_VENDIDOS = new Date("2026-12-03T00:00:00-03:00");
+// JANELA DO PORTAL (André, 05/12/2026): o auditor enxerga os mesmos cards que o Portal. Entra card CRIADO desde 01/05/2026 ("Data de criação (RD)"; sem ela, a
+// data do Pipefy) ou VENDIDO com fechamento desde 01/09/2026 (card antigo, ciclo longo). Venda fechada a partir do MARCO é corrigida com certeza; venda
+// anterior ao MARCO só é conferida e PROPOSTA (mexer nela muda comissão já lançada: aprovação do André).
+const JANELA_CRIACAO = "2026-05-01";
+const JANELA_VENDAS_ANTIGAS = "2026-09-01";
+const isoDoCampo = v => { const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(String(v || "")) || /(\d{4})-(\d{2})-(\d{2})/.exec(String(v || "")); return m ? (m[1].length === 4 ? `${m[1]}-${m[2]}-${m[3]}` : `${m[3]}-${m[2]}-${m[1]}`) : null; };
+function dentroDaJanelaPortal(raw) {
+    const criacao = isoDoCampo(campoDoCard(raw, "data_de_cria_o_rd")) || String(raw.created_at || "").slice(0, 10);
+    if (criacao && criacao >= JANELA_CRIACAO) return true;
+    const fechamento = isoDoCampo(campoDoCard(raw, "data_de_fechamento"));
+    return !!fechamento && fechamento >= JANELA_VENDAS_ANTIGAS;
+}
 const MAX_VENDIDOS_POR_RODADA = 15;
 
 // Quando o card foi vendido: "Data de fechamento" (dd/mm/aaaa) ou, sem ela, a primeira vez que entrou na fase vendida (lido ao vivo do Pipefy).
@@ -278,14 +290,21 @@ async function verificarVendidos(cards, d, opts = {}) {
         r.total++;
         const cnpj = String(campoDoCard(raw, "cnpj")).replace(/\D/g, "");
         const neg = d.papeis && d.papeis.get(cnpj);
-        const base = { pci: campoDoCard(raw, "perfil_pci"), cnpj, valorTotal: campoDoCard(raw, "valor_total"), revenda: campoDoCard(raw, "revenda_loja"), representante: campoDoCard(raw, "representante"), papelRevenda: !!(neg && neg.revenda) };
+        const base = { pci: campoDoCard(raw, "perfil_pci"), cnpj, valorTotal: campoDoCard(raw, "valor_total"), revenda: campoDoCard(raw, "revenda_loja"), representante: campoDoCard(raw, "representante"), classePreco: campoDoCard(raw, "classe_de_pre_o"), responsavel: ((raw.assignees || [])[0] || {}).name || campoDoCard(raw, "respons_vel"), papelRevenda: !!(neg && neg.revenda) };
         if (!Pistas.lacunasDoVendido(base).length) continue;
         r.incompletos++;
-        const dt = tratados < MAX_VENDIDOS_POR_RODADA || campoDoCard(raw, "data_de_fechamento") ? await dataDoVendido(raw, d) : null;
-        if (!dt || dt < MARCO_VENDIDOS) { r.antigos++; continue; }
-        if (tratados >= MAX_VENDIDOS_POR_RODADA) continue;   // o resto entra na próxima rodada
-        tratados++; r.recentes++;
+        if (!dentroDaJanelaPortal(raw)) { r.antigos++; continue; }   // fora da janela do Portal: legado, não é tocado nem gera alerta
         const c = { id: String(raw.id), titulo: raw.title || "" };
+        if (tratados >= MAX_VENDIDOS_POR_RODADA) {
+            // passou do orçamento de leituras desta rodada: ainda assim avisa (só com o que já está no card), senão estes cards nunca seriam alcançados
+            const falta0 = Pistas.lacunasDoVendido(base);
+            for (const l of falta0) r.porCampo[l.campo] = (r.porCampo[l.campo] || 0) + 1;
+            r.alertas.push({ card: c.id, titulo: c.titulo, link: `https://app.pipefy.com/open-cards/${c.id}`, tipo: "vendido_incompleto", motivo: `card vendido com campo obrigatório vazio: ${falta0.map(l => l.campo).join(", ")}` });
+            continue;
+        }
+        const dt = await dataDoVendido(raw, d);
+        const podeGravar = !!(dt && dt >= MARCO_VENDIDOS);   // venda anterior ao marco: só propõe
+        tratados++; podeGravar ? r.recentes++ : (r.historicos = (r.historicos || 0) + 1);
         const textos = [campoDoCard(raw, "notas"), campoDoCard(raw, "aplica_o"), campoDoCard(raw, "hist_rico_da_conversa"), campoDoCard(raw, "produtos"), Pistas.textoDosComentarios(await comentariosDe(c.id, d))];
         const pistas = Pistas.extrairPistas(textos);
         const planos = [];
@@ -294,7 +313,7 @@ async function verificarVendidos(cards, d, opts = {}) {
         const vt = !base.valorTotal.trim() && valorDosProdutos(campoDoCard(raw, "produtos"));
         if (vt) planos.push({ campo: "valor_total", rotulo: "Valor total", lacuna: "Valor total", para: vt, origem: "campo Produtos tem uma única linha 1x" });
         const feitos = new Set(), notas = [];
-        if (aplicar && planos.length) {
+        if (aplicar && podeGravar && planos.length) {
             const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id: c.id })).card;   // cache pode estar defasado
             for (const p of planos) {
                 if (vivo && String(campoDoCard(vivo, p.campo) || "").trim()) continue;
@@ -303,11 +322,12 @@ async function verificarVendidos(cards, d, opts = {}) {
                 notas.push(`${p.rotulo} preenchido: ${p.para} (${p.origem}).`); feito(c, `preencheu ${p.rotulo} do card vendido: ${p.para} (${p.origem})`); feitos.add(p.lacuna); r.corrigidos++;
             }
             if (notas.length) await d.createComment(c.id, "🤖 Auditor: " + notas.join(" "));
-        } else for (const p of planos) { feito(c, `preencheria ${p.rotulo} do card vendido: ${p.para} (${p.origem})`); feitos.add(p.lacuna); }
+        } else if (!podeGravar) for (const p of planos) feito(c, `PROPÕE ${p.rotulo} do card vendido (venda anterior a 03/12, só com aprovação): ${p.para} (${p.origem})`);
+        else for (const p of planos) { feito(c, `preencheria ${p.rotulo} do card vendido: ${p.para} (${p.origem})`); feitos.add(p.lacuna); }
         const falta = Pistas.lacunasDoVendido({ ...base, textos }).filter(l => !feitos.has(l.campo));
         if (falta.length) {
             for (const l of falta) r.porCampo[l.campo] = (r.porCampo[l.campo] || 0) + 1;
-            r.alertas.push({ card: c.id, titulo: c.titulo, link: `https://app.pipefy.com/open-cards/${c.id}`, tipo: "vendido_incompleto", motivo: `card vendido com campo obrigatório vazio: ${falta.map(l => l.campo + (l.sugestao ? ` (${l.sugestao})` : "")).join("; ")}` });
+            r.alertas.push({ card: c.id, titulo: c.titulo, link: `https://app.pipefy.com/open-cards/${c.id}`, tipo: "vendido_incompleto", motivo: `card vendido com campo obrigatório vazio: ${falta.map(l => l.campo + (l.sugestao ? ` (${l.sugestao})` : "")).join("; ")}${!podeGravar && planos.length ? ` | proposta do auditor (venda anterior a 03/12, só com aprovação): ${planos.map(p => `${p.rotulo} ${p.para} (${p.origem})`).join("; ")}` : ""}` });
         }
     }
     return r;
@@ -529,5 +549,5 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
 
 module.exports = {
     rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
-    ETIQUETA_INDUSTRIA, FASES_ABERTAS, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
+    ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
 };

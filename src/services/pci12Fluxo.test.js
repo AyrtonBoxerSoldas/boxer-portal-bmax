@@ -137,12 +137,13 @@ describe("12a vencido (60 dias) no pipe CRM BOXER SOLDAS", () => {
     });
 });
 
-describe("Visibilidade: só aparece no Portal (para a revenda) card com a etiqueta RD: Indústria", () => {
+describe("Visibilidade (regra de 05/12/2026): só RD: Revenda e RD: BMAX ficam fora do Portal; o resto é Indústria", () => {
     const { ehFunilPortal } = jest.requireActual("./rd.leads.service");
-    test("PCI12 sem a etiqueta RD: Indústria NÃO aparece para a revenda (nem entra no controle de 48h)", () => {
-        expect(ehFunilPortal({ etiquetas: ["Qualificado", "Via IA (WhatsApp)"] })).toBe(false);
-        expect(ehFunilPortal({ etiquetas: [] })).toBe(false);
+    test("PCI12 de card Qualificado/Via IA/sem etiqueta APARECE para a revenda; RD: BMAX e RD: Revenda não", () => {
+        expect(ehFunilPortal({ etiquetas: ["Qualificado", "Via IA (WhatsApp)"] })).toBe(true);
+        expect(ehFunilPortal({ etiquetas: [] })).toBe(true);
         expect(ehFunilPortal({ etiquetas: ["RD: BMAX"] })).toBe(false);
+        expect(ehFunilPortal({ etiquetas: ["RD: Revenda"] })).toBe(false);
         expect(ehFunilPortal({ etiquetas: ["RD: Indústria"] })).toBe(true);
     });
 });

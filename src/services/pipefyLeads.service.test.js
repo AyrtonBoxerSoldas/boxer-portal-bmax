@@ -2148,12 +2148,13 @@ describe("Nova Negociação: etiqueta do funil (25/11/2026)", () => {
     });
 });
 
-describe("Portal só considera cards com a etiqueta RD: Indústria", () => {
+describe("Portal considera todo card, exceto RD: Revenda e RD: BMAX (regra de 05/12/2026)", () => {
     it("ehFunilPortal", () => {
         jest.resetModules(); jest.unmock("./rd.leads.service"); jest.doMock("./pipefy.service", () => ({}));
         const { ehFunilPortal } = require("./rd.leads.service");
         expect(ehFunilPortal({ etiquetas: ["RD: Indústria"] })).toBe(true);
-        for (const e of [["RD: BMAX"], ["RD: SDR"], ["RD: Revenda"], [], ["Qualificado"]]) expect(ehFunilPortal({ etiquetas: e })).toBe(false);
+        for (const e of [["RD: SDR"], [], ["Qualificado"], ["Meta Ads", "Via IA (WhatsApp)"], ["Lead antigo KB"], ["12A – Revenda atende"]]) expect(ehFunilPortal({ etiquetas: e })).toBe(true);
+        for (const e of [["RD: BMAX"], ["RD: Revenda"], ["RD: Revenda", "⚠ Incompleto"]]) expect(ehFunilPortal({ etiquetas: e })).toBe(false);
         expect(ehFunilPortal({})).toBe(true);   // leitura do RD (sem etiquetas): o funil já vem filtrado
     });
 });

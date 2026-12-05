@@ -247,18 +247,21 @@ async function fetchDealsBmaxInterno() {
     return todos;
 }
 
-// FUNIL DO PORTAL (25/11/2026). No RD o painel, o robô de comissões e o cashback só liam o funil INDÚSTRIA; os funis BMAX (negociações criadas
-// pela revenda), SDR e Revenda nunca apareciam no painel nem geravam comissão (todos os 255 créditos do razão são de cards "RD: Indústria").
-// No Pipefy os funis viraram ETIQUETAS do pipe único: o card com etiqueta de outro funil (e sem "RD: Indústria") fica FORA do painel e da comissão.
-// Cards sem nenhuma etiqueta "RD:" (criados direto no Pipefy) continuam dentro.
-// REGRA FINAL (André, 25/11/2026): SOMENTE cards com a etiqueta "RD: Indústria". "RD: BMAX" = negociações da revenda que ela vende sozinha (só Performance);
-// "RD: SDR" e "RD: Revenda" e cards sem etiqueta ficam fora. Modo RD (sem etiquetas na leitura) não filtra.
-const ETIQUETAS_PORTAL = (process.env.PORTAL_ETIQUETAS_VENDA_INDUSTRIA || "RD: Indústria").split(",").map(s => s.trim()).filter(Boolean);
+// FUNIL DO PORTAL (regra do André, 05/12/2026 — substitui a de 25/11). No Pipefy os funis do RD viraram ETIQUETAS do pipe único, mas só duas dizem que o
+// card NÃO é venda Indústria: "RD: Revenda" (lojista querendo comprar para revender) e "RD: BMAX" (a revenda vende sozinha: só Performance e Consulta de Lead,
+// nunca painel nem comissão). TODO o resto é Indústria: RD: Indústria, RD: SDR (por enquanto), Qualificado, ⚠ Incompleto, Lead antigo KB, Meta Ads, Via IA,
+// 12A, Retorno urgente, Hardmig555mv - LT e card sem etiqueta. A lista de exclusão é configuração (PORTAL_ETIQUETAS_FORA, separada por vírgula) para o
+// SDR poder sair no futuro sem mexer no código. "RD: Indústria" no card sempre vence a exclusão (nunca esconde card que já era do Portal).
+// Entrar no Portal NÃO gera dinheiro: comissão de venda sem a etiqueta "RD: Indústria" fica retida até aprovação (ver comissao.service.js).
+const ETIQUETAS_FORA_PORTAL = (process.env.PORTAL_ETIQUETAS_FORA || "RD: Revenda,RD: BMAX").split(",").map(s => s.trim()).filter(Boolean);
+const ETIQUETA_INDUSTRIA_PORTAL = "RD: Indústria";
 function ehFunilPortal(d) {
     if (!d || !Array.isArray(d.etiquetas)) return true;   // leitura do RD: o funil já vem filtrado pelo pipeline
-    // etiquetas que entram no Portal como venda Indústria (PORTAL_ETIQUETAS_VENDA_INDUSTRIA, separadas por vírgula; padrão só RD: Indústria)
-    return ETIQUETAS_PORTAL.some(e => d.etiquetas.includes(e));
+    if (d.etiquetas.includes(ETIQUETA_INDUSTRIA_PORTAL)) return true;
+    return !ETIQUETAS_FORA_PORTAL.some(e => d.etiquetas.includes(e));
 }
+// Venda aprovada para gerar dinheiro: carrega a etiqueta "RD: Indústria" (a etiqueta é o ato de aprovação do André). Modo RD (sem etiquetas) não filtra.
+const vendaLiberadaParaComissao = d => !d || !Array.isArray(d.etiquetas) || d.etiquetas.includes(ETIQUETA_INDUSTRIA_PORTAL);
 const ehFunilBmax = d => !!(d && Array.isArray(d.etiquetas) && d.etiquetas.includes("RD: BMAX") && !d.etiquetas.includes("RD: Indústria"));
 // Consulta de Lead / blindagem no Pipefy (01/12/2026): "no funil BMAX" = etiqueta RD: BMAX do pipe único (antes só o pipe antigo chamado BMAX, que não recebe mais cards)
 const ehBmaxPipefy = d => d._pipelineNome === "BMAX" || ehFunilBmax(d);
@@ -1484,6 +1487,7 @@ module.exports = {
     fetchAllDealsFromRD,
     fetchDealsBmaxInterno,
     ehFunilPortal,
+    vendaLiberadaParaComissao,
     ehBmaxPipefy,
     getInfoDeLeads,
     getLeads,

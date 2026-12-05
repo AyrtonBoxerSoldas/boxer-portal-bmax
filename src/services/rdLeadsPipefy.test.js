@@ -1,18 +1,32 @@
-// Visibilidade no Portal e Consulta de Lead no Pipefy (01/12/2026)
-describe("ehFunilPortal: etiquetas que entram no Portal como venda Indústria", () => {
-    const carrega = (env) => { let m; jest.isolateModules(() => { if (env === undefined) delete process.env.PORTAL_ETIQUETAS_VENDA_INDUSTRIA; else process.env.PORTAL_ETIQUETAS_VENDA_INDUSTRIA = env; m = require("./rd.leads.service"); }); return m; };
-    afterAll(() => { delete process.env.PORTAL_ETIQUETAS_VENDA_INDUSTRIA; });
-    test("padrão: só RD: Indústria", () => {
+// Visibilidade no Portal e Consulta de Lead no Pipefy (01/12/2026; regra de entrada trocada em 05/12/2026)
+describe("ehFunilPortal: só as etiquetas da lista de exclusão ficam fora do Portal", () => {
+    const carrega = (env) => { let m; jest.isolateModules(() => { if (env === undefined) delete process.env.PORTAL_ETIQUETAS_FORA; else process.env.PORTAL_ETIQUETAS_FORA = env; m = require("./rd.leads.service"); }); return m; };
+    afterAll(() => { delete process.env.PORTAL_ETIQUETAS_FORA; });
+    test("padrão: RD: Revenda e RD: BMAX fora; o resto (SDR, Qualificado, sem etiqueta...) entra", () => {
         const { ehFunilPortal } = carrega(undefined);
         expect(ehFunilPortal({ etiquetas: ["RD: Indústria"] })).toBe(true);
-        expect(ehFunilPortal({ etiquetas: ["Qualificado", "Meta Ads"] })).toBe(false);
-    });
-    test("configurável por PORTAL_ETIQUETAS_VENDA_INDUSTRIA (lista separada por vírgula), mantendo RD: BMAX fora", () => {
-        const { ehFunilPortal } = carrega("RD: Indústria, Meta Ads ,Via IA (WhatsApp)");
-        expect(ehFunilPortal({ etiquetas: ["Meta Ads"] })).toBe(true);
-        expect(ehFunilPortal({ etiquetas: ["Via IA (WhatsApp)", "Qualificado"] })).toBe(true);
+        expect(ehFunilPortal({ etiquetas: ["Qualificado", "Meta Ads"] })).toBe(true);
+        expect(ehFunilPortal({ etiquetas: ["RD: SDR"] })).toBe(true);
+        expect(ehFunilPortal({ etiquetas: [] })).toBe(true);
+        expect(ehFunilPortal({ etiquetas: ["RD: Revenda"] })).toBe(false);
         expect(ehFunilPortal({ etiquetas: ["RD: BMAX"] })).toBe(false);
-        expect(ehFunilPortal({ etiquetas: [] })).toBe(false);
+    });
+    test("RD: Indústria no card vence a exclusão (nunca esconde card que já era do Portal)", () => {
+        const { ehFunilPortal } = carrega(undefined);
+        expect(ehFunilPortal({ etiquetas: ["RD: BMAX", "RD: Indústria"] })).toBe(true);
+    });
+    test("configurável por PORTAL_ETIQUETAS_FORA: o SDR pode sair no futuro sem mexer no código", () => {
+        const { ehFunilPortal } = carrega("RD: Revenda, RD: BMAX ,RD: SDR");
+        expect(ehFunilPortal({ etiquetas: ["RD: SDR"] })).toBe(false);
+        expect(ehFunilPortal({ etiquetas: ["Qualificado"] })).toBe(true);
+    });
+    test("venda só gera dinheiro com a etiqueta RD: Indústria (aprovação); sem etiquetas (modo RD) não filtra", () => {
+        const { vendaLiberadaParaComissao } = carrega(undefined);
+        expect(vendaLiberadaParaComissao({ etiquetas: ["RD: Indústria", "Qualificado"] })).toBe(true);
+        expect(vendaLiberadaParaComissao({ etiquetas: ["Qualificado"] })).toBe(false);
+        expect(vendaLiberadaParaComissao({ etiquetas: [] })).toBe(false);
+        expect(vendaLiberadaParaComissao({ etiquetas: ["RD: SDR"] })).toBe(false);
+        expect(vendaLiberadaParaComissao({})).toBe(true);
     });
 });
 

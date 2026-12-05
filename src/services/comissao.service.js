@@ -1,6 +1,7 @@
 const { QueryTypes } = require("sequelize");
 const { sequelize } = require("../database");
-const { getLeads, getCustomField } = require("./rd.leads.service");
+const { getLeads, getCustomField, vendaLiberadaParaComissao } = require("./rd.leads.service");
+const { lacunasObrigatorias } = require("./vendaCompleta.service");
 const { calcularComissoes } = require("./cashback.service");
 const { creditarCashback, debitarCashback } = require("./saldo.service");
 const { REVENDA_RECEBE_COMISSAO } = require("./visibilidadePci.service");
@@ -32,6 +33,10 @@ async function recalcularComissoes({ dryRun = false } = {}) {
 
     let ajustados = 0, erros = 0, faltandoDado = 0;
     const detalhes = [];
+    // Vendas RETIDAS (regra do André, 05/12/2026): o Portal já mostra todo card que não é "RD: Revenda"/"RD: BMAX", mas dinheiro só nasce de venda
+    // (a) aprovada — carrega a etiqueta "RD: Indústria", o ato de aprovação — e (b) completa: PCI, CNPJ, revenda, representante, classe de preço e responsável.
+    // Retida NÃO credita e NÃO debita (o que já foi pago fica como está); aparece aqui para o André/auditor resolverem.
+    const retidosAprovacao = [], retidosIncompletos = [];
 
     async function ajustar(dealId, tipoAgente, nome, correto, pciLabel, classePreco, comissaoPct, rdDealId = null) {
         // O mesmo lead pode ter créditos sob o id do RD (antigo) e sob o id do Pipefy: conta os dois, nunca credita de novo a mesma venda
@@ -61,6 +66,10 @@ async function recalcularComissoes({ dryRun = false } = {}) {
         const classePreco = (getCustomField(deal, "CLASSE DE PREÇO") || "").replace(/\D/g, "");
         const valor = Number(deal.amount_total || 0);
 
+        if (!vendaLiberadaParaComissao(deal)) { retidosAprovacao.push({ id: dealId, nome: deal.name || "", etiquetas: deal.etiquetas || [] }); continue; }
+        const lacunas = lacunasObrigatorias({ pci, cnpj: getCustomField(deal, "CNPJ") || "", revenda, representante, classePreco: getCustomField(deal, "CLASSE DE PREÇO") || "", responsavel: responsavelRd });
+        if (lacunas.length) { retidosIncompletos.push({ id: dealId, nome: deal.name || "", faltando: lacunas }); faltandoDado++; continue; }
+
         try {
             const comissoes = await calcularComissoes({ valorTotal: valor, pci, classePreco, representante, responsavelRd });
             if (comissoes.faltando) { faltandoDado++; continue; }
@@ -86,7 +95,7 @@ async function recalcularComissoes({ dryRun = false } = {}) {
         }
     }
 
-    return { ok: true, total_vendidos: vendidos.length, ajustados, faltando_dado: faltandoDado, erros, detalhes };
+    return { ok: true, total_vendidos: vendidos.length, ajustados, faltando_dado: faltandoDado, erros, detalhes, retidos_aprovacao: retidosAprovacao, retidos_incompletos: retidosIncompletos };
 }
 
 // Recupera PCI de créditos antigos (antes da migration que criou a coluna

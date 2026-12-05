@@ -28,18 +28,18 @@ describe("textoDosComentarios", () => {
 });
 
 describe("lacunasDoVendido", () => {
-    const ok = { pci: "PCI 5", cnpj: "11222333000181", valorTotal: "10.000,00" };
+    const ok = { pci: "PCI 5", cnpj: "11222333000181", valorTotal: "10.000,00", revenda: "Sem revenda", representante: "Sem representante", classePreco: "Classe 6", responsavel: "Ana" };
     test("card completo (venda direta) não tem lacuna", () => { expect(lacunasDoVendido(ok)).toEqual([]); });
     test("falta PCI, CNPJ e valor", () => {
-        expect(lacunasDoVendido({ pci: "", cnpj: "", valorTotal: "" }).map(l => l.campo)).toEqual(["PCI", "CNPJ", "Valor total"]);
+        expect(lacunasDoVendido({ ...ok, pci: "", cnpj: "", valorTotal: "" }).map(l => l.campo)).toEqual(["PCI", "CNPJ", "Valor total"]);
     });
     test("CNPJ vazio mas achado nas notas vira sugestão", () => {
         const l = lacunasDoVendido({ ...ok, cnpj: "", textos: ["cnpj 11.222.333/0001-81"] });
         expect(l).toEqual([{ campo: "CNPJ", sugestao: "CNPJ achado nas notas/comentários: 11222333000181" }]);
     });
-    test("caminho com revenda exige revenda E representante", () => {
-        expect(lacunasDoVendido({ ...ok, pci: "PCI 15" }).map(l => l.campo)).toEqual(["Revenda/Loja", "Representante"]);
-        expect(lacunasDoVendido({ ...ok, papelRevenda: true, revenda: "Suprimig" }).map(l => l.campo)).toEqual(["Representante"]);
-        expect(lacunasDoVendido({ ...ok, revenda: "Suprimig", representante: "Victor" })).toEqual([]);
+    test("revenda, representante, classe de preço e responsável são sempre obrigatórios ('Sem revenda' vale)", () => {
+        expect(lacunasDoVendido({ ...ok, revenda: "", representante: "" }).map(l => l.campo)).toEqual(["Revenda/Loja", "Representante"]);
+        expect(lacunasDoVendido({ ...ok, classePreco: "", responsavel: "" }).map(l => l.campo)).toEqual(["Classe de preço", "Responsável"]);
+        expect(lacunasDoVendido({ ...ok, classePreco: "Sem Classe" }).map(l => l.campo)).toEqual(["Classe de preço"]);
     });
 });

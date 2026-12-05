@@ -5,7 +5,8 @@ let _comCache = { data: null, ts: 0 };
 const COM_CACHE_TTL = 10 * 60 * 1000;
 
 const RESPONSAVEL_EXCECAO = "André Coelho";
-const REPRESENTANTE_INVALIDOS = ["", "?????", "?", "Vazio", "N/D"];
+// "Sem representante" (Pipefy) / "Sem Representante" (RD) é resposta válida do card, mas NÃO é uma pessoa: nunca abre carteira nem recebe comissão (05/12/2026).
+const REPRESENTANTE_INVALIDOS = ["", "?????", "?", "Vazio", "N/D", "Sem Representante", "Sem representante"];
 
 async function fetchComTabela() {
     if (_comCache.data && Date.now() - _comCache.ts < COM_CACHE_TTL) return _comCache.data;

@@ -151,7 +151,8 @@ const REVENDA_INVALIDOS = ["", "?????", "?", "Vazio", "N/D"];
 // isso), e nenhuma agregação de saldo por revenda deve somar esse valor
 // como se fosse revenda de verdade de alguém. Usar esta lista só nesses
 // dois cenários (crédito e agregação de saldo), nunca pra validação de dado.
-const REVENDA_SEM_CREDITO = [...REVENDA_INVALIDOS, "Sem Revenda"];
+// O Pipefy grava "Sem revenda" (r minúsculo); o RD gravava "Sem Revenda": as duas grafias valem (achado 05/12/2026: com só uma, o robô creditava uma conta fantasma).
+const REVENDA_SEM_CREDITO = [...REVENDA_INVALIDOS, "Sem Revenda", "Sem revenda"];
 
 // ─── PCI por caminho de venda ────────────────────────────────
 // PCI 12a = BOX>REV (revenda atende) — NUNCA inverter

@@ -72,4 +72,10 @@ describe("vendas retidas (regra de 05/12/2026): sem aprovação ou incompleta n�
         await require("./comissao.service").recalcularComissoes();
         expect(saldo.creditarCashback.mock.calls.map(c => c[4]).sort()).toEqual(["representante", "revenda"]);
     });
+    test("'Sem revenda' (grafia do Pipefy) não credita conta fantasma para a revenda", async () => {
+        rd.getLeads.mockResolvedValue([venda({ etiquetas: ["RD: Indústria"] })]); campos({ "REVENDA/LOJA": "Sem revenda", "PERFIL PCI": "PCI 6" });
+        await require("./comissao.service").recalcularComissoes();
+        const credRevenda = saldo.creditarCashback.mock.calls.filter(c => c[4] === "revenda");
+        expect(credRevenda).toHaveLength(0);
+    });
 });

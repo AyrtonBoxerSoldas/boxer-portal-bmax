@@ -19,10 +19,10 @@ Pedido do André em 07/12/2026: encontrar uma solução para **distribuir leads 
 3. **Sem quantidade mínima** por enquanto.
 4. O motor **pula automaticamente** a revenda sem histórico e testa a próxima, na ordem das regras do projeto, até achar uma que atenda **todas** as regras, incluindo a compra recente.
 5. **Ninguém revisa lista de habilitadas manualmente:** é automático, a partir das vendas que já existem no **boxer-hub ou boxer-bav** (atualizado diariamente).
+6. Nenhuma revenda no raio com histórico = tratar como **sem revenda próxima** (não amplia o raio).
+7. Lead **sem o modelo da máquina não é distribuído**. O **Auditor** precisa detectar isso e avisar que há erro de preenchimento, para o responsável rever o card e resolver.
 
 **Ainda em aberto:**
-- o que fazer quando **nenhuma** revenda no raio comprou o modelo;
-- lead sem modelo identificado (o motor hoje pode deduzir só a categoria/produto, às vezes por dica fraca);
 - qual fonte usar (boxer-hub ou boxer-bav) e como cruzar a revenda BMax com o cliente (CNPJ; filiais e grupo);
 - se há exceção manual e quem pode; como medir o resultado.
 

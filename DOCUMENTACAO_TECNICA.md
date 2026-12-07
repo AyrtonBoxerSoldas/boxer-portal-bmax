@@ -528,3 +528,10 @@ Regras definidas pelo André em 05/12/2026 (substituem a "regra final de 25/11")
 - **PCI 12B paga comissão** (revenda 2%, representante 1% e vendedor interno por classe); só 12A, 16 e X são sem comissão.
 - **Auditor (verificarVendidos):** confere toda venda da janela do Portal. Fechada a partir de 03/12 (`MARCO_VENDIDOS`): corrige o que tem certeza (PCI pelo Motor com confiança alta, CNPJ único nas notas, valor de produto único). Fechada antes: só PROPÕE e alerta (mexer mudaria comissão já lançada). Cards além do orçamento de leituras da rodada ainda geram alerta (só com os dados do card). O PCI X continua só para card criado a partir de 01/12/2026 (valor definido pelo André; o código ainda usa `PCIX_CORTE` de 23/11).
 - **Pendências futuras:** (1) validar se o que está no Pipefy reflete o faturamento do ZEN (tag `bmax` + Observações no pedido); (2) investigar por que 17 créditos (≈ R$ 1.696 em 10 cards, vários PCI 12B) completos e aprovados ainda não foram lançados pelo robô.
+
+## Início do representante no BMax (07/12/2026)
+
+- Coluna `bmax_desde date` em `public.comercial_representantes_bmax` (boxer-sistemas). Comissão de representante só nasce de venda **fechada** (`closed_at`) em data >= `bmax_desde`; a data do cadastro/lançamento nunca vale.
+- Datas: Hugo Carpanese e Fernando Marques 01/11/2026; Patrick e Weberson 01/01/2027; demais 01/05/2026 (início do projeto). Cadastro **sem data não recebe** até alguém preencher (admin → Representantes BMax → "Início no BMax"; o formulário avisa).
+- Código: `representantesInicio.service.js` (`carregarInicios`, `representanteElegivel`). `recalcularComissoes` usa o guard e, para venda fora do período, ajusta o valor para 0 (estorna sozinho o que já foi pago); retorno traz `representante_fora_do_periodo`. A rota manual de crédito (`cashback.routes.js`) também respeita. Cadastro ilegível = não credita nem estorna representante. Representante fora do cadastro (ex.: Cristina Perez) mantém o comportamento antigo. Sem data de fechamento: só vale para quem está desde o início do projeto.
+- Revenda e vendedor interno não são afetados por esta regra.

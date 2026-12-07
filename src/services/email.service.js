@@ -1,6 +1,7 @@
 const { logger } = require("../logger");
 
 // opcoes.anexos = [{ filename, content }] com content em Buffer ou base64 (a Resend manda como anexo).
+// opcoes.cc = string ou array de e-mails em cópia.
 async function sendEmail(to, subject, html, opcoes = {}) {
     const apiKey = process.env.RESEND_API_KEY;
     if (!apiKey) {
@@ -20,6 +21,7 @@ async function sendEmail(to, subject, html, opcoes = {}) {
                 to,
                 subject,
                 html,
+                ...(opcoes.cc && (Array.isArray(opcoes.cc) ? opcoes.cc.length : true) ? { cc: opcoes.cc } : {}),
                 ...(opcoes.anexos && opcoes.anexos.length ? { attachments: opcoes.anexos.map(x => ({ filename: x.filename, content: Buffer.isBuffer(x.content) ? x.content.toString("base64") : x.content })) } : {})
             })
         });

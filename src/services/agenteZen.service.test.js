@@ -4,10 +4,18 @@
 
 jest.mock("../config/supabaseSistemas", () => ({ sbSistemasService: jest.fn() }));
 jest.mock("./pipefy.service", () => ({ createComment: jest.fn().mockResolvedValue({}), moveCardToPhase: jest.fn().mockResolvedValue({}) }));
+jest.mock("./email.service", () => ({ sendEmail: jest.fn().mockResolvedValue(true) }));
+jest.mock("./revendaLeads.service", () => ({
+    MAPA_COMERCIAL: {
+        "Interno - Cris": { tipo: "cris" },
+        "Rodrigues Representacoes": { tipo: "rep", erp: "25996", email: "rodriguescostarepresentacoes@gmail.com", nome: "Rodrigues Representações" },
+    },
+}));
 jest.mock("../logger", () => ({ logger: { warn: jest.fn(), error: jest.fn(), info: jest.fn() } }));
 
 const { sbSistemasService } = require("../config/supabaseSistemas");
 const { createComment, moveCardToPhase } = require("./pipefy.service");
+const { sendEmail } = require("./email.service");
 const AgenteZen = require("./agenteZen.service");
 
 function diasAtras(n) {
@@ -143,5 +151,87 @@ describe("agenteZen.service", () => {
         expect(r.erros).toHaveLength(1);
         expect(r.erros[0].lead).toBe("lead-6");
         expect(r.cadastrados).toEqual([{ lead: "lead-7", card: "777", cliente: "Outro Cliente" }]);
+    });
+
+    describe("digest diário de leads novos (rodada === 'manha')", () => {
+        it("não notifica fora da rodada da manhã", async () => {
+            mockSb([
+                [/^\/hub_leads_revenda\?ativo=eq\.true&status=in/, () => ([])],
+            ]);
+
+            const r = await AgenteZen.rodar({ dryRun: false, rodada: "tarde" });
+
+            expect(r.notificados).toEqual([]);
+            expect(sendEmail).not.toHaveBeenCalled();
+        });
+
+        it("agrupa leads por comercial, envia 1 e-mail por representante com André em cópia, e marca notificado_em", async () => {
+            mockSb([
+                [/^\/hub_leads_revenda\?ativo=eq\.true&status=in/, () => ([])],
+                [/^\/hub_leads_revenda\?ativo=eq\.true&notificado_em=is\.null/, () => ([
+                    { id: "lead-8", titulo: "Lead A", cidade: "Franca", estado: "SP", comercial: "Rodrigues Representacoes" },
+                    { id: "lead-9", titulo: "Lead B", cidade: "Ribeirão Preto", estado: "SP", comercial: "Rodrigues Representacoes" },
+                ])],
+                [/^\/hub_leads_revenda\?id=in\./, () => ([])],
+            ]);
+
+            const r = await AgenteZen.rodar({ dryRun: false, rodada: "manha" });
+
+            expect(r.notificados).toEqual([{ representante: "Rodrigues Representações", leads: 2 }]);
+            expect(sendEmail).toHaveBeenCalledWith(
+                "rodriguescostarepresentacoes@gmail.com",
+                expect.stringContaining("2"),
+                expect.stringContaining("Lead A"),
+                { cc: ["andre.coelho@boxersoldas.com.br"] }
+            );
+            const patch = sbSistemasService.mock.calls.find(c => c[0].startsWith("/hub_leads_revenda?id=in.") && c[1] === "PATCH");
+            expect(patch[0]).toContain("lead-8");
+            expect(patch[0]).toContain("lead-9");
+            expect(patch[2]).toHaveProperty("notificado_em");
+        });
+
+        it("não envia nem marca em modo dry-run", async () => {
+            mockSb([
+                [/^\/hub_leads_revenda\?ativo=eq\.true&status=in/, () => ([])],
+                [/^\/hub_leads_revenda\?ativo=eq\.true&notificado_em=is\.null/, () => ([
+                    { id: "lead-8", titulo: "Lead A", cidade: "Franca", estado: "SP", comercial: "Rodrigues Representacoes" },
+                ])],
+            ]);
+
+            const r = await AgenteZen.rodar({ dryRun: true, rodada: "manha" });
+
+            expect(r.notificados).toEqual([{ representante: "Rodrigues Representações", leads: 1 }]);
+            expect(sendEmail).not.toHaveBeenCalled();
+            expect(sbSistemasService.mock.calls.some(c => c[1] === "PATCH")).toBe(false);
+        });
+
+        it("pula leads do comercial 'Interno - Cris' (sem e-mail de representante)", async () => {
+            mockSb([
+                [/^\/hub_leads_revenda\?ativo=eq\.true&status=in/, () => ([])],
+                [/^\/hub_leads_revenda\?ativo=eq\.true&notificado_em=is\.null/, () => ([
+                    { id: "lead-10", titulo: "Lead C", cidade: "Boa Esperança", estado: "SP", comercial: "Interno - Cris" },
+                ])],
+            ]);
+
+            const r = await AgenteZen.rodar({ dryRun: false, rodada: "manha" });
+
+            expect(r.notificados).toEqual([]);
+            expect(sendEmail).not.toHaveBeenCalled();
+        });
+
+        it("não derruba a rodada se o envio de um representante falhar", async () => {
+            mockSb([
+                [/^\/hub_leads_revenda\?ativo=eq\.true&status=in/, () => ([])],
+                [/^\/hub_leads_revenda\?ativo=eq\.true&notificado_em=is\.null/, () => ([
+                    { id: "lead-11", titulo: "Lead D", cidade: "Franca", estado: "SP", comercial: "Rodrigues Representacoes" },
+                ])],
+            ]);
+            sendEmail.mockRejectedValueOnce(new Error("resend fora do ar"));
+
+            const r = await AgenteZen.rodar({ dryRun: false, rodada: "manha" });
+
+            expect(r.erros).toHaveLength(1);
+            expect(r.erros[0].erro).toContain("Rodrigues Representacoes");
+        });
     });
 });

@@ -10,6 +10,8 @@
 
 const { sbSistemasService } = require("../config/supabaseSistemas");
 const { createComment, moveCardToPhase } = require("./pipefy.service");
+const { sendEmail } = require("./email.service");
+const { MAPA_COMERCIAL } = require("./revendaLeads.service");
 const { logger } = require("../logger");
 
 const SCHEMA = { "Accept-Profile": "comercial", "Content-Profile": "comercial" };
@@ -21,8 +23,12 @@ const DIAS_COBRANCA_3 = 3;
 const DIAS_COBRANCA_7 = 7;
 const DIAS_ALERTA_ANDRE = 30;
 
+const EMAIL_ANDRE = "andre.coelho@boxersoldas.com.br";
+const HUB_URL = "https://app.boxersoldas.com.br/clientes.html";
+
 const diasDesde = iso => (Date.now() - new Date(iso).getTime()) / 86400000;
 const brl = v => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const esc = s => String(s == null ? "" : s).replace(/[&<>]/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[m]));
 
 async function buscarClientePorCnpj(cnpj) {
     const rows = await sbSistemasService(`/hub_clientes?cnpj=eq.${encodeURIComponent(cnpj)}&select=id,razao_social&limit=1`, "GET", null, SCHEMA);
@@ -143,8 +149,62 @@ async function cobrarRepresentantes(leads, { dryRun, resultado }) {
     }
 }
 
-async function rodar({ dryRun = false } = {}) {
-    const resultado = { cadastrados: [], vendidos: [], cobrados3: [], cobrados7: [], parados: [], erros: [] };
+function montarEmailLeadsNovos(nome, leads) {
+    const linhas = leads.map(l => `<tr><td style="padding:6px 8px;border-bottom:1px solid #e5e7eb">${esc(l.titulo || l.cidade || "sem título")}</td><td style="padding:6px 8px;border-bottom:1px solid #e5e7eb">${esc([l.cidade, l.estado].filter(Boolean).join("/") || "—")}</td></tr>`).join("");
+    return `
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px">
+        <h2 style="color:#333">Novo(s) lead(s) de revenda para você</h2>
+        <p>Olá, ${esc(nome)}!</p>
+        <p>Chegaram ${leads.length} lead(s) de revenda pra sua região:</p>
+        <table style="border-collapse:collapse;width:100%;margin:16px 0">
+            <tr style="background:#1d327b;color:#fff"><th style="padding:6px 8px;text-align:left">Lead</th><th style="padding:6px 8px;text-align:left">Cidade/UF</th></tr>
+            ${linhas}
+        </table>
+        <p>Verifique os dados da revenda, entre em contato o quanto antes e vamos trazer mais esses clientes pra vender Boxer.</p>
+        <p>Nos sinalize sempre o que for decidido entre vocês (contato feito, vai virar Boxer, ou não há interesse) para mantermos o acompanhamento correto.</p>
+        <p style="margin-top:24px"><a href="${HUB_URL}" style="background:#1d327b;color:#fff;padding:10px 20px;border-radius:8px;text-decoration:none">Ver no Hub</a></p>
+    </div>`;
+}
+
+// Avisa o representante dos leads de revenda que ele ainda não foi notificado —
+// 1 e-mail por representante, agrupando todos os leads pendentes de aviso, com
+// o André sempre em cópia. Só roda na rodada da manhã (06h), junto do resto dos
+// disparos diários do auditor: André pediu em 07/12 pra não ficar enviando a
+// cada rodada (06h E 13h) — vira "um e-mail por dia", não "toda hora".
+// Idempotente via hub_leads_revenda.notificado_em: um lead só entra numa
+// mensagem uma vez, nunca repete mesmo que o representante ainda não tenha
+// avançado o status.
+async function notificarLeadsNovos({ dryRun, resultado }) {
+    const leads = await sbSistemasService(
+        "/hub_leads_revenda?ativo=eq.true&notificado_em=is.null&comercial=not.is.null&select=id,titulo,cidade,estado,comercial",
+        "GET", null, SCHEMA
+    ).catch(e => { resultado.erros.push({ erro: "listar leads p/ notificar: " + e.message }); return []; });
+
+    const porComercial = new Map();
+    for (const l of leads) {
+        if (!porComercial.has(l.comercial)) porComercial.set(l.comercial, []);
+        porComercial.get(l.comercial).push(l);
+    }
+
+    for (const [comercial, itens] of porComercial) {
+        const mapeado = MAPA_COMERCIAL[comercial];
+        if (!mapeado || mapeado.tipo !== "rep" || !mapeado.email) continue;   // Interno-Cris ou comercial sem e-mail: não notifica por e-mail
+        try {
+            resultado.notificados.push({ representante: mapeado.nome, leads: itens.length });
+            if (dryRun) continue;
+            const html = montarEmailLeadsNovos(mapeado.nome, itens);
+            const ok = await sendEmail(mapeado.email, `Novo(s) lead(s) de revenda para você (${itens.length})`, html, { cc: [EMAIL_ANDRE] });
+            if (ok !== false) {
+                await sbSistemasService(`/hub_leads_revenda?id=in.(${itens.map(i => i.id).join(",")})`, "PATCH", { notificado_em: new Date().toISOString() }, SCHEMA);
+            }
+        } catch (e) {
+            resultado.erros.push({ erro: `notificar ${comercial}: ` + String(e.message || e).slice(0, 160) });
+        }
+    }
+}
+
+async function rodar({ dryRun = false, rodada = "manual" } = {}) {
+    const resultado = { cadastrados: [], vendidos: [], cobrados3: [], cobrados7: [], parados: [], notificados: [], erros: [] };
     const leads = await sbSistemasService(
         "/hub_leads_revenda?ativo=eq.true&status=in.(aguardando,contato_feito,vai_virar_boxer,cadastrado)&select=*",
         "GET", null, SCHEMA
@@ -153,6 +213,7 @@ async function rodar({ dryRun = false } = {}) {
     await detectarCadastros(leads, { dryRun, resultado });
     await detectarVendas(leads, { dryRun, resultado });
     await cobrarRepresentantes(leads, { dryRun, resultado });
+    if (rodada === "manha") await notificarLeadsNovos({ dryRun, resultado });
 
     return resultado;
 }

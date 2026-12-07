@@ -734,7 +734,7 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
     // do cache de cards do Pipefy — não compete com o orçamento de Corr.rodar().
     let agenteZen = null;
     try {
-        agenteZen = await AgenteZen.rodar({ dryRun });
+        agenteZen = await AgenteZen.rodar({ dryRun, rodada });
         for (const p of agenteZen.parados) atuais.push(p);
         for (const e of agenteZen.erros) ctx.avisos.push(`Agente ZEN (lead ${e.lead || "?"}): ${e.erro}`);
     } catch (e) {

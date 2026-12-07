@@ -2,7 +2,7 @@
 
 - [project_bmax_estado_2026_11_25.md](project_bmax_estado_2026_11_25.md) — **ESTADO REAL em 25/11/2026 (fonte de verdade)**: Pipefy em produção, funil por etiqueta "RD: Indústria", cashback = só o razão (nunca estimativa), PCI manda na comissão, PCI12/PCI X, pendências. Vence qualquer memória de set/out.
 - [project_bmax_pendencias_atuais.md](project_bmax_pendencias_atuais.md) — **PENDÊNCIAS ATUAIS (07/12/2026)**: cards divergentes do ZEN, cheques, decisões da margem, despachante dos robôs, Pipefy, negócio e documentação
-- [project_bmax_pci12_historico_compra_2027.md](project_bmax_pci12_historico_compra_2027.md) — Evolução ~março/2027: PCI 12 só para revenda com compra recente daquela máquina (6 meses, mesmo modelo, pula para a próxima); não implementado
+- [project_bmax_pci12_historico_compra_2027.md](project_bmax_pci12_historico_compra_2027.md) — RETOMAR: PCI 12 só para revenda cujo grupo comprou o modelo em 6 meses; regras fechadas, não implementado
 - [project_bmax_agente_pci_2026_11_30.md](project_bmax_agente_pci_2026_11_30.md) — **Agente PCI (estado 01/12/2026), LIGADO em modo gravar**: blindagem por CNPJ (card vai para Perdidos), reanálise de Incompletos, CEP, resumo 06h em tabela + planilha, limite 50/dia, variáveis da Vercel, incidente do token, o que NÃO faz
 - [feedback_bmax_sessoes_paralelas.md](feedback_bmax_sessoes_paralelas.md) — Várias sessões mexem no repo ao mesmo tempo; produção = GitHub main: juntar antes do push, nunca descartar trabalho alheio, simular produção a partir do GitHub
 - [project_bmax_auditor_diario.md](project_bmax_auditor_diario.md) — Auditor diário: só lê e avisa o André por e-mail, 2x/dia; checagens (incl. vendas x ZEN e cheques desde 27/11), tabelas, crons e o que falta

@@ -922,6 +922,12 @@ router.get("/representantes-bmax", authenticate, authorize(["adm"]), async (req,
     }
 });
 
+function dataIsoOuNull(v) {
+    if (v === null || v === "") return null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v)) || Number.isNaN(Date.parse(v))) throw new Error(`Data de início inválida: ${v}`);
+    return String(v);
+}
+
 router.put("/representantes-bmax", authenticate, authorize(["adm"]), async (req, res) => {
     try {
         const { representantes, alvoNome, alvoNomeAntigo, senha, convidarMotor } = req.body;
@@ -994,6 +1000,8 @@ router.put("/representantes-bmax", authenticate, authorize(["adm"]), async (req,
                     email: r.email || null,
                     telefone: r.telefone || null,
                     ativo: !!r.ativo,
+                    // início no BMax: só grava quando veio no corpo (não apaga a data de quem não a enviou); inválida vira erro
+                    ...(r.bmax_desde !== undefined ? { bmax_desde: dataIsoOuNull(r.bmax_desde) } : {}),
                     atualizado_em: new Date().toISOString()
                 },
                 { Prefer: 'resolution=merge-duplicates,return=minimal' }

@@ -267,6 +267,9 @@ router.post("/creditar-retroativo", authenticate, authorize(["adm"]), sensitiveA
         let erros = 0;
         let faltandoDado = 0;
         const detalhes = [];
+        // Representante só recebe de venda fechada desde o início dele no BMax; sem ler o cadastro, não credita representante
+        const { carregarInicios, representanteElegivel } = require("../services/representantesInicio.service");
+        const iniciosRep = await carregarInicios().catch(() => null);
 
         for (const deal of elegíveis) {
             const dealId = deal.id || deal._id;
@@ -288,7 +291,7 @@ router.post("/creditar-retroativo", authenticate, authorize(["adm"]), sensitiveA
                     detalhes.push({ dealId, tipoAgente: "revenda", nome: revenda, valor: comissoes.revenda.valor });
                     algumCredito = true;
                 }
-                if (comissoes.representante && !jaCreditado.has(`${dealId}::representante`)) {
+                if (comissoes.representante && iniciosRep && representanteElegivel(iniciosRep, representante, deal.closed_at).ok && !jaCreditado.has(`${dealId}::representante`)) {
                     const tag = comissoes.representante.excecao ? " (exceção)" : "";
                     await creditarCashback(comissoes.representante.nome, comissoes.representante.valor, `Venda ${dealId} — ${pci}${tag} (${(comissoes.representante.comissaoPct * 100).toFixed(1)}%)`, dealId, "representante", { pci, classePreco, comissaoPct: comissoes.representante.comissaoPct });
                     detalhes.push({ dealId, tipoAgente: "representante", nome: comissoes.representante.nome, valor: comissoes.representante.valor });

@@ -3,6 +3,7 @@ const { sequelize } = require("../database");
 const { getLeads, getCustomField, vendaLiberadaParaComissao } = require("./rd.leads.service");
 const { lacunasObrigatorias } = require("./vendaCompleta.service");
 const { calcularComissoes } = require("./cashback.service");
+const { carregarInicios, representanteElegivel } = require("./representantesInicio.service");
 const { creditarCashback, debitarCashback } = require("./saldo.service");
 const { REVENDA_RECEBE_COMISSAO } = require("./visibilidadePci.service");
 const { RD_STAGE_VENDIDO, RD_STAGE_VENDA_EFETIVADA, RD_STAGE_ENTREGA_TECNICA, REVENDA_SEM_CREDITO } = require("../config/constants");
@@ -36,7 +37,10 @@ async function recalcularComissoes({ dryRun = false } = {}) {
     // Vendas RETIDAS (regra do André, 05/12/2026): o Portal já mostra todo card que não é "RD: Revenda"/"RD: BMAX", mas dinheiro só nasce de venda
     // (a) aprovada — carrega a etiqueta "RD: Indústria", o ato de aprovação — e (b) completa: PCI, CNPJ, revenda, representante, classe de preço e responsável.
     // Retida NÃO credita e NÃO debita (o que já foi pago fica como está); aparece aqui para o André/auditor resolverem.
-    const retidosAprovacao = [], retidosIncompletos = [];
+    const retidosAprovacao = [], retidosIncompletos = [], repForaDoPeriodo = [];
+    // Início do representante no BMax (07/12/2026): comissão só de venda FECHADA desde essa data. Se o cadastro não puder ser lido, NÃO mexe em comissão de representante (nem credita nem estorna).
+    let iniciosRep = null;
+    try { iniciosRep = await carregarInicios(); } catch (e) { logger.error({ message: "Início dos representantes indisponível — comissão de representante preservada", error: e.message }); }
 
     async function ajustar(dealId, tipoAgente, nome, correto, pciLabel, classePreco, comissaoPct, rdDealId = null) {
         // O mesmo lead pode ter créditos sob o id do RD (antigo) e sob o id do Pipefy: conta os dois, nunca credita de novo a mesma venda
@@ -83,7 +87,16 @@ async function recalcularComissoes({ dryRun = false } = {}) {
             if (revenda && !REVENDA_SEM_CREDITO.includes(revenda) && REVENDA_RECEBE_COMISSAO.has(pciSemEspaco)) {
                 await ajustar(dealId, "revenda", revenda, comissoes.revenda ? comissoes.revenda.valor : 0, pci, classePreco, comissoes.revenda ? comissoes.revenda.comissaoPct : null, rdDealId);
             }
-            if (comissoes.representante) {
+            if (comissoes.representante && iniciosRep) {
+                const el = representanteElegivel(iniciosRep, representante, deal.closed_at);
+                if (!el.ok) {
+                    // fora do período do representante: valor correto = 0 (estorna o que já foi pago por engano)
+                    repForaDoPeriodo.push({ id: dealId, nome: deal.name || "", representante, motivo: el.motivo });
+                    await ajustar(dealId, "representante", comissoes.representante.nome, 0, pci, classePreco, comissoes.representante.comissaoPct, rdDealId);
+                    comissoes.representante = null;
+                }
+            }
+            if (comissoes.representante && iniciosRep) {
                 await ajustar(dealId, "representante", comissoes.representante.nome, comissoes.representante.valor, pci, classePreco, comissoes.representante.comissaoPct, rdDealId);
             }
             if (comissoes.vendedorInterno) {
@@ -95,7 +108,7 @@ async function recalcularComissoes({ dryRun = false } = {}) {
         }
     }
 
-    return { ok: true, total_vendidos: vendidos.length, ajustados, faltando_dado: faltandoDado, erros, detalhes, retidos_aprovacao: retidosAprovacao, retidos_incompletos: retidosIncompletos };
+    return { ok: true, total_vendidos: vendidos.length, ajustados, faltando_dado: faltandoDado, erros, detalhes, retidos_aprovacao: retidosAprovacao, retidos_incompletos: retidosIncompletos, representante_fora_do_periodo: repForaDoPeriodo };
 }
 
 // Recupera PCI de créditos antigos (antes da migration que criou a coluna

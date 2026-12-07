@@ -1425,6 +1425,7 @@ function openRepBmaxModal(idx) {
         <h3>${isEdit ? "Editar" : "Novo"} Representante BMax</h3>
         <div class="form-row"><label>Nome</label><input type="text" id="modalRepNome" value="${esc(rep?.nome || "")}"></div>
         <div class="form-row"><label>Email</label><input type="email" id="modalRepEmail" value="${esc(rep?.email || "")}" placeholder="nome@email.com"></div>
+        <div class="form-row"><label>Início no BMax (comissão só de vendas fechadas a partir desta data)</label><input type="date" id="modalRepDesde" value="${esc(rep?.bmax_desde || "")}"></div>
         <div class="form-row"><label>Telefone</label><input type="tel" id="modalRepTelefone" value="${esc(rep?.telefone || "")}" placeholder="(11) 99999-9999" maxlength="20"></div>
         <div class="form-row"><label>${isEdit ? "Nova senha de acesso ao Portal (deixe vazio para manter)" : "Senha de acesso ao Portal (deixe vazio para não criar login agora)"}</label><input type="password" id="modalRepSenha" value="" placeholder="Mínimo 6 caracteres"></div>
         <div class="form-row"><label><input type="checkbox" id="modalRepConvidarMotor" ${isEdit ? (rep?.tem_login_motor ? 'checked' : '') : 'checked'}> Convidar por e-mail para acessar o Motor PCI</label></div>
@@ -1444,18 +1445,20 @@ async function salvarRepBmax(idx) {
     const senha = $("modalRepSenha").value;
     const convidarMotor = $("modalRepConvidarMotor").checked;
     const ativo = $("modalRepAtivo").checked;
+    const bmax_desde = $("modalRepDesde").value || null;
     if (!nome) { toast("Nome é obrigatório", "error"); return; }
+    if (!bmax_desde && !confirm("Sem a data de início no BMax, este representante NÃO recebe comissão até a data ser preenchida. Continuar?")) return;
     if (senha && senha.length < 6) { toast("Senha deve ter no mínimo 6 caracteres", "error"); return; }
     if (convidarMotor && !email) { toast("Informe o email para convidar ao Motor", "error"); return; }
     let nomeAntigo = null;
     if (idx >= 0) {
         nomeAntigo = ADMIN_REPS_BMAX[idx].nome;
-        Object.assign(ADMIN_REPS_BMAX[idx], { nome, email, telefone, ativo });
+        Object.assign(ADMIN_REPS_BMAX[idx], { nome, email, telefone, ativo, bmax_desde });
     } else {
         if (ADMIN_REPS_BMAX.find(r => r.nome.toLowerCase() === nome.toLowerCase())) {
             toast("Já existe um representante com este nome", "error"); return;
         }
-        ADMIN_REPS_BMAX.push({ nome, email, telefone, ativo });
+        ADMIN_REPS_BMAX.push({ nome, email, telefone, ativo, bmax_desde });
     }
     await saveRepsBmax({ alvoNome: nome, alvoNomeAntigo: nomeAntigo !== nome ? nomeAntigo : undefined, senha: senha || undefined, convidarMotor });
     closeAdminModal();

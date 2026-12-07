@@ -3,6 +3,10 @@ jest.mock("../database", () => ({ sequelize: { query: jest.fn() } }));
 jest.mock("./rd.leads.service", () => ({ getLeads: jest.fn(), getCustomField: jest.fn(), vendaLiberadaParaComissao: jest.fn(() => true) }));
 jest.mock("./cashback.service", () => ({ calcularComissoes: jest.fn() }));
 jest.mock("./saldo.service", () => ({ creditarCashback: jest.fn(), debitarCashback: jest.fn() }));
+jest.mock("./representantesInicio.service", () => {
+    const real = jest.requireActual("./representantesInicio.service");
+    return { ...real, carregarInicios: jest.fn(async () => new Map()) };
+});
 jest.mock("../logger", () => ({ logger: { warn: jest.fn(), info: jest.fn(), error: jest.fn() } }));
 const { sequelize } = require("../database");
 const rd = require("./rd.leads.service"); const cashback = require("./cashback.service"); const saldo = require("./saldo.service");
@@ -77,5 +81,41 @@ describe("vendas retidas (regra de 05/12/2026): sem aprovação ou incompleta n�
         await require("./comissao.service").recalcularComissoes();
         const credRevenda = saldo.creditarCashback.mock.calls.filter(c => c[4] === "revenda");
         expect(credRevenda).toHaveLength(0);
+    });
+});
+
+describe("início do representante no BMax (07/12/2026)", () => {
+    const inicio = require("./representantesInicio.service");
+    const venda = fechado => ({ id: "9100", deal_stage: { id: RD_STAGE_VENDA_EFETIVADA }, amount_total: 10000, closed_at: fechado, user: { name: "Ana" } });
+    const prepara = (fechado, existente) => {
+        saldo.creditarCashback.mockClear(); saldo.debitarCashback.mockClear();
+        rd.getLeads.mockResolvedValue([venda(fechado)]);
+        rd.getCustomField.mockImplementation((d, c) => ({ "REVENDA/LOJA": "Sem revenda", "REPRESENTANTE": "Hugo Carpanese", "PERFIL PCI": "PCI 6", "CLASSE DE PREÇO": "1", "CNPJ": "11222333000181" }[c]));
+        cashback.calcularComissoes.mockResolvedValue({ revenda: null, representante: { nome: "Hugo Carpanese", valor: 170, comissaoPct: 1.7 } });
+        sequelize.query.mockResolvedValue(existente || []);
+        inicio.carregarInicios.mockResolvedValue(new Map([["hugo carpanese", { desde: "2026-11-01", nome: "Hugo Carpanese" }]]));
+    };
+    test("venda fechada ANTES do início não credita o representante", async () => {
+        prepara("2026-10-20");
+        const r = await require("./comissao.service").recalcularComissoes();
+        expect(saldo.creditarCashback).not.toHaveBeenCalled();
+        expect(r.representante_fora_do_periodo).toHaveLength(1);
+    });
+    test("venda fechada ANTES do início estorna o que já tinha sido pago", async () => {
+        prepara("2026-10-20", [{ lead_id: "9100", tipo_agente: "representante", nome: "Hugo Carpanese", total_credito: 170 }]);
+        await require("./comissao.service").recalcularComissoes();
+        expect(saldo.debitarCashback).toHaveBeenCalledWith("Hugo Carpanese", 170, expect.any(String), null, "representante");
+    });
+    test("venda fechada na data de início ou depois credita normalmente", async () => {
+        prepara("2026-11-01");
+        await require("./comissao.service").recalcularComissoes();
+        expect(saldo.creditarCashback).toHaveBeenCalledTimes(1);
+    });
+    test("cadastro ilegível: não credita nem estorna representante", async () => {
+        prepara("2026-10-20", [{ lead_id: "9100", tipo_agente: "representante", nome: "Hugo Carpanese", total_credito: 170 }]);
+        inicio.carregarInicios.mockRejectedValue(new Error("fora do ar"));
+        await require("./comissao.service").recalcularComissoes();
+        expect(saldo.creditarCashback).not.toHaveBeenCalled();
+        expect(saldo.debitarCashback).not.toHaveBeenCalled();
     });
 });

@@ -938,6 +938,24 @@ router.put("/representantes-bmax", authenticate, authorize(["adm"]), async (req,
         const continuacoesPendentes = [];
         const nomesAtivos = representantes.filter(r => r.ativo).map(r => r.nome);
 
+        // Um e-mail = um representante (07/12/2026: cadastrar o mesmo e-mail com o e-mail no campo Nome criou um "segundo Fernando Marques"). Barra duplicata dentro da lista enviada e contra o cadastro.
+        const vistos = new Map();
+        for (const r of representantes) {
+            const em = String(r.email || "").trim().toLowerCase();
+            if (!em || !r.nome || !r.nome.trim()) continue;
+            if (vistos.has(em) && vistos.get(em) !== r.nome.trim()) return res.status(400).json({ error: `O e-mail ${em} já pertence ao representante "${vistos.get(em)}". Edite esse cadastro em vez de criar outro.` });
+            vistos.set(em, r.nome.trim());
+        }
+        if (vistos.size) {
+            const existentes = await sbSistemas('/comercial_representantes_bmax?select=nome,email&email=not.is.null');
+            const renomeando = alvoNomeAntigo && alvoNome && alvoNomeAntigo !== alvoNome ? alvoNomeAntigo : null;
+            for (const ex of existentes || []) {
+                const em = String(ex.email || "").trim().toLowerCase();
+                const dono = vistos.get(em);
+                if (dono && dono !== ex.nome && ex.nome !== renomeando) return res.status(400).json({ error: `O e-mail ${em} já pertence ao representante "${ex.nome}". Edite esse cadastro em vez de criar outro.` });
+            }
+        }
+
         // Renomear é uma operação diferente de editar: precisa mudar a chave primária
         // (nome) do registro existente — e o username de login, se houver — em vez de
         // criar um registro novo e deixar o antigo (com login/e-mail) órfão. Também

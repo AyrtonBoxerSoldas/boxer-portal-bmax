@@ -1458,6 +1458,8 @@ async function salvarRepBmax(idx) {
         if (ADMIN_REPS_BMAX.find(r => r.nome.toLowerCase() === nome.toLowerCase())) {
             toast("Já existe um representante com este nome", "error"); return;
         }
+        const dono = email && ADMIN_REPS_BMAX.find(r => (r.email || "").trim().toLowerCase() === email.toLowerCase());
+        if (dono) { toast(`Este e-mail já é do representante "${dono.nome}". Use Editar nele.`, "error"); return; }
         ADMIN_REPS_BMAX.push({ nome, email, telefone, ativo, bmax_desde });
     }
     await saveRepsBmax({ alvoNome: nome, alvoNomeAntigo: nomeAntigo !== nome ? nomeAntigo : undefined, senha: senha || undefined, convidarMotor });

@@ -29,3 +29,10 @@ Pedido do André em 07/12/2026: encontrar uma solução para **distribuir leads 
 Revenda nova ou modelo em lançamento: pela regra 4, sem compra registrada a revenda é pulada (consequência da regra, não foi discutido à parte).
 
 Ver também [[project-bmax-agente-pci-2026-11-30]] e [[project-bav]].
+
+## Levantamento Luitex (07/12/2026, só leitura)
+- 15 cards hoje PCI 12A/12B com revenda Luitex: **8 com modelo**, 7 sem modelo (consumíveis/"Outro"). Com a regra, **11 não iriam** se o histórico for por loja (CNPJ) e **9** se for pelo grupo (raiz 51051811).
+- 9 dos 15 parecem **registro de venda já feita** (fechados/vendidos, "compra recorrente"), não lead de consumidor (inferência). Nos **6 leads em andamento** normal: bloquearia **2 por loja** (C. D. de Almeida: Hardcut 105X; Evergreen: Hardmig 450/555 MV) e **1 pelo grupo** (Almeida).
+- **Decidir:** histórico vale por loja ou pelo grupo? E registro de venda já feita/consumíveis entra na regra?
+- **Fonte que funcionou:** tabela `vendas` do `bsis.db` (CNPJ, código/nome do produto, data, tipo de operação), cópia diária em `Fileserver - Documentos/COMERCIAL/Gestor/Salescope/bsis.db`. Cards: `bmax_pipefy_cache_cards`; data de envio: `bmax_pci12_tracking`/`bmax_pci12a_prazo`.
+- Atenção: o mesmo modelo tem vários códigos (220V/380V) e há acessórios com o nome da máquina; casar por modelo exige tabela de equivalência.

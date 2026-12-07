@@ -5,7 +5,7 @@ metadata:
   type: project
 ---
 
-# Pendências atuais do Portal BMax (atualizada em 04/12/2026)
+# Pendências atuais do Portal BMax (atualizada em 07/12/2026)
 
 Esta é a lista atual. A mesma lista está na seção 6 do `Documentação/Registro_Mudancas_Portal_BMax_23-25-11-2026.md` (até 25/11) e no `Documentação/Registro_Mudancas_Portal_BMax_26-27-11-2026.md` (26 e 27/11). `project_bmax_pendencias.md` é só histórico de novembro e não vale mais.
 
@@ -97,3 +97,4 @@ O trabalho está resumido em `project_bmax_margem_fatos_2026_11_27.md` e entregu
 55. **No ar em 04/12/2026 (deploy 359b829):** borda vermelha em PCI 12 pendente; para a revenda PCI 12 pendentes e 12A abertos no topo; Agente PCI tambem em Em contato; pacote de 01/12 (60 dias -> Perdidos, valor > 0, comentarios, rastreio 12A no Pipefy, RD removido, RD: Industria pelo agente). Falta conferir a tela real logado como revenda (o Claude nao entra com senha: o Andre loga no navegador do app).
 56. **Motor no ar (04/12/2026):** Consulta de Lead diz que a fonte e o Pipefy (commit 0db3edb, GitHub Action deploy_on_push -> Cloudflare Pages bmax-motor).
 57. **Abertos do PCI12/12A:** trocar RD: Industria por RD: BMAX ao encerrar o 12A? view vw_bmax_pci12a (DDL, autorizacao); remover da Vercel AGENTE_PCI_REVISAO_DESDE/AGENTE_PCI_LIMITE_DIA/AGENTE_PCI_LIMITE_ATE se ainda existirem. Sessoes paralelas no repo: ver feedback_bmax_sessoes_paralelas.md.
+58. **EVOLUCAO 2027 (meta ~marco/2027) — distribuir PCI 12 so para revenda com historico recente de compra daquela maquina, como processo:** hoje a escolha usa apenas raio, proximidade e classe; ha lead indo para revenda que nunca comprou o produto (risco de vender outra marca; exemplo do Andre: Alugaasolda, ainda nao conferido nos dados). Usar dados do BAV/ZEN. Detalhes e decisoes abertas: project_bmax_pci12_historico_compra_2027.md (07/12/2026).

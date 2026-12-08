@@ -217,6 +217,7 @@ router.get("/users", authenticate, authorize(["adm"]), async (req, res) => {
                 const canon = canonRepsByEmail[u.username.toLowerCase()] || canonRepsMap[u.username];
                 entry.email = canon?.email || rep?.email || null;
                 entry.telefone = canon?.telefone || null;
+                entry.repNome = canon ? canon.nome : null; // nome do CADASTRO (o username do login costuma ser o e-mail): é por ele que a tela edita o representante certo
                 entry.ativo = canon ? canon.ativo : true;
                 entry.temLoginMotor = !!canon?.tem_login;
                 // Marca pelo NOME canônico (não pelo username) — é essa chave que o
@@ -1051,7 +1052,15 @@ router.put("/representantes-bmax", authenticate, authorize(["adm"]), async (req,
             if (!alvo.email) return res.status(400).json({ error: "E-mail é obrigatório para criar acesso ao Portal" });
 
             const hashedPassword = await bcrypt.hash(senha, 10);
-            const existingUser = await User.findOne({ where: { username: alvo.nome } });
+            // O login pode estar com o nome (legado) ou com o e-mail (padrão desde 11/09/2026) como username: procura pelos dois e pelo e-mail
+            // gravado em Representante. Antes só olhava o nome, não achava o login do e-mail e criava OUTRO login, sem vínculo com nada (08/12/2026).
+            const emailLogin = String(alvo.email).trim().toLowerCase();
+            let existingUser = await User.findOne({ where: { username: alvo.nome, role: "representante" } });
+            if (!existingUser) existingUser = await User.findOne({ where: sequelize.where(sequelize.fn("lower", sequelize.col("username")), emailLogin) });
+            if (!existingUser) {
+                const repLink = await Representante.findOne({ where: { email: alvo.email } });
+                if (repLink) existingUser = await User.findOne({ where: { id: repLink.user_id, role: "representante" } });
+            }
 
             if (existingUser) {
                 existingUser.password = hashedPassword;
@@ -1059,7 +1068,7 @@ router.put("/representantes-bmax", authenticate, authorize(["adm"]), async (req,
                 await Representante.upsert({ user_id: existingUser.id, email: alvo.email });
             } else {
                 await sequelize.transaction(async (transaction) => {
-                    const createdUser = await User.create({ username: alvo.nome, password: hashedPassword, role: "representante" }, { transaction });
+                    const createdUser = await User.create({ username: emailLogin, password: hashedPassword, role: "representante" }, { transaction });
                     await Representante.create({ user_id: createdUser.id, email: alvo.email }, { transaction });
                 });
             }

@@ -229,7 +229,7 @@ function renderAdminUsers() {
 
         let acoes = "";
         if (u.role === "representante") {
-            acoes = `<button class="btn btn-sm" onclick="editarRepresentanteDeUsuarios('${esc(u.username)}')">Editar</button>`;
+            acoes = `<button class="btn btn-sm" onclick="editarRepresentanteDeUsuarios('${esc(u.repNome || u.username)}','${esc(u.email || "")}')">Editar</button>`;
             if (u.id) acoes += ` <button class="btn btn-sm btn-danger" onclick="deleteUser(${u.id},'${esc(u.username)}')">Excluir login</button>`;
             else acoes += ` <button class="btn btn-sm btn-danger" onclick="excluirRepresentanteCanonico('${esc(u.username)}')">Excluir</button>`;
         } else if (u.role === "revenda") {
@@ -319,12 +319,14 @@ async function excluirRepresentanteCanonico(nome) {
 
 // Abre o modal de representante (mesmo modal da antiga aba "Representantes") a
 // partir da aba Usuários, que agora é a fonte única de gestão de representantes.
-function editarRepresentanteDeUsuarios(nome) {
-    const idx = ADMIN_REPS_BMAX.findIndex(r => r.nome === nome);
-    openRepBmaxModal(idx >= 0 ? idx : undefined);
-    if (idx < 0) {
-        setTimeout(() => { const el = $("modalRepNome"); if (el) el.value = nome; }, 0);
-    }
+// Editar NUNCA cria cadastro novo: acha o representante pelo nome do cadastro, ou pelo e-mail do login (o username do login costuma ser o e-mail).
+// Se não achar, avisa — antes abria um "Novo representante" com o e-mail no Nome e criava um cadastro e um login duplicados, sem vínculo (08/12/2026).
+function editarRepresentanteDeUsuarios(nome, email) {
+    let idx = ADMIN_REPS_BMAX.findIndex(r => r.nome === nome);
+    const em = String(email || nome || "").trim().toLowerCase();
+    if (idx < 0 && em) idx = ADMIN_REPS_BMAX.findIndex(r => (r.email || "").trim().toLowerCase() === em);
+    if (idx < 0) { toast("Cadastro do representante não encontrado. Atualize a página; não crie um novo.", "error"); return; }
+    openRepBmaxModal(idx);
 }
 
 // ─── WhatsApp (canal só de aviso) ────────────────────────────

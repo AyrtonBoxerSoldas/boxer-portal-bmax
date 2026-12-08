@@ -99,7 +99,7 @@ function clean(value) {
 // tinha, so que sem CNPJ pra usar como chave. E-mail e a chave estavel aqui
 // (obrigatorio nos 3 papeis, unico por pessoa/login). Acha por e-mail e
 // REAPROVEITA (reativa + atualiza) em vez de duplicar; sem match, cria novo.
-async function upsertCadastroCanonico(tabela, emailBusca, dadosNovos) {
+async function upsertCadastroCanonico(tabela, emailBusca, dadosNovos, { preservarNome = false } = {}) {
     const emailLimpo = (emailBusca || "").trim().toLowerCase();
     let existente = null;
     if (emailLimpo) {
@@ -107,6 +107,9 @@ async function upsertCadastroCanonico(tabela, emailBusca, dadosNovos) {
         existente = (candidatos || []).find(r => (r.email || "").trim().toLowerCase() === emailLimpo) || null;
     }
     if (existente) {
+        // O nome do cadastro é a chave que o RD/Pipefy, as revendas e a cobertura usam. Criar login NÃO pode renomeá-lo
+        // (08/12/2026: login criado com o e-mail no campo Nome renomeou "Francisco Campopiano" e ele perdeu cards e revendas).
+        if (preservarNome) { const { nome, ...resto } = dadosNovos; dadosNovos = resto; }
         await sbSistemas(`/${tabela}?id=eq.${existente.id}`, 'PATCH', dadosNovos);
         logger.error({ message: `Cadastro pré-existente reaproveitado em ${tabela} (não duplicado)`, id: existente.id, email: emailLimpo });
         return { id: existente.id, reaproveitado: true };
@@ -264,7 +267,7 @@ async function createUser(req, res) {
                     email: email || null,
                     telefone: telefone || null,
                     ativo: true
-                });
+                }, { preservarNome: true });
             } catch (e) {
                 logger.error({ message: "Falha ao salvar representante em comercial_representantes_bmax", error: e.message });
             }

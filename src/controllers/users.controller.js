@@ -278,6 +278,7 @@ async function createUser(req, res) {
             } catch (e) {
                 logger.error({ message: "Falha ao criar acesso do Motor para representante", error: e.message });
             }
+            await require("../services/acessoMotor.service").garantirAcessoMotor(email, name, "representante");
         }
 
         if (role === "revenda") {
@@ -415,6 +416,7 @@ async function createUser(req, res) {
             } catch (e) {
                 logger.error({ message: "Falha ao criar acesso do Motor para funcionário", error: e.message });
             }
+            await require("../services/acessoMotor.service").garantirAcessoMotor(email, name, "usuario");
         }
 
         if (role === "adm") {
@@ -434,6 +436,7 @@ async function createUser(req, res) {
             } catch (e) {
                 logger.error({ message: "Falha ao enviar convite do Motor para admin", error: e.message });
             }
+            await require("../services/acessoMotor.service").garantirAcessoMotor(email, name, "usuario");
         }
 
         // Envia email consolidado com credenciais para Portal e Motor

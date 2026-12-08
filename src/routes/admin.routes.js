@@ -1027,6 +1027,9 @@ router.put("/representantes-bmax", authenticate, authorize(["adm"]), async (req,
             );
         }
 
+        // Representante ativo com e-mail sempre tem acesso ao Motor (não depende mais de "convidar")
+        for (const r of representantes) if (r.ativo && r.email) await require("../services/acessoMotor.service").garantirAcessoMotor(r.email, r.nome, "representante");
+
         // Espelha na chave legada que o bmax-motor ainda lê diretamente (comercial_bmax_config),
         // para não depender de alterar o index.html do Motor nesta consolidação.
         try {

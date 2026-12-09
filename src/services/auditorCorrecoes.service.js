@@ -322,18 +322,28 @@ async function opcoesRevendaRep(d) {
     return (d._opcoesRR = { revenda: f("revenda_loja"), representante: f("representante") });
 }
 
+// RODÍZIO (André, 09/12/2026): quando há mais casos que o limite da rodada, o ponto de partida avança a cada janela de 6 horas (sem guardar estado), para nenhum card ficar
+// para trás. Cada rodada trata exatamente `max` casos e a seguinte começa onde esta parou.
+function rodizioInicio(total, max, agora = Date.now()) {
+    if (total <= max) return 0;
+    return (Math.floor(agora / (6 * 3600 * 1000)) * max) % total;
+}
+const girar = (lista, inicio) => [...lista.slice(inicio), ...lista.slice(0, inicio)];
+
 const MAX_RR_ABERTOS = 10;
 // Cards ABERTOS com "Sem revenda"/"Sem representante" incoerentes: corrige com certeza (Motor alta) e avisa o que é só conferência. Nunca mexe em card que já tem revenda/representante real.
 async function verificarRevendaRepAbertos(cards, d, { aplicar = false, registrar = async () => {}, feito = () => {}, duvida = () => {} } = {}) {
-    const r = { examinados: 0, corrigidos: 0 };
-    for (const raw of cards) {
-        if (r.examinados >= MAX_RR_ABERTOS) break;
-        const fase = raw.current_phase && raw.current_phase.name;
-        if (!FASES_ABERTAS.has(fase)) continue;
-        if (!dentroDaJanelaPortal(raw)) continue;
+    const r = { examinados: 0, corrigidos: 0, candidatos: 0 };
+    const fila = cards.filter(raw => {
+        if (!FASES_ABERTAS.has(raw.current_phase && raw.current_phase.name) || !dentroDaJanelaPortal(raw)) return false;
         const pci = campoDoCard(raw, "perfil_pci"), revenda = campoDoCard(raw, "revenda_loja"), rep = campoDoCard(raw, "representante");
         const semRev = /^sem\s*revenda$/.test(semAcento(revenda)), semRep = /^sem\s*representante$/.test(semAcento(rep));
-        if (!(semRev || semRep) || !A.pciKey(pci) || /^PCI(1[2-9]|X)/.test(A.pciKey(pci))) continue;   // só PCI 1 a 11 (lead da Boxer); 12 em diante o Portal conduz
+        return (semRev || semRep) && !!A.pciKey(pci) && !/^PCI(1[2-9]|X)/.test(A.pciKey(pci));   // só PCI 1 a 11 (lead da Boxer); 12 em diante o Portal conduz
+    });
+    r.candidatos = fila.length;
+    for (const raw of girar(fila, rodizioInicio(fila.length, MAX_RR_ABERTOS))) {
+        if (r.examinados >= MAX_RR_ABERTOS) break;
+        const pci = campoDoCard(raw, "perfil_pci"), revenda = campoDoCard(raw, "revenda_loja"), rep = campoDoCard(raw, "representante");
         r.examinados++;
         const c = { id: String(raw.id), titulo: raw.title || "" };
         const an = await analisarSeguro(raw, d);
@@ -362,6 +372,7 @@ async function verificarVendidos(cards, d, opts = {}) {
     const { aplicar = false, registrar = async () => {}, feito = () => {} } = opts;
     const r = { total: 0, incompletos: 0, recentes: 0, antigos: 0, porCampo: {}, alertas: [], corrigidos: 0 };
     let tratados = 0;
+    const fila = [];   // casos que precisam de conferência (triagem barata, sem rede); depois tratados em rodízio
     for (const raw of cards) {
         if (!ehFaseVendida(raw.current_phase && raw.current_phase.name)) continue;
         r.total++;
@@ -383,6 +394,11 @@ async function verificarVendidos(cards, d, opts = {}) {
         const precisaCoerencia = semPci && !acess;
         const precisaRR = !acess && !!pciK && !/^PCI(1[2-9]|X)/.test(pciK) && (/^sem\s*(revenda|representante)$/.test(semAcento(base.revenda)) || /^sem\s*(revenda|representante)$/.test(semAcento(base.representante)));
         if (!lac0.length && !cepVazio && !precisaCoerencia && !pciRealEmAcessorio && !precisaRR) continue;
+        fila.push({ raw, cnpj, base, lac0, cepVazio, cls, acess, pciK, semPci, pciRealEmAcessorio, precisaCoerencia, precisaRR });
+    }
+    r.candidatos = fila.length;
+    for (const it of girar(fila, rodizioInicio(fila.length, MAX_VENDIDOS_POR_RODADA))) {
+        const { raw, cnpj, base, lac0, cepVazio, cls, acess, pciK, semPci, pciRealEmAcessorio, precisaCoerencia, precisaRR } = it;
         const c = { id: String(raw.id), titulo: raw.title || "" };
         const link = `https://app.pipefy.com/open-cards/${c.id}`;
         if (tratados >= MAX_VENDIDOS_POR_RODADA) {
@@ -680,7 +696,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
 }
 
 module.exports = {
-    planejarRevendaRep,
+    planejarRevendaRep, rodizioInicio, girar,
     rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
     ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
 };

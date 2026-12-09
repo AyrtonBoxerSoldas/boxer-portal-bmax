@@ -12,5 +12,10 @@ describe("justificativa de divergência Pipefy x ZEN", () => {
         expect(J.acharJustificativa([com("Maria Gestora", "Divergência justificada: bonificação")])).not.toBeNull();
         delete process.env.AUDITOR_JUSTIFICADORES;
     });
+    test("Julio e Bruno (primeiro nome) também são autorizados; outro nome não", () => {
+        expect(J.acharJustificativa([com("Julio Silva", "Divergência justificada: bonificação")])).not.toBeNull();
+        expect(J.acharJustificativa([com("Bruno Barichelo", "Divergência justificada: bonificação")])).not.toBeNull();
+        expect(J.acharJustificativa([com("Brunella Souza", "Divergência justificada: bonificação")])).toBeNull();
+    });
     test("comentário comum do autorizado não é justificativa", () => { expect(J.acharJustificativa([com("André Coelho", "Cliente confirmou o pedido")])).toBeNull(); });
 });

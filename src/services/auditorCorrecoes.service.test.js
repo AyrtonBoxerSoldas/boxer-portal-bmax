@@ -285,3 +285,12 @@ describe("coerência de revenda e representante com o Motor (09/12/2026)", () =>
         expect(C.planejarRevendaRep({ revenda: "Sem revenda", representante: "x", analise: { ...an(), catalogo: { tipo: "acessorio" } }, opcoes }).plano).toEqual([]);
     });
 });
+
+describe("rodízio dos casos por rodada (09/12/2026)", () => {
+    test("até o limite não gira; acima, avança `max` por janela de 6 h e dá a volta sem deixar ninguém para trás", () => {
+        expect(C.rodizioInicio(10, 15, 0)).toBe(0);
+        const seis = 6 * 3600 * 1000, n = 40, max = 15, vistos = new Set();
+        for (let i = 0; i < 3; i++) { const ini = C.rodizioInicio(n, max, i * seis); C.girar([...Array(n).keys()], ini).slice(0, max).forEach(x => vistos.add(x)); }
+        expect(vistos.size).toBe(n);
+    });
+});

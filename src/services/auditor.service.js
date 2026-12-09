@@ -60,6 +60,18 @@ function criarContexto({ dryRun, rodada = "manual" }) {
                 const rows = await sequelize.query(`SELECT DISTINCT lead_id FROM bmax_transacoes WHERE tipo = 'credito' AND lead_id IS NOT NULL`, { type: QueryTypes.SELECT });
                 return new Set(rows.map(r => String(r.lead_id)));
             },
+            // Saldo líquido de comissão por card (lead do Pipefy ou id antigo do RD) junto do card no cache do Pipefy, inclusive cards FORA do escopo,
+            // que a lista do robô (getLeads) já descarta e por isso nunca estorna
+            async creditosComCard() {
+                return sequelize.query(
+                    `WITH liq AS (
+                        SELECT lead_id, tipo_agente, revenda, SUM(CASE WHEN tipo = 'credito' THEN valor ELSE -valor END)::float AS liquido
+                          FROM bmax_transacoes WHERE lead_id IS NOT NULL GROUP BY 1, 2, 3
+                         HAVING SUM(CASE WHEN tipo = 'credito' THEN valor ELSE -valor END) >= 0.01)
+                     SELECT liq.lead_id, liq.tipo_agente, liq.revenda, liq.liquido, c.card_id::text AS card_id, c.card
+                       FROM liq LEFT JOIN bmax_rd_pipefy_map m ON m.rd_deal_id = liq.lead_id
+                       JOIN bmax_pipefy_cache_cards c ON c.card_id::text = COALESCE(m.pipefy_card_id::text, liq.lead_id)`, { type: QueryTypes.SELECT });
+            },
             async pcixPrazos() {
                 return sequelize.query(`SELECT deal_id, iniciado_em FROM bmax_pcix_prazo WHERE encerrado_em IS NULL`, { type: QueryTypes.SELECT });
             },
@@ -160,6 +172,41 @@ async function checarSaldoVsRazao() {
 }
 
 // Volume de créditos em 24h acima do limite do monitor dos robôs (incidente de 24/11). Só lê; não envia o e-mail do monitor.
+// COMISSÃO EM VENDA FORA DO ESCOPO BMAX (André, 09/12/2026): consumível ou produto fora da tabela BMax não gera comissão. O robô de comissões não
+// enxerga essas vendas (getLeads as descarta antes do cálculo), então crédito antigo ou lançado à mão nelas fica para sempre. O auditor só AVISA;
+// o estorno é decisão do André (em 09/12/2026 foram estornados 18 cards, R$ 1.469,14). Um achado por card, com as contas e os valores.
+function achadosCreditoForaEscopo(rows) {
+    const E = require("./escopoBmax.service");
+    const campo = (card, id) => { const f = ((card && card.fields) || []).find(x => x.field && x.field.id === id); return f && f.value != null ? String(f.value) : ""; };
+    const porCard = new Map();
+    for (const r of rows) {
+        const card = typeof r.card === "string" ? JSON.parse(r.card) : (r.card || {});
+        const maquina = campo(card, "m_quina_de_interesse"), segmento = campo(card, "segmento_de_produto"), pci = campo(card, "perfil_pci");
+        let pciEscopo = pci; try { pciEscopo = E.pciParaEscopo(pci, card.created_at, false); } catch (_) { /* usa o PCI como está */ }
+        const motivo = E.motivoForaDoEscopo(maquina, segmento, pciEscopo);
+        if (!motivo) continue;
+        const id = String(r.card_id);
+        const a = porCard.get(id) || { id, titulo: String(card.title || id).trim(), motivo, maquina, pci, responsavel: campo(card, "respons_vel").replace(/^\[\s*"?|"?\s*\]$/g, "").trim(), contas: [], total: 0 };
+        a.contas.push({ conta: r.revenda, agente: r.tipo_agente, valor: Number(Number(r.liquido).toFixed(2)), lead: r.lead_id });
+        a.total = Number((a.total + Number(r.liquido)).toFixed(2));
+        porCard.set(id, a);
+    }
+    return [...porCard.values()].map(a => {
+        const oQue = a.motivo === "consumivel" ? "consumível" : "produto fora da tabela BMax";
+        return {
+            chave: `credito_fora_escopo:${a.id}`, grupo: "dinheiro", checagem: "credito_fora_escopo", severidade: "alta",
+            titulo: `"${a.titulo}": ${brl(a.total)} de comissão creditada em venda fora do escopo BMax (${oQue}: ${String(a.maquina).replace(/[\[\]"]/g, "").slice(0, 60)}) para ${a.contas.map(c => `${c.conta} ${brl(c.valor)}`).join(", ")}`,
+            detalhe: { card: a.id, nome: a.titulo, motivo: a.motivo, maquina: a.maquina, pci: a.pci, total: a.total, contas: a.contas, responsavel: a.responsavel || "(ninguém)" },
+            link: linkCard(a.id),
+            acao: "Consumível ou produto fora da tabela BMax não gera comissão, e o robô não estorna sozinho. Conferir a venda: se o card estiver certo, decidir o estorno; se a Máquina de interesse estiver errada, corrigir no Pipefy.",
+        };
+    });
+}
+
+async function checarCreditoForaEscopo(ctx) {
+    return achadosCreditoForaEscopo(await ctx.db.creditosComCard());
+}
+
 async function checarCreditosAnormais() {
     const porTipo = await sequelize.query(
         `SELECT tipo_agente, count(*)::int n, COALESCE(sum(valor),0)::float v FROM bmax_transacoes
@@ -579,6 +626,7 @@ const CHECAGENS = [
     { id: "vendas_zen", grupo: "cards", cobre: ["venda_sem_nota_zen", "venda_valor_zen", "venda_produto_zen", "venda_sem_cnpj_zen"], roda: checarVendasZen },
     { id: "mudancas_campos", grupo: "cards", cobre: ["mudanca_campos"], roda: checarMudancasCampos },
     { id: "pci12a_sem_resposta", grupo: "prazos", cobre: ["pci12a_sem_resposta"], roda: checarPci12aSemResposta },
+    { id: "credito_fora_escopo", grupo: "dinheiro", cobre: ["credito_fora_escopo"], roda: checarCreditoForaEscopo },
     { id: "rodada_perdida", grupo: "robos", cobre: ["auditor_rodada_perdida"], roda: checarRodadaPerdida },
 ];
 
@@ -631,6 +679,7 @@ const TEMAS = [
     ["correcao_duvida", "19. Dúvida do auditor: etiqueta ou responsável que ele não corrigiu"],
     ["cheque_usado_sem_baixa", "17. Cheque de cashback usado no ZEN sem baixa no Portal"],
     ["cheque_codigo_desconhecido", "18. Pedido do ZEN cita cheque que não existe no Portal"],
+    ["credito_fora_escopo", "20. Comissão creditada em venda fora do escopo BMax (consumível ou fora da tabela)"],
 ];
 const ORDEM_SEV = { alta: 0, media: 1, baixa: 2 };
 const ordemTema = c => { const i = TEMAS.findIndex(t => t[0] === c); return i < 0 ? TEMAS.length : i; };
@@ -874,4 +923,5 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
 module.exports = {
     rodarAuditoria, reconciliar, montarEmail, CHECAGENS, REAVISO_DIAS, TEMAS,
     checarRodadaPerdida, checarPci12Responsavel, checarVendaSemDados, checarPciXProduto, checarMudancasCampos, checarPci12aSemResposta, checarVendasZen, checarChequesZen,
+    checarCreditoForaEscopo, achadosCreditoForaEscopo,
 };

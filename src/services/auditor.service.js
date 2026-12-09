@@ -667,7 +667,15 @@ function blocoCorrecoes(corr) {
         <ul style="margin:0;padding-left:18px;font-size:13px">${lista.slice(0, ate).map(li).join("")}${lista.length > ate ? `<li style="list-style:none;margin-left:-18px;color:#555">... e mais ${lista.length - ate}.</li>` : ""}</ul>`;
 }
 
-function montarEmail({ novos = [], pendentes = [], lembretes = [], abertosTotal = 0, atuais = [], linhas = [], correcoes = null }) {
+// Resumo das duas planilhas fixas (cards x NF do ZEN e leads sem CNPJ válido), sempre no e-mail, mesmo zeradas
+function blocoAnexosFixos(a) {
+    if (!a) return "";
+    const nf = a.nf.total ? `${a.nf.total} (${Object.entries(a.nf.porTipo).map(([t, n]) => `${esc(t)}: ${n}`).join(" · ")})` : "0";
+    return `<div style="background:#eef2fb;border-left:4px solid #1d327b;padding:8px 12px;margin:12px 0;font-size:13px"><strong>Planilhas anexas (sempre as duas):</strong><br>
+        Cards que não bateram com a NF do ZEN: <strong>${nf}</strong><br>Leads sem CNPJ válido (Lead e Em contato): <strong>${a.semCnpj}</strong></div>`;
+}
+
+function montarEmail({ novos = [], pendentes = [], lembretes = [], abertosTotal = 0, atuais = [], linhas = [], correcoes = null, anexosFixos = null }) {
     const pend = pendentes.length ? pendentes : lembretes;   // "lembretes" = nome antigo, mantido por compatibilidade
     const porChave = new Map();
     for (const l of linhas) if (!porChave.has(l.chave)) porChave.set(l.chave, l);
@@ -702,7 +710,7 @@ function montarEmail({ novos = [], pendentes = [], lembretes = [], abertosTotal 
     const html = `<div style="font-family:Arial,sans-serif;max-width:720px;margin:0 auto;padding:20px">
         <h2 style="color:#1d327b;margin-bottom:4px">Auditor diário do BMAX</h2>
         <p style="margin-top:0;color:#555"><strong>${abertosTotal}</strong> caso(s) em aberto · <strong style="color:#b45309">${novos.length} novo(s)</strong> nesta rodada · ${antigas} aberto(s) há 7 dias ou mais. Só aparecem casos que ainda precisam de ação.</p>
-        ${blocoCorrecoes(correcoes)}${bloco("Novos nesta rodada", novos.filter(a => !ehCobranca(a)), true)}${tabelaResp}${bloco("Pendentes de resolução", pend.filter(a => !ehCobranca(a)), false)}${atuais.some(ehCobranca) ? blocoCobranca12a(atuais.filter(ehCobranca)) : ""}
+        ${blocoAnexosFixos(anexosFixos)}${blocoCorrecoes(correcoes)}${bloco("Novos nesta rodada", novos.filter(a => !ehCobranca(a)), true)}${tabelaResp}${bloco("Pendentes de resolução", pend.filter(a => !ehCobranca(a)), false)}${atuais.some(ehCobranca) ? blocoCobranca12a(atuais.filter(ehCobranca)) : ""}
         <p style="font-size:12px;color:#666;margin-top:24px">Aviso automático do Portal BMAX. O auditor corrige sozinho o que tem certeza (etiqueta &quot;RD: Indústria&quot; e responsável nos dois campos) e deixa um comentário no card; aqui só aparece o que ele tem dúvida ou não consegue resolver. O que foi resolvido deixa de aparecer. Detalhes em Gestão &gt; Auditor diário.</p></div>`;
     return { assunto, html };
 }
@@ -825,8 +833,19 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
             logger.error({ message: resumo.erroEmail });
         } else {
             const linhas = R.linhasDeAcao(atuais, { novos: new Set(r.novos.map(a => a.chave)), primeiraVez: new Map(abertos.map(a => [a.chave, a.primeira_vez])), temas: new Map(TEMAS), agora: new Date(), cardsPorId });
-            const { assunto, html } = montarEmail({ novos: r.novos, pendentes: r.persistentes, abertosTotal: atuais.length, atuais, linhas, correcoes });
+            // Anexos fixos (André, 09/12/2026): cards x NF do ZEN (todos os abertos) e leads sem CNPJ válido, sempre juntos do e-mail
             const anexos = [];
+            let anexosFixos = null;
+            try {
+                const A = require("./auditorAnexos.service");
+                const nfLinhas = await A.carregarNfAbertos(sequelize);
+                let semCnpj = [];
+                try { semCnpj = await require("./agentePciResumo.service").listarLeadsSemCnpj(sequelize); } catch (e) { ctx.avisos.push("Lista de leads sem CNPJ não gerada: " + String(e.message).slice(0, 100)); }
+                anexos.push({ filename: `Auditor_BMAX_cards_x_NF_ZEN_${hojeBRT()}.xlsx`, content: await A.gerarPlanilhaNf(nfLinhas) });
+                anexos.push({ filename: `Auditor_BMAX_leads_sem_CNPJ_valido_${hojeBRT()}.xlsx`, content: await A.gerarPlanilhaSemCnpj(semCnpj) });
+                anexosFixos = { nf: { total: nfLinhas.length, porTipo: A.contagemNf(nfLinhas) }, semCnpj: semCnpj.length };
+            } catch (e) { ctx.avisos.push("Planilhas fixas do auditor não geradas: " + String(e.message).slice(0, 100)); }
+            const { assunto, html } = montarEmail({ novos: r.novos, pendentes: r.persistentes, abertosTotal: atuais.length, atuais, linhas, correcoes, anexosFixos });
             try { anexos.push({ filename: `Auditor_BMAX_acoes_por_responsavel_${hojeBRT()}.xlsx`, content: await R.gerarPlanilha(linhas) }); } catch (e) { ctx.avisos.push("Planilha do auditor não gerada: " + String(e.message).slice(0, 100)); }
             const enviado = await sendEmail(destino, assunto, html, { anexos }).catch(() => false);
             if (enviado === false) {

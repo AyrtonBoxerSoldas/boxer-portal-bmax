@@ -142,7 +142,7 @@ function lerCard(card) {
     const campo = id => { const f = (card.fields || []).find(x => x.field && x.field.id === id); if (!f || f.value == null) return null; const v = String(f.value).trim(); return v ? v.replace(/^\[\s*"?|"?\s*\]$/g, "").replace(/\\"/g, '"') : null; };
     return {
         id: String(card.id), titulo: card.title || "", fase: card.current_phase && card.current_phase.name, faseId: card.current_phase && card.current_phase.id,
-        etiquetas: (card.labels || []).map(l => l.name), criadoEm: card.created_at, cnpj: so(campo("cnpj")),
+        etiquetas: require("./etiquetasEfetivas").etiquetasEfetivasDoCard(card), criadoEm: card.created_at, cnpj: so(campo("cnpj")),
         pci: campo("perfil_pci"), classe: campo("classe_de_pre_o"), revenda: campo("revenda_loja"), representante: campo("representante"), segmento: campo("segmento_de_produto"),
         maquina: campo("m_quina_de_interesse"), cep: campo("cep"), contato: campo("nome_do_contato"), email: campo("e_mail"), telefone: campo("telefone"), valorTxt: campo("valor_total"), estado: campo("estado"), cidade: campo("cidade"), responsavel: campo("respons_vel"),
         faixa: campo("faixa_de_valor"), campanha: campo("campanha"), origemLead: campo("origem"), aplicacao: campo("aplica_o"), historico: campo("hist_rico_da_conversa"), oportunidade: campo("oportunidade_comercial"), notas: campo("notas"), interesse: campo("interesse_compra_ou_revenda"), produtosTxt: campo("produtos"), recomendado: campo("produto_recomendado"), investimento: campo("investimento"), fonte: campo("fonte"),

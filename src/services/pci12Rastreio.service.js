@@ -4,6 +4,7 @@
 // Só ADICIONA etiquetas (nunca remove as que o card já tem).
 
 const { logger } = require("../logger");
+const EF = require("./etiquetasEfetivas");
 
 const ETIQUETAS = {
     atende: { id: "318239917", nome: "12A – Revenda atende" },
@@ -13,6 +14,7 @@ const ETIQUETAS = {
 };
 const CAMPOS = { assumiuEm: "revenda_assumiu_em_12a", venceEm: "prazo_12a_vence_em", fechamento: "data_de_fechamento", motivo: "motivo_de_perda", obsPerda: "observa_o_da_perda" };
 const PRAZO_DIAS = 60;
+const PIPE_ID = "307242360";   // CRM BOXER SOLDAS
 
 // motivo do Portal -> opção do campo "Motivo de perda" do Pipefy (o texto original do Portal vai sempre na observação)
 const MOTIVO_PIPEFY = {
@@ -32,7 +34,7 @@ const somaDias = (d, n) => new Date(new Date(d).getTime() + n * 86400000);
 
 function padrao() {
     const P = require("./pipefy.service");
-    return { pipefyFetch: P.pipefyFetch, updateCardField: P.updateCardField, createComment: P.createComment, resolverCardId: require("./pipefyLeads.service").resolverCardId, modo: process.env.CRM_PROVIDER || "pipefy" };
+    return { pipefyFetch: P.pipefyFetch, getPipeLabels: P.getPipeLabels, updateCardField: P.updateCardField, createComment: P.createComment, resolverCardId: require("./pipefyLeads.service").resolverCardId, modo: process.env.CRM_PROVIDER || "pipefy" };
 }
 
 // Soma a etiqueta às que o card já tem (nunca remove nenhuma)
@@ -40,6 +42,25 @@ async function adicionarEtiqueta(deps, cardId, etiquetaId) {
     const vivo = (await deps.pipefyFetch(`query($id: ID!) { card(id: $id) { labels { id } } }`, { id: String(cardId) })).card;
     const ids = [...new Set([...(vivo && vivo.labels || []).map(l => String(l.id)), String(etiquetaId)])];
     await deps.pipefyFetch(`mutation($id: ID!, $l: [ID]) { updateCard(input: { id: $id, label_ids: $l }) { card { id } } }`, { id: String(cardId), l: ids });
+}
+
+// 12A VENDIDO PELA REVENDA (André, 09/12/2026): o card sai de "RD: Indústria" e vai para "RD: BMAX" (responsabilidade da revenda) com a etiqueta
+// "12A – Vendido (revenda)". O Portal segue lendo o card como venda Indústria (etiquetasEfetivas.js), então nada some e a comissão não muda.
+// PCI12A_TROCA_ETIQUETA=ligado liga a troca; qualquer outro valor (padrão) = SIMULAÇÃO: só registra no log o que trocaria. Idempotente.
+async function trocarEtiquetaVendido(deps, cardId) {
+    if (!deps.getPipeLabels) return { trocou: false, motivo: "sem leitura das etiquetas do pipe" };
+    const ligado = String(deps.modoTroca !== undefined ? deps.modoTroca : process.env.PCI12A_TROCA_ETIQUETA || "").toLowerCase() === "ligado";
+    const lista = await deps.getPipeLabels(PIPE_ID);
+    const idDe = nome => { const e = lista.find(l => l.name === nome); return e ? String(e.id) : null; };
+    const ids = { bmax: idDe(EF.ETIQUETA_BMAX), industria: idDe(EF.ETIQUETA_INDUSTRIA), vendido: ETIQUETAS.vendido.id };
+    if (!ids.bmax) throw new Error('etiqueta "RD: BMAX" não encontrada no pipe');
+    const vivo = (await deps.pipefyFetch(`query($id: ID!) { card(id: $id) { labels { id name } } }`, { id: String(cardId) })).card;
+    const plano = EF.planoTrocaVendido((vivo && vivo.labels) || [], ids);
+    if (!plano.muda) return { trocou: false, motivo: "já está trocado" };
+    if (!ligado) { logger.info({ message: "Rastreio 12a (SIMULAÇÃO, PCI12A_TROCA_ETIQUETA não está ligado): 12A vendido trocaria RD: Indústria por RD: BMAX", cardId, de: ((vivo && vivo.labels) || []).map(l => l.name), para: plano.ids }); return { trocou: false, simulado: true }; }
+    await deps.pipefyFetch(`mutation($id: ID!, $l: [ID]) { updateCard(input: { id: $id, label_ids: $l }) { card { id } } }`, { id: String(cardId), l: plano.ids });
+    logger.info({ message: "Rastreio 12a: 12A vendido trocou RD: Indústria por RD: BMAX", cardId });
+    return { trocou: true };
 }
 
 async function executar(nome, dealId, passos, deps = null) {
@@ -68,6 +89,15 @@ function registrarVendido(dealId, deps = null) {
     return executar("vendido", dealId, (d, c) => [
         ["etiqueta", () => adicionarEtiqueta(d, c, ETIQUETAS.vendido.id)],
         ["fechamento", () => d.updateCardField(c, CAMPOS.fechamento, dataIso())],
+        ["troca de etiqueta", () => trocarEtiquetaVendido(d, c)],
+    ], deps);
+}
+
+// Venda do 12A detectada FORA do botão (card movido à mão no Pipefy): etiqueta de venda + troca. Não mexe na data de fechamento.
+function registrarVendidoDetectado(dealId, deps = null) {
+    return executar("vendido-detectado", dealId, (d, c) => [
+        ["etiqueta", () => adicionarEtiqueta(d, c, ETIQUETAS.vendido.id)],
+        ["troca de etiqueta", () => trocarEtiquetaVendido(d, c)],
     ], deps);
 }
 
@@ -94,4 +124,4 @@ function registrarVencido(dealId, deps = null) {
     ], deps);
 }
 
-module.exports = { ETIQUETAS, CAMPOS, MOTIVO_PIPEFY, PRAZO_DIAS, dataIso, registrarAssumiu, registrarVendido, registrarPerdido, registrarVencido, adicionarEtiqueta };
+module.exports = { ETIQUETAS, CAMPOS, MOTIVO_PIPEFY, PRAZO_DIAS, dataIso, registrarAssumiu, registrarVendido, registrarVendidoDetectado, trocarEtiquetaVendido, registrarPerdido, registrarVencido, adicionarEtiqueta };

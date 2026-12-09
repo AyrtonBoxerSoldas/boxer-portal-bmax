@@ -506,6 +506,7 @@ function normalizeCnpj(raw) {
 // Efetivada), excluído ou perdido.
 function dealBloqueiaDuplicata(d) {
     if (!d.deal_stage) return false;
+    if (d.vendido_12a) return false;   // 12A já vendido pela revenda (André, 09/12/2026): CNPJ sem vínculo nem trava, segue o processo normal
     const id = d.deal_stage.id;
     return !(id === RD_STAGE_VENDA_EFETIVADA || id === RD_STAGE_EXCLUIDO || id === RD_STAGE_PERDIDO || id === RD_STAGE_PERDIDO_REVENDA);
 }
@@ -1489,6 +1490,7 @@ module.exports = {
     ehFunilPortal,
     vendaLiberadaParaComissao,
     ehBmaxPipefy,
+    dealBloqueiaDuplicata,
     getInfoDeLeads,
     getLeads,
     buildLeadsCards,

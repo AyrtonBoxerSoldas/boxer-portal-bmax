@@ -52,6 +52,11 @@ async function reconciliar({ dryRun = false } = {}) {
         if (!dryRun) {
             try { await registrarResultado12a(r.deal_id, novo, "rd"); }
             catch (e) { logger.error({ message: "Falha ao gravar desfecho do 12a", dealId: r.deal_id, error: e.message }); }
+            // Venda marcada à mão no Pipefy: mesma etiqueta/troca do botão (melhor esforço; o rastreio nunca derruba a reconciliação)
+            if (novo === "vendido") {
+                try { await require("./pci12Rastreio.service").registrarVendidoDetectado(r.deal_id); }
+                catch (e) { logger.error({ message: "12a vendido detectado, mas o rastreio no Pipefy falhou", dealId: r.deal_id, error: e.message }); }
+            }
         }
     }
     return { avaliados: rows.length, mudancas: mudancas.length, detalhe: mudancas.slice(0, 50) };

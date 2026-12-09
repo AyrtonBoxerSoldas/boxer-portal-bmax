@@ -227,7 +227,8 @@ function cardParaDealFake(card, pipeNome = "BMAX") {
     const rdDealId = campoIdRd ? (valorPorCampoId[campoIdRd] || null) : null;
     return {
         id: card.id,
-        etiquetas: (card.labels || []).map(l => l.name),   // "RD: Indústria" / "RD: BMAX" / "RD: SDR" / "RD: Revenda" = funil de origem no RD
+        etiquetas: require("./etiquetasEfetivas").etiquetasEfetivasDoCard(card),   // (12A vendido = RD: BMAX lido como RD: Indústria) "RD: Indústria" / "RD: BMAX" / "RD: SDR" / "RD: Revenda" = funil de origem no RD
+        vendido_12a: (card.labels || []).some(l => require("./etiquetasEfetivas").ehVendido12a(l.name)),   // 12A já vendido pela revenda: nunca trava nova negociação do mesmo CNPJ
         rd_deal_id: rdDealId ? String(rdDealId).trim() : null,
         name: card.title,
         deal_custom_fields: dealCustomFields,
@@ -725,7 +726,7 @@ function dealBateComCnpj(deal, cnpjClean) {
     // "Bloqueia duplicata" = mesma regra de dealBloqueiaDuplicata
     // (rd.leads.service.js): lead com resultado final (ganho ou perdido) no
     // RD não impede criar uma negociação nova pro mesmo CNPJ.
-    return deal.win !== true && deal.win !== false && normalizeCnpj(
+    return !deal.vendido_12a && deal.win !== true && deal.win !== false && normalizeCnpj(
         (deal.deal_custom_fields.find(f => f.custom_field.label === "CNPJ") || {}).value
     ) === cnpjClean;
 }

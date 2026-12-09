@@ -571,3 +571,14 @@ O Motor só abre para e-mail ativo em `comercial_bmax_admins` (após o login do 
 - **Toda Obra (card 1479802129):** movido a pedido do André para Perdidos (motivo "COMPROU EM PARCEIROS BOXER SOLDAS"): venda feita pela revenda Obramax.
 
 - **Modo do auditor (09/12/2026):** `AUDITOR_CORRECOES=ligado` em produção desde 09/12/2026 (deploy do commit 4700da6). Antes estava em simulação. O Pipefy passa a ser gravado pelas regras acima.
+
+## 12A vendido pela revenda vira RD: BMAX e continua venda Indústria (09/12/2026)
+
+Decisão do André: lead PCI 12A que a revenda vende passa de `RD: Indústria` para `RD: BMAX` (responsabilidade da revenda) com a etiqueta `12A – Vendido (revenda)`, mas continua contando como venda Indústria, sem peso reduzido, para o Portal, o BAV, o marketing e o ROI.
+
+- **Leitura (`src/services/etiquetasEfetivas.js`):** card com `RD: BMAX` + `12A – Vendido (revenda)` é lido como `RD: Indústria` em `pipefyLeads`, `motorPciDados`, `auditorCorrecoes` e `motorPciBlindagem`. Portal, comissão, Negociações Blindadas, Agente PCI e Auditor se comportam como antes da troca. BMAX comum (blindada) não muda.
+- **Troca (`pci12Rastreio.trocarEtiquetaVendido`):** só ao VENDER. Remove `RD: Indústria`, soma `RD: BMAX` e `12A – Vendido`, preserva as demais, em uma mutação, idempotente. Chamada pelo botão de venda e pela reconciliação (`pci12Desfecho.reconciliar`) quando a venda foi marcada à mão no Pipefy. 12A aberto, perdido e vencido ficam `RD: Indústria`.
+- **Chave:** `PCI12A_TROCA_ETIQUETA=ligado` liga a troca; sem ela (padrão) só registra no log o que trocaria (simulação).
+- **Sem vínculo nem trava (decisão do André, 09/12):** o 12A vendido não é Negociação Blindada, não aparece como "FUNIL BMAX" na Consulta de Lead do Motor (a tela do Motor só chama `/api/motor/consulta-lead` do Portal, então o repo `bmax-motor` não muda) e não bloqueia nova negociação do mesmo CNPJ (`deal.vendido_12a` em `dealBloqueiaDuplicata` e `dealBateComCnpj`).
+- **Falta fora do repo:** o BAV (`bav-boxer/backend/app/crm_pipefy.py`) só considera Indústria o card com `RD: Indústria`; precisa contar também `RD: BMAX` + `12A – Vendido (revenda)`. Ordem para ligar: deploy do Portal, ajuste do BAV, depois a chave.
+- **Medição de 09/12:** só 1 12A vendido no controle e nenhum card com a etiqueta; 24 12A abertos.

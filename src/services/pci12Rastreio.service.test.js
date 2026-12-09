@@ -60,4 +60,43 @@ describe("Rastreio do 12a no Pipefy (etiquetas, campos e comentário para relat�
     test("fora do Pipefy (CRM_PROVIDER diferente) não faz nada", async () => {
         const r = await R.registrarVendido("5"); expect(r.ok).toBe(false);
     });
+
+    describe("troca RD: Indústria -> RD: BMAX ao vender o 12A (PCI12A_TROCA_ETIQUETA)", () => {
+        const pipe = [{ id: "318205346", name: "RD: Indústria" }, { id: "777", name: "RD: BMAX" }];
+        const mk = (modoTroca, vivo) => {
+            const { d, c } = deps(vivo);
+            d.getPipeLabels = async () => pipe; d.modoTroca = modoTroca;
+            return { d, c };
+        };
+        test("simulação (padrão): só soma a etiqueta de venda, não troca nada", async () => {
+            const { d, c } = mk(undefined, [{ id: "318205346", name: "RD: Indústria" }, { id: "9", name: "Meta Ads" }]);
+            await R.registrarVendido("5", d);
+            expect(c.etiquetas).toHaveLength(1);   // só a etiqueta 12A – Vendido
+            expect(c.etiquetas[0]).not.toContain("777");
+        });
+        test("ligado: tira RD: Indústria, põe RD: BMAX e 12A – Vendido, preserva as outras", async () => {
+            const { d, c } = mk("ligado", [{ id: "318205346", name: "RD: Indústria" }, { id: "9", name: "Meta Ads" }]);
+            const r = await R.registrarVendido("5", d);
+            expect(r.ok).toBe(true);
+            expect(c.etiquetas[c.etiquetas.length - 1]).toEqual(["9", "777", R.ETIQUETAS.vendido.id]);
+        });
+        test("ligado e já trocado: não grava de novo", async () => {
+            const { d, c } = mk("ligado", [{ id: "9", name: "Meta Ads" }, { id: "777", name: "RD: BMAX" }, { id: R.ETIQUETAS.vendido.id, name: "12A – Vendido (revenda)" }]);
+            const r = await R.trocarEtiquetaVendido(d, "C5");
+            expect(r.trocou).toBe(false);
+            expect(c.etiquetas).toHaveLength(0);
+        });
+        test("venda detectada fora do botão: soma a etiqueta de venda e troca, sem mexer no fechamento", async () => {
+            const { d, c } = mk("ligado", [{ id: "318205346", name: "RD: Indústria" }]);
+            await R.registrarVendidoDetectado("5", d);
+            expect(c.campos).toEqual([]);
+            expect(c.etiquetas[c.etiquetas.length - 1]).toEqual(["777", R.ETIQUETAS.vendido.id]);
+        });
+        test("sem a etiqueta RD: BMAX no pipe: falha avisada (ok=false), a venda não é desfeita", async () => {
+            const { d } = mk("ligado", [{ id: "318205346" }]);
+            d.getPipeLabels = async () => [{ id: "318205346", name: "RD: Indústria" }];
+            const r = await R.registrarVendido("5", d);
+            expect(r.ok).toBe(false); expect(r.falhas[0].passo).toBe("troca de etiqueta");
+        });
+    });
 });

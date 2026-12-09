@@ -47,7 +47,7 @@ function estadoDoCard(card, membros) {
     const header = (card.assignees || []).map(a => String(a.email || "").toLowerCase()).filter(Boolean);
     const form = nomesDoCampoResponsavel(campoDoCard(card, "respons_vel")).map(n => { const r = membros.get(n.toLowerCase()); return r ? r.email : "?" + n; });
     return {
-        id: String(card.id), titulo: card.title || "", fase: card.current_phase && card.current_phase.name, etiquetas: (card.labels || []).map(l => l.name),
+        id: String(card.id), titulo: card.title || "", fase: card.current_phase && card.current_phase.name, etiquetas: require("./etiquetasEfetivas").etiquetasEfetivasDoCard(card),
         pci: campoDoCard(card, "perfil_pci"), header, form,
         interesse: campoDoCard(card, "interesse_compra_ou_revenda").trim(), segmento: campoDoCard(card, "segmento_de_produto").trim(), estado: campoDoCard(card, "estado").trim(),
         cep: campoDoCard(card, "cep").trim(), cidade: campoDoCard(card, "cidade").trim(),

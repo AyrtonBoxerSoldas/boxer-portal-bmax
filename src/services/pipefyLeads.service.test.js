@@ -935,6 +935,18 @@ describe("pipefyLeads.service — CRM BOXER SOLDAS (Fase 5, 18/11/2026)", () => 
         delete process.env.PIPEFY_PIPES_PORTAL;
     });
 
+    it("12A vendido pela revenda (RD: BMAX + 12A – Vendido): o deal sai lido como Indústria e marcado vendido_12a; BMAX comum não muda", () => {
+        jest.doMock("./pipefy.service", () => ({ allCardsInPipe: jest.fn() }));
+        const { cardParaDealFake } = require("./pipefyLeads.service");
+        const vendido = cardParaDealFake(cardBase({ labels: [{ id: "1", name: "RD: BMAX" }, { id: "2", name: "12A – Vendido (revenda)" }] }), "CRM BOXER SOLDAS");
+        expect(vendido.etiquetas).toContain("RD: Indústria");
+        expect(vendido.etiquetas).not.toContain("RD: BMAX");
+        expect(vendido.vendido_12a).toBe(true);
+        const blindada = cardParaDealFake(cardBase({ labels: [{ id: "1", name: "RD: BMAX" }] }), "CRM BOXER SOLDAS");
+        expect(blindada.etiquetas).toEqual(["RD: BMAX"]);
+        expect(blindada.vendido_12a).toBe(false);
+    });
+
     it("cardParaDealFake traduz PCI 12A/12B (maiúsculo, só opção desse pipe) para a grafia formal 12a/12b", () => {
         jest.doMock("./pipefy.service", () => ({ allCardsInPipe: jest.fn() }));
         const { cardParaDealFake } = require("./pipefyLeads.service");

@@ -72,4 +72,42 @@ router.post("/simular", ...soAdmin, sensitiveActionRateLimit, async (req, res) =
     }
 });
 
+// Resumo para o auditor diário do BAV (09/12/2026). Só contagens e títulos de tema: NENHUM nome de cliente, revenda, card ou valor.
+// Autenticado por chave própria de leitura (BAV_LEITURA_KEY), separada do CRON_SECRET; sem a variável configurada a rota responde 503.
+const crypto = require("crypto");
+function chaveBav(req, res, next) {
+    const esperada = process.env.BAV_LEITURA_KEY;
+    if (!esperada) return res.status(503).json({ error: "indisponivel" });
+    const enviada = String(req.headers["authorization"] || "").replace(/^Bearer\s+/i, "");
+    const a = Buffer.from(enviada), b = Buffer.from(esperada);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(401).json({ error: "unauthorized" });
+    next();
+}
+
+router.get("/resumo-bav", chaveBav, async (req, res) => {
+    try {
+        const temas = new Map(TEMAS);
+        const abertos = await sequelize.query(
+            `SELECT checagem, severidade, COUNT(*)::int AS qtd, MIN(primeira_vez) AS mais_antigo,
+                    COUNT(*) FILTER (WHERE primeira_vez > now() - interval '26 hours')::int AS novos
+               FROM bmax_auditoria_achados WHERE resolvido_em IS NULL GROUP BY checagem, severidade`, { type: QueryTypes.SELECT });
+        const resolvidos7d = (await sequelize.query(
+            `SELECT COUNT(*)::int AS n FROM bmax_auditoria_achados WHERE resolvido_em > now() - interval '7 days'`, { type: QueryTypes.SELECT }))[0].n;
+        const ultimas = await sequelize.query(
+            `SELECT iniciado_em, rodada, duracao_ms, total_achados, novos, resolvidos, email_enviado, (erro IS NOT NULL AND erro <> '') AS com_erro
+               FROM bmax_auditoria_execucoes ORDER BY iniciado_em DESC LIMIT 4`, { type: QueryTypes.SELECT });
+        const dias = d => Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 86400000));
+        res.json({
+            gerado_em: new Date().toISOString(),
+            ultimas_execucoes: ultimas,
+            abertos: abertos.map(a => ({ tema: temas.get(a.checagem) || a.checagem, severidade: a.severidade, qtd: a.qtd, novos: a.novos, mais_antigo_dias: dias(a.mais_antigo) }))
+                .sort((x, y) => ({ alta: 0, media: 1, baixa: 2 }[x.severidade] ?? 3) - ({ alta: 0, media: 1, baixa: 2 }[y.severidade] ?? 3) || y.qtd - x.qtd),
+            total_abertos: abertos.reduce((t, a) => t + a.qtd, 0),
+            resolvidos_7d: resolvidos7d,
+        });
+    } catch (err) {
+        res.status(500).json({ error: "falha ao ler" });
+    }
+});
+
 module.exports = router;

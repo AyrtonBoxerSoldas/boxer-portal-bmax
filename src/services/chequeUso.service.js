@@ -76,6 +76,35 @@ async function gravar(sequelize, regs) {
     });
 }
 
+// BAIXA AUTOMÁTICA DO CHEQUE (André, 09/12/2026): cheque APROVADO cujo código aparece na observação de um pedido do ZEN vira "utilizado" no Portal, com utilizado_em = data do
+// pedido. Antes ninguém marcava e o auditor avisava (cheque_usado_sem_baixa). Só baixa quando: o cheque existe, está aprovado e ainda sem utilização; o pedido não está cancelado;
+// e o pedido é de antes do vencimento do cheque (usado depois de vencido NÃO é baixado: fica para o auditor/André). Idempotente (a condição status='aprovado' no UPDATE).
+// Lê o que o robô já guardou (bmax_cheque_uso), então também resolve cheques de pedidos lidos em rodadas anteriores.
+const PEDIDO_CANCELADO = /cancel/i;
+const dia = d => (d ? (d instanceof Date ? d.toISOString() : String(d)).slice(0, 10) : null);   // o banco devolve Date
+async function darBaixaAutomatica(sequelize, { dryRun = false } = {}) {
+    const { QueryTypes } = require("sequelize");
+    const pend = await sequelize.query(
+        `SELECT u.codigo_cheque, u.saque_id, u.pedido_id, u.pedido_data, u.pedido_status, s.revenda, s.valor, s.expira_em
+           FROM bmax_cheque_uso u JOIN bmax_saques s ON s.id = u.saque_id
+          WHERE u.codigo_existe AND s.status = 'aprovado' AND s.utilizado_em IS NULL
+          ORDER BY u.pedido_data ASC NULLS LAST, u.pedido_id ASC`, { type: QueryTypes.SELECT });
+    const baixados = [], ignorados = [], vistos = new Set();
+    for (const u of pend) {
+        if (vistos.has(String(u.saque_id))) continue;                       // o mesmo cheque em 2 pedidos: vale o primeiro
+        let motivo = null;
+        if (PEDIDO_CANCELADO.test(String(u.pedido_status || ""))) motivo = "pedido cancelado";
+        else if (u.expira_em && u.pedido_data && dia(u.pedido_data) > dia(u.expira_em)) motivo = "pedido depois do vencimento do cheque";
+        if (motivo) { ignorados.push({ codigo: u.codigo_cheque, pedido: u.pedido_id, motivo }); continue; }
+        vistos.add(String(u.saque_id));
+        if (!dryRun) await sequelize.query(
+            `UPDATE bmax_saques SET status = 'utilizado', utilizado_em = COALESCE(CAST(:quando AS timestamptz), now()) WHERE id = :id AND status = 'aprovado' AND utilizado_em IS NULL`,
+            { replacements: { id: u.saque_id, quando: dia(u.pedido_data) }, type: QueryTypes.UPDATE });
+        baixados.push({ codigo: u.codigo_cheque, revenda: u.revenda, valor: Number(u.valor), pedido: u.pedido_id, utilizadoEm: dia(u.pedido_data) });
+    }
+    return { baixados, ignorados };
+}
+
 const K_TOPO = "pedidos_ultimo_id", K_CURSOR = "pedidos_cursor", K_ANDAMENTO = "pedidos_topo_em_andamento";
 const SOBREPOSICAO_IDS = 250;       // ~1,5 dia de pedidos relidos a cada varredura completa: pega observação editada depois
 const PRIMEIRA_VARREDURA_DIAS = 8;  // sem marco gravado, olha os últimos 8 dias
@@ -101,6 +130,8 @@ async function sincronizar(deps) {
     let tabela = null; try { tabela = await zen.tabelaBmax(); } catch (e) { tabela = null; }
     const regs = prepararRegistros({ cheques, pedidos: comCodigo, itensPorPedido, tabela });
     await gravar(sequelize, regs);
+    let baixas = { baixados: [], ignorados: [] };
+    try { baixas = await darBaixaAutomatica(sequelize); } catch (e) { baixas.erro = String(e.message || e).slice(0, 200); }   // a baixa nunca derruba a varredura
     const set = (chave, valor) => sequelize.query(`INSERT INTO bmax_zen_varredura (chave, valor) VALUES (:c, :v) ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor, atualizado_em = now()`, { replacements: { c: chave, v: valor }, type: QueryTypes.INSERT });
     const del = chave => sequelize.query(`DELETE FROM bmax_zen_varredura WHERE chave = :c`, { replacements: { c: chave }, type: QueryTypes.DELETE });
     let novoTopo = topo;
@@ -112,7 +143,7 @@ async function sincronizar(deps) {
         await set(K_CURSOR, varr.menorId);
         if (andamento == null && varr.maiorId != null) await set(K_ANDAMENTO, varr.maiorId);
     }
-    return { ok: true, completo: varr.completo, pedidosLidos: varr.pedidos.length, paginas: varr.paginas, pedidosComCodigo: comCodigo.length, usosGravados: regs.usos.length, itensGravados: regs.itens.length, topoAnterior: topo, novoTopo, cursor: varr.completo ? null : varr.menorId };
+    return { ok: true, completo: varr.completo, pedidosLidos: varr.pedidos.length, paginas: varr.paginas, pedidosComCodigo: comCodigo.length, usosGravados: regs.usos.length, baixas, itensGravados: regs.itens.length, topoAnterior: topo, novoTopo, cursor: varr.completo ? null : varr.menorId };
 }
 
-module.exports = { extrairCodigos, prepararRegistros, gravar, sincronizar };
+module.exports = { extrairCodigos, prepararRegistros, gravar, sincronizar, darBaixaAutomatica };

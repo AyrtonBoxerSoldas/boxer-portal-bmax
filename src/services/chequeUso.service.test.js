@@ -123,3 +123,37 @@ describe("sincronizar (robô cheques-zen): incremental e retomável", () => {
         await expect(sincronizar(d)).rejects.toThrow(/ZEN_EMAIL/);
     });
 });
+
+describe("baixa automática do cheque (09/12/2026)", () => {
+    const { darBaixaAutomatica } = require("./chequeUso.service");
+    const linha = (o = {}) => ({ codigo_cheque: "BMAX-2026-31405", saque_id: "s1", pedido_id: "59899", pedido_data: "2026-11-24", pedido_status: "PICKING", revenda: "Luitex", valor: "8955.20", expira_em: "2026-12-27", ...o });
+    const falso = linhas => { const updates = []; return { updates, sequelize: { query: jest.fn(async (sql, opts) => { if (/^\s*SELECT/.test(sql)) return linhas; updates.push(opts.replacements); return []; }) } }; };
+    test("cheque aprovado citado em pedido do ZEN é baixado com a data do pedido", async () => {
+        const f = falso([linha()]);
+        const r = await darBaixaAutomatica(f.sequelize);
+        expect(r.baixados).toEqual([expect.objectContaining({ codigo: "BMAX-2026-31405", valor: 8955.2, utilizadoEm: "2026-11-24" })]);
+        expect(f.updates).toEqual([{ id: "s1", quando: "2026-11-24" }]);
+    });
+    test("pedido cancelado ou depois do vencimento do cheque NÃO baixa, e o motivo vem na lista", async () => {
+        const f = falso([linha({ pedido_status: "CANCELADO" }), linha({ saque_id: "s2", codigo_cheque: "BMAX-2026-1", pedido_data: "2027-01-10" })]);
+        const r = await darBaixaAutomatica(f.sequelize);
+        expect(r.baixados).toHaveLength(0);
+        expect(r.ignorados.map(x => x.motivo)).toEqual(["pedido cancelado", "pedido depois do vencimento do cheque"]);
+        expect(f.updates).toHaveLength(0);
+    });
+    test("datas que chegam como Date do banco funcionam (pedido de 24/11, cheque vence em 27/12)", async () => {
+        const f = falso([linha({ pedido_data: new Date("2026-11-24T03:00:00.000Z"), expira_em: new Date("2026-12-27T13:49:57.031Z") })]);
+        const r = await darBaixaAutomatica(f.sequelize);
+        expect(r.baixados[0].utilizadoEm).toBe("2026-11-24"); expect(f.updates).toEqual([{ id: "s1", quando: "2026-11-24" }]);
+    });
+    test("o mesmo cheque em dois pedidos é baixado uma vez só (vale o primeiro)", async () => {
+        const f = falso([linha(), linha({ pedido_id: "60000", pedido_data: "2026-11-30" })]);
+        const r = await darBaixaAutomatica(f.sequelize);
+        expect(r.baixados).toHaveLength(1); expect(f.updates).toHaveLength(1);
+    });
+    test("simulação (dryRun) lista mas não grava", async () => {
+        const f = falso([linha()]);
+        const r = await darBaixaAutomatica(f.sequelize, { dryRun: true });
+        expect(r.baixados).toHaveLength(1); expect(f.updates).toHaveLength(0);
+    });
+});

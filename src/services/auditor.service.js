@@ -222,12 +222,13 @@ async function checarVendaSemDados(ctx) {
         const faltando = A.camposFaltandoNaVenda(c);
         if (!faltando.length) continue;
         const bloqueiaComissao = faltando.includes("PCI") || faltando.includes("Classe de preço");
+        const oQue = faltando.filter(f => f === "PCI" || f === "Classe de preço").join(" e ");
         achados.push({
             chave: `venda_sem_dados:${c.id}`, grupo: "cards", checagem: "venda_sem_dados", severidade: bloqueiaComissao ? "alta" : "media",
             titulo: `Venda "${c.nome}" (${String(c.revenda).trim() || "sem revenda"}, ${brl(c.valor)}) sem: ${faltando.join(", ")}${respTxt(c)}`,
             detalhe: { card: c.id, nome: c.nome, revenda: c.revenda, representante: c.representante, responsavel: c.responsavel || "", valor: c.valor, faltando },
             link: linkCard(c.id),
-            acao: bloqueiaComissao ? "Preencher no card. Sem PCI e Classe de preço a comissão não é creditada." : "Preencher no card para o relatório e a cobrança ficarem completos.",
+            acao: bloqueiaComissao ? `Preencher no card (${faltando.join(", ")}). Sem ${oQue} a comissão não é creditada. Se não se aplica, escolher a opção "Sem …" (vazio não vale).` : "Preencher no card para o relatório e a cobrança ficarem completos.",
         });
     }
     return achados;
@@ -717,6 +718,7 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
             atuais.push({ chave: `correcao_duvida:${x.tipo}:${x.card}`, grupo: "cards", checagem: "correcao_duvida", severidade: "media",
                 titulo: `"${x.titulo}": ${x.motivo}`, detalhe: { card: x.card, tipo: x.tipo, motivo: x.motivo }, link: x.link,
                 acao: x.tipo === "etiqueta" ? "Definir no Pipefy se o card é da Indústria e marcar a etiqueta."
+                    : x.tipo === "sem_pci_incoerente" ? "Conferir no card: o PCI está como \"Sem PCI\" mas o Motor indica um PCI de máquina/laser/robô. Se o produto for mesmo desse tipo, trocar o PCI e escolher a classe de preço; se não for, nada a fazer."
                     : x.tipo === "vendido_incompleto" ? "Preencher no Pipefy o que falta no card vendido (PCI, CNPJ, valor total, revenda/representante): comissão e histórico da revenda dependem disso. O auditor já preencheu o que tinha certeza."
                     : x.tipo === "cep" ? "Conferir qual é o CEP do cliente e preencher o campo CEP."
                     : "Definir quem é o responsável e preencher os dois campos (cabeçalho e formulário)." });

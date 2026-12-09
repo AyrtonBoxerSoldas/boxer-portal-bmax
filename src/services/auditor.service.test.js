@@ -86,8 +86,8 @@ describe("checagens de cards (com contexto falso)", () => {
     const card = (o = {}) => ({ id: "100", rdId: null, nome: "Card", pci: "PCI 6", segmento: "Laser", classe: "Classe 3", revenda: "Luitex", representante: "Victor", maquina: "", valor: 1000, etapaId: C.RD_STAGE_VENDIDO, criadoEm: null, deal: {}, ...o });
     const ctxCom = (cards, db = {}, extra = {}) => ({ dryRun: false, avisos: [], cards: async () => cards, db, desfechoDoCard: () => null, ...extra });
 
-    test("venda sem PCI e classe vira achado ALTO; venda completa e card aberto não", async () => {
-        const r = await checarVendaSemDados(ctxCom([card({ id: "1", pci: "Sem PCI", classe: "" }), card({ id: "2" }), card({ id: "3", pci: "", etapaId: "outra" })]));
+    test("venda com PCI e classe VAZIOS vira achado ALTO; 'Sem PCI' preenchido, venda completa e card aberto não", async () => {
+        const r = await checarVendaSemDados(ctxCom([card({ id: "1", pci: "", classe: "" }), card({ id: "2" }), card({ id: "3", pci: "", etapaId: "outra" }), card({ id: "4", pci: "Sem PCI", segmento: "Não se aplica", classe: "" })]));
         expect(r).toHaveLength(1);
         expect(r[0]).toMatchObject({ chave: "venda_sem_dados:1", severidade: "alta" });
         expect(r[0].titulo).toContain("PCI, Classe de preço");

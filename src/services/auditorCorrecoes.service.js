@@ -291,6 +291,18 @@ async function verificarVendidos(cards, d, opts = {}) {
         const cnpj = String(campoDoCard(raw, "cnpj")).replace(/\D/g, "");
         const neg = d.papeis && d.papeis.get(cnpj);
         const base = { pci: campoDoCard(raw, "perfil_pci"), cnpj, valorTotal: campoDoCard(raw, "valor_total"), revenda: campoDoCard(raw, "revenda_loja"), representante: campoDoCard(raw, "representante"), classePreco: campoDoCard(raw, "classe_de_pre_o"), responsavel: ((raw.assignees || [])[0] || {}).name || campoDoCard(raw, "respons_vel"), papelRevenda: !!(neg && neg.revenda) };
+        // COERÊNCIA (André, 09/12/2026): "Sem PCI" é resposta válida, mas tem que fazer sentido. Se o Motor define um PCI de máquina/laser/robô com confiança ALTA
+        // para este card vendido, o "Sem PCI" provavelmente está errado. Venda fechada: só PROPÕE (a comissão está em jogo), quem decide é o André.
+        if (A.ehSemPci(base.pci) && dentroDaJanelaPortal(raw) && (r.coerencia = r.coerencia || { checados: 0 }).checados < MAX_VENDIDOS_POR_RODADA) {
+            r.coerencia.checados++;
+            const an = await analisarSeguro(raw, d);
+            const plano = an && planejarPci({ pciCard: "", analise: an });
+            if (plano) {
+                const c0 = { id: String(raw.id), titulo: raw.title || "" };
+                feito(c0, `PROPÕE trocar "Sem PCI" por ${plano.para} no card vendido (o Motor PCI definiu com confiança alta; venda fechada, só com aprovação)`);
+                r.alertas.push({ card: c0.id, titulo: c0.titulo, link: `https://app.pipefy.com/open-cards/${c0.id}`, tipo: "sem_pci_incoerente", motivo: `card vendido está com "Sem PCI", mas o Motor PCI (produto, CNPJ/CEP e conversa) indica ${plano.para} com confiança alta. Conferir se o produto é mesmo fora de máquina/laser/robô; se não for, trocar o PCI e preencher a classe de preço (a comissão depende disso)` });
+            }
+        }
         if (!Pistas.lacunasDoVendido(base).length) continue;
         r.incompletos++;
         if (!dentroDaJanelaPortal(raw)) { r.antigos++; continue; }   // fora da janela do Portal: legado, não é tocado nem gera alerta

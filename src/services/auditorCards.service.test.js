@@ -22,8 +22,13 @@ describe("normalização dos campos", () => {
 describe("venda sem dados", () => {
     const completo = { pci: "PCI 6", segmento: "Laser", classe: "Classe 3", revenda: "Luitex Sumaré", representante: "Victor VLM" };
     test("tudo preenchido: nada falta", () => expect(A.camposFaltandoNaVenda(completo)).toEqual([]));
-    test("aponta PCI, produto e classe vazios (incluindo os neutros 'Sem PCI'/'Sem Classe')", () => {
-        expect(A.camposFaltandoNaVenda({ ...completo, pci: "Sem PCI", segmento: "", classe: "Sem Classe" })).toEqual(["PCI", "Produto (segmento)", "Classe de preço"]);
+    test("aponta PCI, produto e classe VAZIOS", () => {
+        expect(A.camposFaltandoNaVenda({ ...completo, pci: "", segmento: "", classe: "" })).toEqual(["PCI", "Produto (segmento)", "Classe de preço"]);
+    });
+    test("'Sem PCI', 'Não se aplica' e 'Sem Classe' são respostas válidas (não faltam); classe é opcional com Sem PCI", () => {
+        expect(A.camposFaltandoNaVenda({ ...completo, pci: "Sem PCI", segmento: "Não se aplica", classe: "Sem Classe" })).toEqual([]);
+        expect(A.camposFaltandoNaVenda({ ...completo, pci: "Sem PCI", segmento: "Não se aplica", classe: "" })).toEqual([]);
+        expect(A.camposFaltandoNaVenda({ ...completo, pci: "PCI 6", classe: "" })).toEqual(["Classe de preço"]);
     });
     test("revenda e representante em branco ou '?????' contam como falta", () => {
         expect(A.camposFaltandoNaVenda({ ...completo, revenda: "?????", representante: "" })).toEqual(["Revenda", "Representante"]);

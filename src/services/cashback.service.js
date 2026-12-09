@@ -104,9 +104,10 @@ async function calcularComissoes({ valorTotal, pci, classePreco, representante, 
     const pciKey = normalizarPci(pci);
     const resultado = { revenda: null, representante: null, vendedorInterno: null };
 
-    if (!pciKey || pciKey === 'SEMPCI') {
-        return { ...resultado, faltando: true, motivo: "Sem PCI definido no lead" };
+    if (!pciKey) {
+        return { ...resultado, faltando: true, motivo: "PCI vazio no lead" };
     }
+    if (pciKey === 'SEMPCI') return resultado; // "Sem PCI" é resposta válida (produto fora do BMax / venda não BMax): sem comissão, sem pendência
     if (!classePreco) {
         return { ...resultado, faltando: true, motivo: "Sem Classe de Preço definida no lead" };
     }

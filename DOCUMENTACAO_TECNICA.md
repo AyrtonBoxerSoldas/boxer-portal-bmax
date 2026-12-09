@@ -548,3 +548,11 @@ Causa dos duplicados (Fernando Marques 04/12, Francisco Campopiano 08/12): na ab
 
 ### Acesso ao BMax Motor automático (08/12/2026)
 O Motor só abre para e-mail ativo em `comercial_bmax_admins` (após o login do Supabase Auth). Antes só entrava quem fosse "convidado" na edição do representante: Francisco, Hugo, Patrick e Weberson (reps) e Lucas Ferreira, Cristina Perez e Claudineia (internos) ficaram de fora ("Você não tem acesso ao BMax Motor"). Corrigido: backfill dos 7 (reps = perfil `representante`; internos = `usuario`) e `acessoMotor.service.js` (`garantirAcessoMotor`, ignore-duplicates: nunca rebaixa admin nem reativa quem foi desativado) chamado no PUT `/representantes-bmax` (todo rep ativo com e-mail) e na criação de usuário representante/funcionário/adm. Observação: o e-mail também precisa existir no Supabase Auth (senha); sem isso o erro é "Email ou senha incorretos".
+
+## Regra de preenchimento: vazio = erro, "Sem …" = resposta válida (09/12/2026)
+
+- **Célula vazia é erro; "Sem PCI", "Sem revenda", "Sem representante", "Sem Classe" e segmento "Não se aplica" são respostas válidas** (campo preenchido). Código: `vendaCompleta.lacunasObrigatorias`, `auditorCards.camposFaltandoNaVenda` (`preenchido`, `ehSemPci`).
+- **Classe de preço** só é exigida quando há PCI real; com "Sem PCI" é opcional (a opção "Sem Classe" existe no Pipefy para deixar claro que foi respondido).
+- **Comissão** (`cashback.calcularComissoes`): "Sem PCI" = venda válida sem comissão e sem pendência; PCI vazio = pendência (`faltando`, retida).
+- **Coerência** (o "Sem …" precisa fazer sentido pelo Motor PCI): card ABERTO com "Sem PCI" é tratado como sem PCI e o auditor corrige quando o Motor define com confiança alta (`planejarPci`). Card VENDIDO com "Sem PCI" mas Motor definindo PCI com confiança alta gera alerta `sem_pci_incoerente` (só PROPÕE: comissão em jogo). Caso duvidoso (Motor sem certeza) não corrige nem alerta.
+- Texto do alerta `venda_sem_dados` lista só os campos realmente vazios.

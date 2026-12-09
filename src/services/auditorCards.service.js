@@ -56,11 +56,15 @@ function pciIncompativelComProduto({ pci, segmento, maquina }) {
 // Venda concluída: o que falta preencher. "Sem Revenda" e "N/D" (representante) são respostas válidas ("não há"), não falta.
 const REPRESENTANTE_NAO_PREENCHIDO = ["", "?????", "?", "Vazio"];
 const REVENDA_NAO_PREENCHIDA = ["", "?????", "?", "Vazio", "N/D"];
+// REGRA (André, 09/12/2026): "Sem PCI", "Não se aplica", "Sem Classe", "Sem revenda" e "Sem representante" são respostas VÁLIDAS; só campo VAZIO falta.
+// Classe de preço só é exigida com PCI real (com "Sem PCI" é opcional). Se a resposta faz sentido é outra checagem (coerência com o Motor).
+const preenchido = raw => !!txt(raw) && !/^[-.]$/.test(txt(raw));
+const ehSemPci = raw => /^sempci$/i.test(txt(raw).replace(/\s/g, ""));
 function camposFaltandoNaVenda({ pci, segmento, classe, revenda, representante }) {
     const faltando = [];
-    if (!pciKey(pci)) faltando.push("PCI");
-    if (!produtoKey(segmento)) faltando.push("Produto (segmento)");
-    if (!classeKey(classe)) faltando.push("Classe de preço");
+    if (!preenchido(pci)) faltando.push("PCI");
+    if (!preenchido(segmento)) faltando.push("Produto (segmento)");
+    if (!ehSemPci(pci) && !preenchido(classe)) faltando.push("Classe de preço");
     if (REVENDA_NAO_PREENCHIDA.includes(txt(revenda))) faltando.push("Revenda");
     if (REPRESENTANTE_NAO_PREENCHIDO.includes(txt(representante))) faltando.push("Representante");
     return faltando;
@@ -119,6 +123,6 @@ function pci12ResponsavelErrado({ pci, responsavel }) {
 
 module.exports = {
     pci12ResponsavelErrado, ehAndre,
-    pciKey, classeKey, produtoKey, produtoDaMaquina, PRODUTO_POR_PCI, ROTULO_PRODUTO, ROTULO_CAMPO, mostrarValor,
+    pciKey, classeKey, produtoKey, preenchido, ehSemPci, produtoDaMaquina, PRODUTO_POR_PCI, ROTULO_PRODUTO, ROTULO_CAMPO, mostrarValor,
     pciIncompativelComProduto, camposFaltandoNaVenda, diffCampos, semRespostaDaRevenda, agruparSemResposta,
 };

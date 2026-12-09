@@ -92,3 +92,16 @@ describe("lerPlanilhaCashback", () => {
         expect(valor).toBe(0);
     });
 });
+
+describe("calcularComissoes: 'Sem PCI' é resposta válida, PCI vazio é pendência", () => {
+    beforeEach(() => { jest.resetModules(); });
+    test("Sem PCI: sem comissão e sem pendência; PCI vazio: pendência", async () => {
+        const { calcularComissoes } = require("./cashback.service");
+        const semPci = await calcularComissoes({ valorTotal: 1000, pci: "Sem PCI", classePreco: "", representante: "X", responsavelRd: "Y" });
+        expect(semPci.faltando).toBeUndefined();
+        expect(semPci.revenda).toBeNull();
+        expect(semPci.representante).toBeNull();
+        const vazio = await calcularComissoes({ valorTotal: 1000, pci: "", classePreco: "3", representante: "X", responsavelRd: "Y" });
+        expect(vazio.faltando).toBe(true);
+    });
+});

@@ -727,6 +727,10 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
                 acao: x.tipo === "etiqueta" ? "Definir no Pipefy se o card é da Indústria e marcar a etiqueta."
                     : x.tipo === "sem_pci_incoerente" ? "Conferir no card: o PCI está como \"Sem PCI\" mas o Motor indica um PCI de máquina/laser/robô. Se o produto for mesmo desse tipo, trocar o PCI e escolher a classe de preço; se não for, nada a fazer."
                     : x.tipo === "vendido_incompleto" ? "Preencher no Pipefy o que falta no card vendido (PCI, CNPJ, valor total, revenda/representante): comissão e histórico da revenda dependem disso. O auditor já preencheu o que tinha certeza."
+                    : x.tipo === "venda_consumivel" ? "Sua equipe vendeu consumível/acessório (peça de reposição). Conferir com o vendedor e orientar: esse item não deveria ser vendido pelo comercial."
+                    : x.tipo === "pci_em_acessorio" ? "Item de consumível/acessório estava com PCI de máquina. Conferir o crédito de comissão/cashback lançado para essa venda."
+                    : x.tipo === "cep_nao_encontrado" ? "Preencher o CEP no card (a consulta do CNPJ na BrasilAPI não achou)."
+                    : x.tipo === "revenda_rep_incoerente" || x.tipo === "revenda_rep_conferir" ? "Conferir revenda/representante do card com o Motor PCI (a comissão depende disso)."
                     : x.tipo === "cep" ? "Conferir qual é o CEP do cliente e preencher o campo CEP."
                     : "Definir quem é o responsável e preencher os dois campos (cabeçalho e formulário)." });
         }

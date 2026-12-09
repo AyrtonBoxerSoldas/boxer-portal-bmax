@@ -223,13 +223,14 @@ describe("CEP escrito nas notas/comentários e cards vendidos (03/12/2026)", () 
         expect(C.dentroDaJanelaPortal(f({ data_de_cria_o_rd: "10/01/2026", data_de_fechamento: "31/08/2026" }))).toBe(false);
         expect(C.dentroDaJanelaPortal(f({ data_de_cria_o_rd: "30/04/2026" }))).toBe(false);
     });
-    test("venda dentro da janela mas anterior a 03/12: só PROPÕE e alerta; não grava", async () => {
+    test("venda dentro da janela mas anterior a 03/12: campo VAZIO é preenchido (janela do projeto); nada com valor é trocado", async () => {
         const d = deps();
         const hist = vend("Historico", { cnpj: "", perfil_pci: "PCI 5", valor_total: "1,00", data_de_cria_o_rd: "10/06/2026", data_de_fechamento: "22/06/2026", notas: "cnpj 11.222.333/0001-81", revenda_loja: "Sem revenda", representante: "Sem representante", classe_de_pre_o: "Classe 6", respons_vel: "Ana" });
         const r = await C.verificarVendidos([hist], d, { aplicar: true });
-        expect(d.updateCardField).not.toHaveBeenCalled();
-        expect(r.historicos).toBe(1); expect(r.corrigidos).toBe(0);
-        expect(r.alertas).toHaveLength(1); expect(r.alertas[0].motivo).toMatch(/CNPJ/); expect(r.alertas[0].motivo).toMatch(/proposta do auditor/);
+        expect(d.updateCardField).toHaveBeenCalledWith("Historico", "cnpj", "11222333000181");
+        expect(d.updateCardField).toHaveBeenCalledTimes(1);
+        expect(r.historicos).toBe(1); expect(r.corrigidos).toBe(1);
+        
     });
     test("classe de preço vazia é alerta (nunca preenchida pelo auditor)", async () => {
         const d = deps();
@@ -292,5 +293,22 @@ describe("rodízio dos casos por rodada (09/12/2026)", () => {
         const seis = 6 * 3600 * 1000, n = 40, max = 15, vistos = new Set();
         for (let i = 0; i < 3; i++) { const ini = C.rodizioInicio(n, max, i * seis); C.girar([...Array(n).keys()], ini).slice(0, max).forEach(x => vistos.add(x)); }
         expect(vistos.size).toBe(n);
+    });
+});
+
+describe("consumível/acessório em card aberto e aviso de venda (09/12/2026)", () => {
+    const aberto = (pci, maq) => ({ id: "9", title: "Lead", created_at: new Date().toISOString(), current_phase: { name: "Negociação" }, fields: [["perfil_pci", pci], ["segmento_de_produto", "Máquinas"], ["m_quina_de_interesse", JSON.stringify([maq])], ["data_de_cria_o_rd", "01/12/2026"]].map(([id, value]) => ({ field: { id }, value })) });
+    const mk = () => ({ pipefyFetch: async () => ({ card: { fields: [{ field: { id: "perfil_pci" }, value: "PCI 12A" }, { field: { id: "segmento_de_produto" }, value: "Máquinas" }] } }), updateCardField: jest.fn(), createComment: jest.fn() });
+    test("consumível em PCI 12A volta para Sem PCI + Não se aplica", async () => {
+        const d = mk();
+        const r = await C.verificarAcessoriosAbertos([aberto("PCI 12A", "Consumíveis")], d, { aplicar: true });
+        expect(r.corrigidos).toBe(1);
+        expect(d.updateCardField).toHaveBeenCalledWith("9", "perfil_pci", "Sem PCI");
+        expect(d.updateCardField).toHaveBeenCalledWith("9", "segmento_de_produto", "Não se aplica");
+    });
+    test("máquina de verdade em PCI 12A não é tocada", async () => {
+        const d = mk();
+        const r = await C.verificarAcessoriosAbertos([aberto("PCI 12A", "Hardmig 325 Flex")], d, { aplicar: true });
+        expect(r.corrigidos).toBe(0); expect(d.updateCardField).not.toHaveBeenCalled();
     });
 });

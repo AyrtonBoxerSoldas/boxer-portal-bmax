@@ -11,6 +11,7 @@
 const { QueryTypes } = require("sequelize");
 const { logger } = require("../logger");
 const A = require("./auditorCards.service");
+const Catalogo = require("./catalogoProdutos.service");
 const Pistas = require("./pistasCard.service");
 
 const PIPE_ID = "307242360";
@@ -82,6 +83,7 @@ function deveRemoverEtiquetaInserida(c, inseriuIndustria) {
 // que o Motor enxerga (ex.: PCI de robô num lead de laser sem nenhum sinal de robô): o PCI atual já está comprovadamente errado.
 function planejarPci({ pciCard, analise }) {
     const r = analise && analise.resultado;
+    if (analise && analise.catalogo && (analise.catalogo.tipo === "acessorio" || analise.catalogo.tipo === "consumivel")) return null;   // item é acessório/consumível pelo nome (tabela de preços): nunca PCI de máquina
     const k0 = A.pciKey(pciCard);
     const prodMotor = analise && analise.produto && ({ maquina: "maquinas" }[analise.produto.produto] || analise.produto.produto);
     const pciDeOutroProduto = !!(k0 && A.PRODUTO_POR_PCI[k0] && prodMotor && A.PRODUTO_POR_PCI[k0] !== prodMotor);
@@ -204,7 +206,9 @@ async function analisar(cardRaw, d) {
     const neg = d.papeis.get(cnpj) || {};
     const nasceu = !!(neg.em && Math.abs(new Date(cardRaw.created_at) - new Date(neg.em)) <= 3 * 86400000);
     const blindagem = await d.blindagem(cnpj, cardRaw.id).catch(() => null);
-    return d.motor.analisarCard(cardRaw, ctx, { negociacaoPapel: nasceu ? neg.papel || null : null, negociacaoRevenda: nasceu ? neg.revenda || null : null, blindagem });
+    const analise = await d.motor.analisarCard(cardRaw, ctx, { negociacaoPapel: nasceu ? neg.papel || null : null, negociacaoRevenda: nasceu ? neg.revenda || null : null, blindagem });
+    try { if (analise) analise.catalogo = await Catalogo.classificarMaquina(campoDoCard(cardRaw, "m_quina_de_interesse")); } catch (e) { /* sem catálogo: segue só com o Motor */ }
+    return analise;
 }
 async function analisarSeguro(cardRaw, d) { try { return await analisar(cardRaw, d); } catch (e) { return null; } }
 
@@ -281,6 +285,79 @@ function valorDosProdutos(produtos) {
 
 // Confere os cards vendidos. VENDA NOVA (desde o marco) incompleta: corrige o que tem certeza (PCI pelo Motor com confiança alta, CNPJ único achado nas
 // notas/comentários, Valor total de produto único) e alerta o resto. Legado: só conta. opts: { aplicar, registrar(c,tipo,campo,antes,depois,motivo), feito(c,texto) }.
+// COERÊNCIA DE REVENDA E REPRESENTANTE (André, 09/12/2026): "Sem revenda" e "Sem representante" são respostas válidas, mas têm que fazer sentido pelas regras do Motor PCI.
+// Só julga lead da BOXER com o Motor DEFINIDO em confiança ALTA e produto que não é acessório/consumível. Devolve { plano: [{campo,rotulo,de,para,motivo}], avisos: [] }.
+// plano = divergência certa ("Sem revenda" mas há revenda no raio; "Sem representante" mas a cobertura tem representante). avisos = diferença que só merece conferência.
+function planejarRevendaRep({ revenda, representante, analise, opcoes = {} }) {
+    const out = { plano: [], avisos: [] };
+    const r = analise && analise.resultado;
+    if (!r || r.estado !== "definido" || r.confianca !== "alta" || !analise.origem || analise.origem.origem !== "boxer") return out;
+    if (analise.catalogo && (analise.catalogo.tipo === "acessorio" || analise.catalogo.tipo === "consumivel")) return out;
+    const igual = (a, b) => semAcento(a).replace(/[^a-z0-9]/g, "") === semAcento(b).replace(/[^a-z0-9]/g, "");
+    const semRev = /^sem\s*revenda$/.test(semAcento(revenda)), semRep = /^sem\s*representante$/.test(semAcento(representante));
+    const Agente = require("./motorPciAgente.service");
+    const noRaio = r.revendasNoRaio || [];
+    if (semRev && r.revenda) {
+        const opc = Agente.opcaoDoPipefy(opcoes.revenda, r.revenda.nome);
+        if (opc) out.plano.push({ campo: "revenda_loja", rotulo: "Revenda/Loja", de: revenda, para: opc, motivo: `o Motor achou a revenda ${r.revenda.nome} a ${r.revenda.km} km (dentro do raio)` });
+        else out.avisos.push(`"Sem revenda", mas há a revenda ${r.revenda.nome} a ${r.revenda.km} km e ela não está nas opções do Pipefy`);
+    } else if (!semRev && String(revenda || "").trim()) {
+        if (!noRaio.length) out.avisos.push(`revenda "${String(revenda).trim()}" no card, mas o Motor não achou nenhuma revenda no raio`);
+        else if (!noRaio.some(x => igual(x.nome, revenda))) out.avisos.push(`revenda "${String(revenda).trim()}" não está entre as do raio (${noRaio.slice(0, 3).map(x => `${x.nome} ${x.km} km`).join("; ")})`);
+    }
+    if (semRep && r.representante) {
+        const opc = Agente.opcaoDoPipefy(opcoes.representante, r.representante);
+        if (opc) out.plano.push({ campo: "representante", rotulo: "Representante", de: representante, para: opc, motivo: `a cobertura do município tem o representante ${r.representante}` });
+        else out.avisos.push(`"Sem representante", mas a cobertura indica ${r.representante} e ele não está nas opções do Pipefy`);
+    } else if (!semRep && String(representante || "").trim() && r.representante && !igual(representante, r.representante)) {
+        out.avisos.push(`representante "${String(representante).trim()}" difere do da cobertura (${r.representante})`);
+    }
+    return out;
+}
+
+async function opcoesRevendaRep(d) {
+    if (d._opcoesRR) return d._opcoesRR;
+    const r = await d.pipefyFetch(`query($id: ID!) { pipe(id: $id) { start_form_fields { id options } } }`, { id: PIPE_ID });
+    const f = id => ((r.pipe.start_form_fields.find(x => x.id === id) || {}).options) || [];
+    return (d._opcoesRR = { revenda: f("revenda_loja"), representante: f("representante") });
+}
+
+const MAX_RR_ABERTOS = 10;
+// Cards ABERTOS com "Sem revenda"/"Sem representante" incoerentes: corrige com certeza (Motor alta) e avisa o que é só conferência. Nunca mexe em card que já tem revenda/representante real.
+async function verificarRevendaRepAbertos(cards, d, { aplicar = false, registrar = async () => {}, feito = () => {}, duvida = () => {} } = {}) {
+    const r = { examinados: 0, corrigidos: 0 };
+    for (const raw of cards) {
+        if (r.examinados >= MAX_RR_ABERTOS) break;
+        const fase = raw.current_phase && raw.current_phase.name;
+        if (!FASES_ABERTAS.has(fase)) continue;
+        if (!dentroDaJanelaPortal(raw)) continue;
+        const pci = campoDoCard(raw, "perfil_pci"), revenda = campoDoCard(raw, "revenda_loja"), rep = campoDoCard(raw, "representante");
+        const semRev = /^sem\s*revenda$/.test(semAcento(revenda)), semRep = /^sem\s*representante$/.test(semAcento(rep));
+        if (!(semRev || semRep) || !A.pciKey(pci) || /^PCI(1[2-9]|X)/.test(A.pciKey(pci))) continue;   // só PCI 1 a 11 (lead da Boxer); 12 em diante o Portal conduz
+        r.examinados++;
+        const c = { id: String(raw.id), titulo: raw.title || "" };
+        const an = await analisarSeguro(raw, d);
+        if (!an) continue;
+        const pl = planejarRevendaRep({ revenda, representante: rep, analise: an, opcoes: await opcoesRevendaRep(d) });
+        for (const a of pl.avisos) duvida(c, "revenda_rep_conferir", a);
+        if (!pl.plano.length) continue;
+        const notas = [];
+        for (const x of pl.plano) {
+            if (aplicar) {
+                const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id: c.id })).card;
+                const atual = vivo ? campoDoCard(vivo, x.campo) : x.de;
+                if (!/^sem\s/.test(semAcento(atual))) continue;   // alguém já preencheu entre a leitura e agora
+                await d.updateCardField(c.id, x.campo, x.para);
+                await registrar(c, "campo", x.campo, x.de, x.para, "coerência com o Motor PCI: " + x.motivo);
+                notas.push(`${x.rotulo}: ${x.de} → ${x.para} (${x.motivo}).`); r.corrigidos++;
+            }
+            feito(c, `${aplicar ? "corrigiu" : "corrigiria"} ${x.rotulo} de "${x.de}" para "${x.para}" (${x.motivo})`);
+        }
+        if (aplicar && notas.length) await d.createComment(c.id, "🤖 Auditor: " + notas.join(" "));
+    }
+    return r;
+}
+
 async function verificarVendidos(cards, d, opts = {}) {
     const { aplicar = false, registrar = async () => {}, feito = () => {} } = opts;
     const r = { total: 0, incompletos: 0, recentes: 0, antigos: 0, porCampo: {}, alertas: [], corrigidos: 0 };
@@ -291,55 +368,96 @@ async function verificarVendidos(cards, d, opts = {}) {
         const cnpj = String(campoDoCard(raw, "cnpj")).replace(/\D/g, "");
         const neg = d.papeis && d.papeis.get(cnpj);
         const base = { pci: campoDoCard(raw, "perfil_pci"), cnpj, valorTotal: campoDoCard(raw, "valor_total"), revenda: campoDoCard(raw, "revenda_loja"), representante: campoDoCard(raw, "representante"), classePreco: campoDoCard(raw, "classe_de_pre_o"), responsavel: ((raw.assignees || [])[0] || {}).name || campoDoCard(raw, "respons_vel"), papelRevenda: !!(neg && neg.revenda) };
-        // COERÊNCIA (André, 09/12/2026): "Sem PCI" é resposta válida, mas tem que fazer sentido. Se o Motor define um PCI de máquina/laser/robô com confiança ALTA
-        // para este card vendido, o "Sem PCI" provavelmente está errado. Venda fechada: só PROPÕE (a comissão está em jogo), quem decide é o André.
-        if (A.ehSemPci(base.pci) && dentroDaJanelaPortal(raw) && (r.coerencia = r.coerencia || { checados: 0 }).checados < MAX_VENDIDOS_POR_RODADA) {
-            r.coerencia.checados++;
-            const an = await analisarSeguro(raw, d);
-            const plano = an && planejarPci({ pciCard: "", analise: an });
-            if (plano) {
-                const c0 = { id: String(raw.id), titulo: raw.title || "" };
-                feito(c0, `PROPÕE trocar "Sem PCI" por ${plano.para} no card vendido (o Motor PCI definiu com confiança alta; venda fechada, só com aprovação)`);
-                r.alertas.push({ card: c0.id, titulo: c0.titulo, link: `https://app.pipefy.com/open-cards/${c0.id}`, tipo: "sem_pci_incoerente", motivo: `card vendido está com "Sem PCI", mas o Motor PCI (produto, CNPJ/CEP e conversa) indica ${plano.para} com confiança alta. Conferir se o produto é mesmo fora de máquina/laser/robô; se não for, trocar o PCI e preencher a classe de preço (a comissão depende disso)` });
-            }
-        }
-        if (!Pistas.lacunasDoVendido(base).length) continue;
-        r.incompletos++;
-        if (!dentroDaJanelaPortal(raw)) { r.antigos++; continue; }   // fora da janela do Portal: legado, não é tocado nem gera alerta
+        const janela = dentroDaJanelaPortal(raw);
+        const lac0 = Pistas.lacunasDoVendido(base);
+        if (lac0.length) r.incompletos++;
+        if (!janela) { if (lac0.length) r.antigos++; continue; }   // fora da janela do Portal: legado, não é tocado nem gera alerta
+        // CEP (André, 09/12/2026): o campo CEP é obrigatório em todo card do BMax; vazio = o auditor busca o CEP do CNPJ (BrasilAPI) e preenche, sem exceção de data.
+        const cepVazio = !campoDoCard(raw, "cep").trim() && cnpj.length === 14;
+        // ACESSÓRIO/CONSUMÍVEL pelo NOME da máquina de interesse (tabela de preços Boxer): a resposta certa é "Sem PCI" + "Não se aplica", nunca PCI de máquina.
+        let cls = { tipo: null };
+        try { cls = await Catalogo.classificarMaquina(campoDoCard(raw, "m_quina_de_interesse")); } catch (e) { cls = { tipo: null }; }
+        const acess = cls.tipo === "acessorio" || cls.tipo === "consumivel";
+        const pciK = A.pciKey(base.pci), semPci = A.ehSemPci(base.pci);
+        const pciRealEmAcessorio = acess && !!pciK && pciK !== "PCIX";
+        const precisaCoerencia = semPci && !acess;
+        const precisaRR = !acess && !!pciK && !/^PCI(1[2-9]|X)/.test(pciK) && (/^sem\s*(revenda|representante)$/.test(semAcento(base.revenda)) || /^sem\s*(revenda|representante)$/.test(semAcento(base.representante)));
+        if (!lac0.length && !cepVazio && !precisaCoerencia && !pciRealEmAcessorio && !precisaRR) continue;
         const c = { id: String(raw.id), titulo: raw.title || "" };
+        const link = `https://app.pipefy.com/open-cards/${c.id}`;
         if (tratados >= MAX_VENDIDOS_POR_RODADA) {
             // passou do orçamento de leituras desta rodada: ainda assim avisa (só com o que já está no card), senão estes cards nunca seriam alcançados
-            const falta0 = Pistas.lacunasDoVendido(base);
-            for (const l of falta0) r.porCampo[l.campo] = (r.porCampo[l.campo] || 0) + 1;
-            r.alertas.push({ card: c.id, titulo: c.titulo, link: `https://app.pipefy.com/open-cards/${c.id}`, tipo: "vendido_incompleto", motivo: `card vendido com campo obrigatório vazio: ${falta0.map(l => l.campo).join(", ")}` });
+            for (const l of lac0) r.porCampo[l.campo] = (r.porCampo[l.campo] || 0) + 1;
+            if (lac0.length) r.alertas.push({ card: c.id, titulo: c.titulo, link, tipo: "vendido_incompleto", motivo: `card vendido com campo obrigatório vazio: ${lac0.map(l => l.campo).join(", ")}` });
             continue;
         }
         const dt = await dataDoVendido(raw, d);
-        const podeGravar = !!(dt && dt >= MARCO_VENDIDOS);   // venda anterior ao marco: só propõe
+        const podeGravar = !!(dt && dt >= MARCO_VENDIDOS);   // venda anterior ao marco: só propõe (comissão em jogo); CEP é dado cadastral e é preenchido sempre
         tratados++; podeGravar ? r.recentes++ : (r.historicos = (r.historicos || 0) + 1);
+        let an; const obterAn = async () => (an === undefined ? (an = await analisarSeguro(raw, d)) : an);
         const textos = [campoDoCard(raw, "notas"), campoDoCard(raw, "aplica_o"), campoDoCard(raw, "hist_rico_da_conversa"), campoDoCard(raw, "produtos"), Pistas.textoDosComentarios(await comentariosDe(c.id, d))];
         const pistas = Pistas.extrairPistas(textos);
         const planos = [];
-        if (!base.pci.trim()) { const an = await analisarSeguro(raw, d); const plano = an && planejarPci({ pciCard: "", analise: an }); if (plano) planos.push({ campo: "perfil_pci", rotulo: "PCI", lacuna: "PCI", para: plano.para, origem: "Motor PCI com confiança alta (máquina, CNPJ/CEP e conversa)" }); }
+        const motivoAcess = `a máquina de interesse "${cls.item || ""}" é ${cls.tipo === "consumivel" ? "consumível" : "acessório/ferramenta"} (${cls.fonte === "tabela_de_precos" ? `tabela de preços Boxer${cls.modelo ? ": " + cls.modelo : ""}` : "lista do escopo BMax"}): não tem PCI de máquina`;
+        if (!base.pci.trim()) {
+            if (acess) {
+                planos.push({ campo: "perfil_pci", rotulo: "PCI", lacuna: "PCI", para: "Sem PCI", origem: motivoAcess });
+                const seg = campoDoCard(raw, "segmento_de_produto");
+                if (A.produtoKey(seg)) planos.push({ campo: "segmento_de_produto", rotulo: "Segmento de produto", lacuna: null, para: "Não se aplica", origem: motivoAcess });
+            } else { const a1 = await obterAn(); const plano = a1 && planejarPci({ pciCard: "", analise: a1 }); if (plano) planos.push({ campo: "perfil_pci", rotulo: "PCI", lacuna: "PCI", para: plano.para, origem: "Motor PCI com confiança alta (máquina, localização pelo CEP/CNPJ e conversa)" }); }
+        }
         if (cnpj.length !== 14 && pistas.cnpjs.length === 1) planos.push({ campo: "cnpj", rotulo: "CNPJ", lacuna: "CNPJ", para: pistas.cnpjs[0], origem: "único CNPJ válido escrito nas notas/comentários" });
         const vt = !base.valorTotal.trim() && valorDosProdutos(campoDoCard(raw, "produtos"));
         if (vt) planos.push({ campo: "valor_total", rotulo: "Valor total", lacuna: "Valor total", para: vt, origem: "campo Produtos tem uma única linha 1x" });
+        // coerência de um "Sem PCI" já preenchido: o Motor define PCI com confiança alta? Venda fechada: só PROPÕE.
+        if (precisaCoerencia) {
+            const a2 = await obterAn(); const plano = a2 && planejarPci({ pciCard: "", analise: a2 });
+            if (plano) {
+                feito(c, `PROPÕE trocar "Sem PCI" por ${plano.para} no card vendido (o Motor PCI definiu com confiança alta; venda fechada, só com aprovação)`);
+                r.alertas.push({ card: c.id, titulo: c.titulo, link, tipo: "sem_pci_incoerente", motivo: `card vendido está com "Sem PCI", mas o Motor PCI (produto, CEP/CNPJ e conversa) indica ${plano.para} com confiança alta. Conferir se o produto é mesmo fora de máquina/laser/robô; se não for, trocar o PCI e preencher a classe de preço (a comissão depende disso)` });
+            }
+        }
+        if (pciRealEmAcessorio) {
+            feito(c, `PROPÕE trocar ${base.pci} por "Sem PCI" no card vendido: ${motivoAcess}`);
+            r.alertas.push({ card: c.id, titulo: c.titulo, link, tipo: "pci_em_acessorio", motivo: `card vendido com ${base.pci}, mas ${motivoAcess}. Se for isso mesmo, o certo é "Sem PCI" + segmento "Não se aplica" e a comissão de máquina não vale (conferir o crédito já lançado)` });
+        }
+        if (precisaRR) {
+            const a4 = await obterAn();
+            const pl = a4 ? planejarRevendaRep({ revenda: base.revenda, representante: base.representante, analise: a4, opcoes: await opcoesRevendaRep(d).catch(() => ({})) }) : { plano: [], avisos: [] };
+            const linhas = [...pl.plano.map(x => `${x.rotulo}: "${x.de}" → "${x.para}" (${x.motivo})`), ...pl.avisos];
+            if (linhas.length) {
+                for (const x of pl.plano) feito(c, `PROPÕE ${x.rotulo} "${x.para}" no card vendido: ${x.motivo}`);
+                r.alertas.push({ card: c.id, titulo: c.titulo, link, tipo: "revenda_rep_incoerente", motivo: `card vendido com revenda/representante que não fecham com o Motor PCI: ${linhas.join("; ")}. Venda fechada: conferir antes de alterar (a comissão depende disso)` });
+            }
+        }
         const feitos = new Set(), notas = [];
+        // CEP: sempre preenchido (dado cadastral, não muda comissão). Vem do cadastro do CNPJ na Receita via BrasilAPI.
+        if (cepVazio) {
+            const a3 = await obterAn();
+            const camposCep = (a3 ? planejarCampos({ c: { cep: "", cidade: "", segmento: "x", estado: "x" }, analise: a3, opcoes: {}, soCep: true }) : []).filter(x => x.campo === "cep");   // só preenche o CEP vazio; nunca altera CEP existente nem outro campo
+            if (!camposCep.length) r.alertas.push({ card: c.id, titulo: c.titulo, link, tipo: "cep_nao_encontrado", motivo: `card vendido sem CEP e não consegui o CEP do CNPJ ${cnpj} na BrasilAPI/Receita (consulta fora do ar ou CNPJ sem endereço). Preencher o CEP no card` });
+            else if (aplicar) {
+                const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id: c.id })).card;
+                if (!(vivo && String(campoDoCard(vivo, "cep") || "").trim())) for (const x of camposCep) { await d.updateCardField(c.id, x.campo, x.para); await registrar(c, "campo", x.campo, x.de, x.para, "CEP do cadastro do CNPJ (BrasilAPI)"); notas.push(`${x.rotulo} preenchido: ${x.para} (${x.origem}).`); feito(c, `preencheu ${x.rotulo} do card vendido: ${x.para} (${x.origem})`); r.corrigidos++; }
+            } else for (const x of camposCep) feito(c, `preencheria ${x.rotulo} do card vendido: ${x.para} (${x.origem})`);
+        }
         if (aplicar && podeGravar && planos.length) {
             const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id: c.id })).card;   // cache pode estar defasado
             for (const p of planos) {
                 if (vivo && String(campoDoCard(vivo, p.campo) || "").trim()) continue;
                 await d.updateCardField(c.id, p.campo, p.para);
                 await registrar(c, "campo", p.campo, null, p.para, "venda nova: " + p.origem);
-                notas.push(`${p.rotulo} preenchido: ${p.para} (${p.origem}).`); feito(c, `preencheu ${p.rotulo} do card vendido: ${p.para} (${p.origem})`); feitos.add(p.lacuna); r.corrigidos++;
+                notas.push(`${p.rotulo} preenchido: ${p.para} (${p.origem}).`); feito(c, `preencheu ${p.rotulo} do card vendido: ${p.para} (${p.origem})`); if (p.lacuna) feitos.add(p.lacuna); r.corrigidos++;
             }
-            if (notas.length) await d.createComment(c.id, "🤖 Auditor: " + notas.join(" "));
         } else if (!podeGravar) for (const p of planos) feito(c, `PROPÕE ${p.rotulo} do card vendido (venda anterior a 03/12, só com aprovação): ${p.para} (${p.origem})`);
-        else for (const p of planos) { feito(c, `preencheria ${p.rotulo} do card vendido: ${p.para} (${p.origem})`); feitos.add(p.lacuna); }
-        const falta = Pistas.lacunasDoVendido({ ...base, textos }).filter(l => !feitos.has(l.campo));
+        else for (const p of planos) { feito(c, `preencheria ${p.rotulo} do card vendido: ${p.para} (${p.origem})`); if (p.lacuna) feitos.add(p.lacuna); }
+        if (aplicar && notas.length) await d.createComment(c.id, "🤖 Auditor: " + notas.join(" "));
+        // com "Sem PCI" (já preenchido ou aplicado) a classe de preço é opcional
+        const basePos = planos.some(p => p.campo === "perfil_pci" && p.para === "Sem PCI" && feitos.has("PCI")) ? { ...base, pci: "Sem PCI" } : base;
+        const falta = Pistas.lacunasDoVendido({ ...basePos, textos }).filter(l => !feitos.has(l.campo));
         if (falta.length) {
             for (const l of falta) r.porCampo[l.campo] = (r.porCampo[l.campo] || 0) + 1;
-            r.alertas.push({ card: c.id, titulo: c.titulo, link: `https://app.pipefy.com/open-cards/${c.id}`, tipo: "vendido_incompleto", motivo: `card vendido com campo obrigatório vazio: ${falta.map(l => l.campo + (l.sugestao ? ` (${l.sugestao})` : "")).join("; ")}${!podeGravar && planos.length ? ` | proposta do auditor (venda anterior a 03/12, só com aprovação): ${planos.map(p => `${p.rotulo} ${p.para} (${p.origem})`).join("; ")}` : ""}` });
+            r.alertas.push({ card: c.id, titulo: c.titulo, link, tipo: "vendido_incompleto", motivo: `card vendido com campo obrigatório vazio: ${falta.map(l => l.campo + (l.sugestao ? ` (${l.sugestao})` : "")).join("; ")}${!podeGravar && planos.length ? ` | proposta do auditor (venda anterior a 03/12, só com aprovação): ${planos.map(p => `${p.rotulo} ${p.para} (${p.origem})`).join("; ")}` : ""}` });
         }
     }
     return r;
@@ -539,6 +657,8 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
         }
     }
     // 5) Cards VENDIDOS a partir de 03/12/2026: corrige o que tem certeza e alerta o resto. O legado não é tocado.
+    try { res.revendaRep = await verificarRevendaRepAbertos(cards, d, { aplicar, registrar, feito, duvida }); }
+    catch (e) { res.erros.push({ card: "-", erro: "coerência revenda/representante dos abertos: " + String(e.message || e).slice(0, 160) }); }
     try { res.vendidos = await verificarVendidos(cards, d, { aplicar, registrar, feito }); for (const x of res.vendidos.alertas) res.duvidas.push(x); }
     catch (e) { res.erros.push({ card: "-", erro: "conferência dos vendidos: " + String(e.message || e).slice(0, 160) }); }
 
@@ -560,6 +680,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
 }
 
 module.exports = {
+    planejarRevendaRep,
     rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
     ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
 };

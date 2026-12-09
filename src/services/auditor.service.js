@@ -443,14 +443,21 @@ async function checarVendasZen(ctx) {
             continue;
         }
         if (r.estado === "valor_diverge") {
+            // JUSTIFICADA por comentário de pessoa autorizada (ex.: negociação extra com o proprietário): não cobra, mas registra no relatório.
+            let justificada = false;
+            try {
+                const lerCom = ctx.comentariosCard || (id => require("./pipefy.service").getCardComments(id));
+                const j = require("./justificativaDivergencia.service").acharJustificativa(await lerCom(c.id));
+                if (j) { ctx.avisos.push(`Divergência Pipefy x ZEN justificada em "${c.nome}" (card ${brl(c.valor)}, nota ${brl(r.notaTotal)}): ${j.por} em ${j.em}: "${j.texto.slice(0, 140)}". Não cobrada.`); justificada = true; }
+            } catch (e) { /* sem ler os comentários: segue como divergência normal */ }
             const sug = r.sugerido != null;
-            achados.push({
+            if (!justificada) achados.push({
                 chave: `venda_valor_zen:${c.id}`, grupo: "cards", checagem: "venda_valor_zen", severidade: "media",
                 titulo: `"${c.nome}": card ${brl(c.valor)}, nota ${r.nota} ${brl(r.notaTotal)} (${r.notaData}), diferença ${brl(r.diff)} (${(r.pct * 100).toFixed(1).replace(".", ",")}%)${respTxt(c)}`,
                 detalhe: { ...base, nota: r.nota, notaData: r.notaData, notaTotal: r.notaTotal, diferenca: r.diff, pct: r.pct, valorSugerido: r.sugerido },
                 link: linkCard(c.id),
                 acao: sug ? `Diferença entre 1% e 4%: ajustar o valor do card para ${brl(r.sugerido)} (total da nota), se a nota for dessa venda.`
-                          : "Diferença acima de 4%: pode ser faturamento parcial, produto diferente ou valor errado no card. Conferir antes de ajustar.",
+                          : "Diferença acima de 4%: pode ser faturamento parcial, produto diferente ou valor errado no card. Conferir antes de ajustar. Se a diferença tem motivo real (ex.: negociação extra com o proprietário), o André ou gestor deixa o comentário \"Divergência justificada: motivo e valor\" no card e o auditor para de cobrar.",
             });
         }
         // produto: só nas vendas com nota achada (valor igual, soma ou a mais próxima)

@@ -98,8 +98,8 @@ function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30", preservarPci
     if (!rep) avisosCampo.push(`representante "${repNome}" não encontrado nas opções do Pipefy`); else poe("representante", "Representante", c.representante, rep);
     // Segmento (só com produto identificado)
     if (r.segmentoSugerido) { const seg = opcaoDoPipefy(opcoes.segmento, r.segmentoSugerido); if (seg) poe("segmento_de_produto", "Segmento de produto", c.segmento, seg); }
-    // CEP: corrige o que veio torto (sem zero à esquerda, inexistente) e preenche o que faltou, usando o cadastro do CNPJ
-    if (analise.cep && analise.cep.usado && ["corrigido", "invalido", "vazio"].includes(analise.cep.status)) poe("cep", "CEP", c.cep, analise.cep.usado);
+    // CEP: só preenche o que está vazio, usando o cadastro do CNPJ (nunca troca um CEP existente)
+    if (analise.cep && analise.cep.usado && analise.cep.status === "vazio" && !String(c.cep || "").trim()) poe("cep", "CEP", c.cep, analise.cep.usado);   // REGRA (André, 09/12/2026): CEP só é preenchido quando VAZIO; nunca se altera um CEP existente
     // Localização pelo CNPJ
     const est = opcaoDoEstado(opcoes.estado, analise.geo && analise.geo.uf); if (est) poe("estado", "Estado", c.estado, est);
     if (analise.geo && analise.geo.cidade) poe("cidade", "Cidade", c.cidade, analise.geo.cidade);

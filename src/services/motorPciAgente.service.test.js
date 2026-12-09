@@ -45,13 +45,13 @@ describe("Agente PCI: nunca grava 12A/12B", () => {
 });
 
 describe("Agente PCI: CEP", () => {
-    test("CEP vazio/torto é preenchido com o do CNPJ; CEP que já estava certo não é regravado", () => {
+    test("CEP vazio é preenchido com o do CNPJ; CEP existente (certo ou torto) NUNCA é alterado", () => {
         const a = base({ cep: null }); a.cep = { status: "vazio", usado: "01310100" };
         expect(A.montarPlano(a, opcoes).campos.find(c => c.campo === "cep")).toMatchObject({ de: null, para: "01310100" });
         const b = base({ cep: "01310100" }); b.cep = { status: "ok", usado: "01310100" };
         expect(A.montarPlano(b, opcoes).campos.some(c => c.campo === "cep")).toBe(false);
         const c = base({ cep: "1310100" }); c.cep = { status: "corrigido", usado: "01310100" };
-        expect(A.montarPlano(c, opcoes).campos.find(x => x.campo === "cep").para).toBe("01310100");
+        expect(A.montarPlano(c, opcoes).campos.some(x => x.campo === "cep")).toBe(false);
     });
 });
 

@@ -204,9 +204,9 @@ describe("CEP escrito nas notas/comentários e cards vendidos (03/12/2026)", () 
     });
     test("venda nova: grava CNPJ único das notas e Valor de produto único; o que não tem certeza vira alerta", async () => {
         const d = deps();
-        const novo = vend("Novo", { cnpj: "", perfil_pci: "PCI 5", valor_total: "", data_de_fechamento: "03/12/2026", notas: "cnpj 11.222.333/0001-81", produtos: "1x LQ 1250 — R$ 40.000,00", revenda_loja: "Suprimig", classe_de_pre_o: "Classe 6", respons_vel: "Ana" });
+        const novo = vend("Novo", { cep: "13015000", cnpj: "", perfil_pci: "PCI 5", valor_total: "", data_de_fechamento: "03/12/2026", notas: "cnpj 11.222.333/0001-81", produtos: "1x LQ 1250 — R$ 40.000,00", revenda_loja: "Suprimig", classe_de_pre_o: "Classe 6", respons_vel: "Ana" });
         const feitos = [];
-        const r = await C.verificarVendidos([novo, vend("Ok", { cnpj: "11222333000181", perfil_pci: "PCI 5", valor_total: "9,00", data_de_fechamento: "03/12/2026", revenda_loja: "Sem revenda", representante: "Sem representante", classe_de_pre_o: "Classe 6", respons_vel: "Ana" })], d, { aplicar: true, feito: (c, t) => feitos.push(t) });
+        const r = await C.verificarVendidos([novo, vend("Ok", { cep: "13015000", cnpj: "11222333000181", perfil_pci: "PCI 5", valor_total: "9,00", data_de_fechamento: "03/12/2026", revenda_loja: "Sem revenda", representante: "Sem representante", classe_de_pre_o: "Classe 6", respons_vel: "Ana" })], d, { aplicar: true, feito: (c, t) => feitos.push(t) });
         expect(d.updateCardField).toHaveBeenCalledWith("Novo", "cnpj", "11222333000181");
         expect(d.updateCardField).toHaveBeenCalledWith("Novo", "valor_total", "40.000,00");
         expect(d.createComment).toHaveBeenCalledTimes(1);
@@ -233,7 +233,7 @@ describe("CEP escrito nas notas/comentários e cards vendidos (03/12/2026)", () 
     });
     test("classe de preço vazia é alerta (nunca preenchida pelo auditor)", async () => {
         const d = deps();
-        const v = vend("SemClasse", { cnpj: "11222333000181", perfil_pci: "PCI 5", valor_total: "9,00", data_de_fechamento: "04/12/2026", revenda_loja: "Sem revenda", representante: "Sem representante", respons_vel: "Ana" });
+        const v = vend("SemClasse", { cep: "13015000", cnpj: "11222333000181", perfil_pci: "PCI 5", valor_total: "9,00", data_de_fechamento: "04/12/2026", revenda_loja: "Sem revenda", representante: "Sem representante", respons_vel: "Ana" });
         const r = await C.verificarVendidos([v], d, { aplicar: true });
         expect(d.updateCardField).not.toHaveBeenCalled();
         expect(r.alertas[0].motivo).toMatch(/Classe de preço/);
@@ -261,5 +261,27 @@ describe("planejarPci com confiança média quando o PCI atual é de outro produ
     });
     test("confiança baixa nunca corrige", () => {
         expect(C.planejarPci({ pciCard: "PCI 1", analise: an("baixa", "laser") })).toBeNull();
+    });
+});
+
+describe("coerência de revenda e representante com o Motor (09/12/2026)", () => {
+    const an = (extra = {}, origem = "boxer", conf = "alta") => ({ origem: { origem }, resultado: { estado: "definido", confianca: conf, revenda: { nome: "Suprimig", km: 12 }, revendasNoRaio: [{ nome: "Suprimig", km: 12 }], representante: "Caio P Mancini", ...extra } });
+    const opcoes = { revenda: ["Sem revenda", "Suprimig"], representante: ["Sem representante", "Caio P Mancini"] };
+    test("'Sem revenda' com revenda no raio e 'Sem representante' com cobertura: corrige os dois", () => {
+        const r = C.planejarRevendaRep({ revenda: "Sem revenda", representante: "Sem representante", analise: an(), opcoes });
+        expect(r.plano.map(x => [x.campo, x.para])).toEqual([["revenda_loja", "Suprimig"], ["representante", "Caio P Mancini"]]);
+    });
+    test("Sem revenda e sem revenda no raio / Sem representante e sem cobertura: coerente, nada a fazer", () => {
+        const r = C.planejarRevendaRep({ revenda: "Sem revenda", representante: "Sem representante", analise: an({ revenda: null, revendasNoRaio: [], representante: null }), opcoes });
+        expect(r).toEqual({ plano: [], avisos: [] });
+    });
+    test("revenda e representante reais diferentes do Motor: só avisa, não corrige", () => {
+        const r = C.planejarRevendaRep({ revenda: "Outra", representante: "Fulano", analise: an(), opcoes });
+        expect(r.plano).toEqual([]); expect(r.avisos).toHaveLength(2);
+    });
+    test("confiança média, lead de revenda ou item acessório: não julga", () => {
+        expect(C.planejarRevendaRep({ revenda: "Sem revenda", representante: "Sem representante", analise: an({}, "boxer", "media"), opcoes })).toEqual({ plano: [], avisos: [] });
+        expect(C.planejarRevendaRep({ revenda: "Sem revenda", representante: "x", analise: an({}, "revenda"), opcoes }).plano).toEqual([]);
+        expect(C.planejarRevendaRep({ revenda: "Sem revenda", representante: "x", analise: { ...an(), catalogo: { tipo: "acessorio" } }, opcoes }).plano).toEqual([]);
     });
 });

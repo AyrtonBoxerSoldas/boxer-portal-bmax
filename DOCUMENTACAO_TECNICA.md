@@ -556,3 +556,12 @@ O Motor só abre para e-mail ativo em `comercial_bmax_admins` (após o login do 
 - **Comissão** (`cashback.calcularComissoes`): "Sem PCI" = venda válida sem comissão e sem pendência; PCI vazio = pendência (`faltando`, retida).
 - **Coerência** (o "Sem …" precisa fazer sentido pelo Motor PCI): card ABERTO com "Sem PCI" é tratado como sem PCI e o auditor corrige quando o Motor define com confiança alta (`planejarPci`). Card VENDIDO com "Sem PCI" mas Motor definindo PCI com confiança alta gera alerta `sem_pci_incoerente` (só PROPÕE: comissão em jogo). Caso duvidoso (Motor sem certeza) não corrige nem alerta.
 - Texto do alerta `venda_sem_dados` lista só os campos realmente vazios.
+
+## Auditor: CEP, acessórios pela tabela de preços, coerência de revenda/representante e divergência justificada (09/12/2026)
+
+- **CEP:** vazio é preenchido com o CEP do cadastro do CNPJ (BrasilAPI/Receita), em card aberto E vendido, em qualquer data. **Um CEP já preenchido nunca é alterado** (nem pelo Agente PCI). Se a consulta não achar, alerta `cep_nao_encontrado`.
+- **Acessório/consumível pelo NOME** (`catalogoProdutos.service.js`): compara a "Máquina de interesse" com a Tabela de Preços Boxer (`public.produtos`, tabelas 1 e 2, inclui itens `somente_2027` e peças; os preços de 2027 ficam em `public.preco_futuro` e não interferem, só o nome importa). Equipamento x acessório vem da categoria. Ambíguo, desconhecido, misto ou família BMax (Troly/chiller/RTB...) = não julga. Sem o banco, cai na lista do escopo.
+  - Item acessório/consumível: o Motor nunca propõe PCI de máquina (`planejarPci`).
+  - Venda fechada com PCI vazio: grava "Sem PCI" + "Não se aplica" (a partir de 03/12; antes só propõe). Venda com PCI de máquina: alerta `pci_em_acessorio` (só propõe).
+- **Coerência de revenda/representante** (`planejarRevendaRep`): só julga lead da Boxer com Motor definido em confiança alta e produto não acessório. "Sem revenda" com revenda no raio e "Sem representante" com representante na cobertura = incoerente. Card aberto (PCI 1 a 11): corrige. Venda fechada: alerta `revenda_rep_incoerente` (só propõe). Revenda/representante reais diferentes do Motor só geram aviso.
+- **Divergência Pipefy x ZEN justificada** (`justificativaDivergencia.service.js`): comentário no card de pessoa autorizada (padrão André Coelho; ampliável pela variável `AUDITOR_JUSTIFICADORES`) com "Divergência justificada: motivo e valor" (ou texto livre citando a diferença entre ZEN e Pipefy). O auditor deixa de cobrar e registra quem/quando/texto nos avisos do relatório.

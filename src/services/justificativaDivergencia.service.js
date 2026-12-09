@@ -1,0 +1,24 @@
+// Divergência Pipefy x ZEN JUSTIFICADA por comentário no card (André, 09/12/2026). Há vendas em que o valor do ZEN não bate com o do Pipefy por um motivo
+// real e conhecido (ex.: negociação extra com o proprietário, pagamento feito direto). Quem tem autoridade deixa um comentário no card e o auditor para de
+// cobrar a divergência, mas mantém o registro (quem justificou, quando e o texto) no relatório.
+// Vale o comentário de PESSOA AUTORIZADA (padrão: André Coelho; ampliável por AUDITOR_JUSTIFICADORES, nomes separados por vírgula): senão qualquer um calaria o alerta.
+// Formato recomendado: "Divergência justificada: <motivo e valor>". Também reconhece a escrita livre que cite a diferença/divergência entre ZEN (ou nota) e Pipefy (ou card/valor).
+const semAcento = s => String(s == null ? "" : s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+const autorizados = () => ["Andre Coelho", ...String(process.env.AUDITOR_JUSTIFICADORES || "").split(",")].map(s => semAcento(s).trim()).filter(Boolean);
+
+function ehJustificativa(texto) {
+    const t = semAcento(texto);
+    if (/divergencia\s+justificada\s*[:\-]/.test(t)) return true;
+    return /(diferenca|divergencia)/.test(t) && /(zen|nota|\bnf\b)/.test(t) && /(pipefy|card|valor)/.test(t);
+}
+
+// comentarios: [{ text, created_at, author: { name } }]  ->  { por, em, texto } | null (a mais recente de pessoa autorizada)
+function acharJustificativa(comentarios, { lista = autorizados() } = {}) {
+    const ok = (comentarios || []).filter(c => c && lista.includes(semAcento(c.author && c.author.name).trim()) && ehJustificativa(c.text));
+    if (!ok.length) return null;
+    const c = ok.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+    return { por: c.author.name, em: String(c.created_at || "").slice(0, 10), texto: String(c.text || "").trim().slice(0, 300) };
+}
+
+module.exports = { acharJustificativa, ehJustificativa, autorizados };

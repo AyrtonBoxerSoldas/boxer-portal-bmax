@@ -104,7 +104,13 @@ describe("início do representante no BMax (07/12/2026)", () => {
     test("venda fechada ANTES do início estorna o que já tinha sido pago", async () => {
         prepara("2026-10-20", [{ lead_id: "9100", tipo_agente: "representante", nome: "Hugo Carpanese", total_credito: 170 }]);
         await require("./comissao.service").recalcularComissoes();
-        expect(saldo.debitarCashback).toHaveBeenCalledWith("Hugo Carpanese", 170, expect.any(String), null, "representante");
+        expect(saldo.debitarCashback).toHaveBeenCalledWith("Hugo Carpanese", 170, expect.any(String), null, "representante", "9100");   // grava o lead: sem isso o robô repetia o débito a cada rodada
+    });
+    test("estorno já feito (crédito 170 e débito 170 no mesmo lead) NÃO é debitado de novo (regressão 09/12/2026: Hugo -R$ 1.575)", async () => {
+        prepara("2026-10-20", [{ lead_id: "9100", tipo_agente: "representante", nome: "Hugo Carpanese", total_credito: 0 }]);
+        await require("./comissao.service").recalcularComissoes();
+        expect(saldo.debitarCashback).not.toHaveBeenCalled();
+        expect(saldo.creditarCashback).not.toHaveBeenCalled();
     });
     test("venda fechada na data de início ou depois credita normalmente", async () => {
         prepara("2026-11-01");

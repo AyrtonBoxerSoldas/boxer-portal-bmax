@@ -60,16 +60,18 @@ async function creditarCashback(nome, valor, descricao, leadId, tipoAgente = 're
     return novoSaldo;
 }
 
-async function debitarCashback(nome, valor, descricao, saqueId, tipoAgente = 'revenda') {
+// leadId (opcional): o débito de AJUSTE de comissão grava o lead, senão o robô de comissões não enxerga o próprio estorno e repete o débito a cada rodada
+// (09/12/2026: Hugo Carpanese chegou a -R$ 1.575 em 2 dias; o recálculo só soma transações com lead_id).
+async function debitarCashback(nome, valor, descricao, saqueId, tipoAgente = 'revenda', leadId = null) {
     nome = await nomeUnico(nome, tipoAgente);
     const saldoAtual = await getSaldo(nome, tipoAgente);
     const novoSaldo = Number((saldoAtual - valor).toFixed(2));
 
     const cod = await codigoDe(nome, tipoAgente);
     await sequelize.query(
-        `INSERT INTO bmax_transacoes (revenda, tipo, valor, descricao, saque_id, saldo_apos, tipo_agente, revenda_id, grupo_id, representante_id)
-         VALUES (:nome, 'debito', :valor, :descricao, :saqueId, :saldoApos, :tipoAgente, :revendaId, :grupoId, :representanteId)`,
-        { replacements: { nome, valor, descricao, saqueId, saldoApos: novoSaldo, tipoAgente, revendaId: cod.revenda_id, grupoId: cod.grupo_id, representanteId: cod.representante_id }, type: QueryTypes.INSERT }
+        `INSERT INTO bmax_transacoes (revenda, tipo, valor, descricao, saque_id, lead_id, saldo_apos, tipo_agente, revenda_id, grupo_id, representante_id)
+         VALUES (:nome, 'debito', :valor, :descricao, :saqueId, :leadId, :saldoApos, :tipoAgente, :revendaId, :grupoId, :representanteId)`,
+        { replacements: { nome, valor, descricao, saqueId, leadId, saldoApos: novoSaldo, tipoAgente, revendaId: cod.revenda_id, grupoId: cod.grupo_id, representanteId: cod.representante_id }, type: QueryTypes.INSERT }
     );
 
     await upsertSaldo(nome, novoSaldo, tipoAgente);

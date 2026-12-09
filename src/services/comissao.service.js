@@ -54,7 +54,7 @@ async function recalcularComissoes({ dryRun = false } = {}) {
         if (diff > 0) {
             await creditarCashback(nome, diff, `Ajuste comissão ${dealId} — ${pciLabel}`, dealId, tipoAgente, { pci: pciLabel, classePreco, comissaoPct });
         } else {
-            await debitarCashback(nome, Math.abs(diff), `Ajuste comissão ${dealId} — ${pciLabel}`, null, tipoAgente);
+            await debitarCashback(nome, Math.abs(diff), `Ajuste comissão ${dealId} — ${pciLabel}`, null, tipoAgente, dealId);   // com o lead: o próximo recálculo enxerga o estorno e não repete
         }
         ajustados++;
         detalhes.push({ dealId, tipoAgente, nome, anterior: atual, correto, diff });

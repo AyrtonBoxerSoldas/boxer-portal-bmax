@@ -72,6 +72,13 @@ function criarContexto({ dryRun, rodada = "manual" }) {
                        FROM liq LEFT JOIN bmax_rd_pipefy_map m ON m.rd_deal_id = liq.lead_id
                        JOIN bmax_pipefy_cache_cards c ON c.card_id::text = COALESCE(m.pipefy_card_id::text, liq.lead_id)`, { type: QueryTypes.SELECT });
             },
+            // Cards do cache do Pipefy com CNPJ preenchido (o filtro pela raiz da própria empresa é feito em achadosCnpjProprio)
+            async cardsComCnpj() {
+                return sequelize.query(
+                    `SELECT c.card_id::text AS card_id, c.card FROM bmax_pipefy_cache_cards c
+                      WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(c.card->'fields') f WHERE f->'field'->>'id' = 'cnpj' AND COALESCE(f->>'value', '') <> '')`,
+                    { type: QueryTypes.SELECT });
+            },
             async pcixPrazos() {
                 return sequelize.query(`SELECT deal_id, iniciado_em FROM bmax_pcix_prazo WHERE encerrado_em IS NULL`, { type: QueryTypes.SELECT });
             },
@@ -205,6 +212,41 @@ function achadosCreditoForaEscopo(rows) {
 
 async function checarCreditoForaEscopo(ctx) {
     return achadosCreditoForaEscopo(await ctx.db.creditosComCard());
+}
+
+// CNPJ DA PRÓPRIA EMPRESA (André, 10/12/2026): card com o CNPJ da Tekweld/Boxer é teste ou cadastro errado (caso Bianca Trevizan, PCI 12 que
+// aparecia para a Ultra). O Portal já esconde o card ABERTO da revenda/representante; o auditor só AVISA. Perdidos ficam de fora. Venda fechada
+// só é apontada se o card foi criado a partir de CNPJ_PROPRIO_VENDAS_DESDE (a venda real da Viviane Gueiros Belo, de 30/11, fica como está).
+const CNPJ_PROPRIO_VENDAS_DESDE = new Date("2026-12-10T00:00:00-03:00");
+function achadosCnpjProprio(rows) {
+    const { ehCnpjProprio } = require("./cnpjProprio");
+    const campo = (card, id) => { const f = ((card && card.fields) || []).find(x => x.field && x.field.id === id); return f && f.value != null ? String(f.value) : ""; };
+    const achados = [];
+    for (const r of rows) {
+        const card = typeof r.card === "string" ? JSON.parse(r.card) : (r.card || {});
+        const cnpj = campo(card, "cnpj");
+        if (!ehCnpjProprio(cnpj)) continue;
+        const fase = String((card.current_phase && card.current_phase.name) || "").trim();
+        if (/^perdid/i.test(fase)) continue;
+        const venda = /venda efetiva|entrega t[eé]cnica/i.test(fase);
+        if (venda && !(new Date(card.created_at) >= CNPJ_PROPRIO_VENDAS_DESDE)) continue;
+        const id = String(r.card_id), titulo = String(card.title || id).trim();
+        const pci = campo(card, "perfil_pci"), revenda = campo(card, "revenda_loja"), rep = campo(card, "representante");
+        achados.push({
+            chave: `cnpj_proprio:${id}`, grupo: "cards", checagem: "cnpj_proprio", severidade: venda ? "alta" : "media",
+            titulo: `"${titulo}" (${fase || "sem fase"}${pci ? ", " + pci : ""}${revenda ? ", " + revenda : ""}) usa o CNPJ da própria empresa (${cnpj})`,
+            detalhe: { card: id, nome: titulo, fase, cnpj, pci, revenda, representante: rep, venda },
+            link: linkCard(id),
+            acao: venda
+                ? "Venda com o CNPJ da própria empresa: conferir o cliente real e corrigir o CNPJ no Pipefy antes de a comissão ser creditada."
+                : "Teste ou cadastro errado: o Portal já esconde este card da revenda e do representante. Corrigir o CNPJ do cliente ou mover para Perdidos.",
+        });
+    }
+    return achados;
+}
+
+async function checarCnpjProprio(ctx) {
+    return achadosCnpjProprio(await ctx.db.cardsComCnpj());
 }
 
 async function checarCreditosAnormais() {
@@ -627,6 +669,7 @@ const CHECAGENS = [
     { id: "mudancas_campos", grupo: "cards", cobre: ["mudanca_campos"], roda: checarMudancasCampos },
     { id: "pci12a_sem_resposta", grupo: "prazos", cobre: ["pci12a_sem_resposta"], roda: checarPci12aSemResposta },
     { id: "credito_fora_escopo", grupo: "dinheiro", cobre: ["credito_fora_escopo"], roda: checarCreditoForaEscopo },
+    { id: "cnpj_proprio", grupo: "cards", cobre: ["cnpj_proprio"], roda: checarCnpjProprio },
     { id: "rodada_perdida", grupo: "robos", cobre: ["auditor_rodada_perdida"], roda: checarRodadaPerdida },
 ];
 
@@ -680,6 +723,7 @@ const TEMAS = [
     ["cheque_usado_sem_baixa", "17. Cheque de cashback usado no ZEN sem baixa no Portal"],
     ["cheque_codigo_desconhecido", "18. Pedido do ZEN cita cheque que não existe no Portal"],
     ["credito_fora_escopo", "20. Comissão creditada em venda fora do escopo BMax (consumível ou fora da tabela)"],
+    ["cnpj_proprio", "21. Card com o CNPJ da própria empresa (Tekweld/Boxer): teste ou cadastro errado"],
 ];
 const ORDEM_SEV = { alta: 0, media: 1, baixa: 2 };
 const ordemTema = c => { const i = TEMAS.findIndex(t => t[0] === c); return i < 0 ? TEMAS.length : i; };
@@ -923,5 +967,5 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
 module.exports = {
     rodarAuditoria, reconciliar, montarEmail, CHECAGENS, REAVISO_DIAS, TEMAS,
     checarRodadaPerdida, checarPci12Responsavel, checarVendaSemDados, checarPciXProduto, checarMudancasCampos, checarPci12aSemResposta, checarVendasZen, checarChequesZen,
-    checarCreditoForaEscopo, achadosCreditoForaEscopo,
+    checarCreditoForaEscopo, achadosCreditoForaEscopo, checarCnpjProprio, achadosCnpjProprio,
 };

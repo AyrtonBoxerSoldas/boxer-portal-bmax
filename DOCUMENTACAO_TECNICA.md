@@ -590,3 +590,11 @@ Decisão do André: lead PCI 12A que a revenda vende passa de `RD: Indústria` p
 - **Estorno pontual (09/12/2026, decisão do André):** 18 cards fora do escopo com 29 créditos (R$ 1.469,14) foram estornados por script avulso (débito com o `lead_id` do crédito original, descrição "Estorno: venda fora do escopo BMax ... decisão André 09/12/2026"). Backup em `Documentação/Backup_estorno_fora_escopo_09-12-2026.json`.
 - **Motor: vendedor técnico por município (item 36):** `public.comercial_bmax_cobertura` (Supabase boxer-sistemas) ganhou `vendedor_tecnico`, `tecnico_aplicacao` e `responsavel_comercial`, carregadas da planilha IBGE de 30/11 (`scripts/gerar-sql-area-vendedores.js` → `scripts/sql/cobertura-area-vendedores-09-12-2026.sql`, commit 87f7c09). O Motor (`bmax-motor/index.html`, commit ca9b47b) usa `getVendedorDoLead(geo)`: vendedor técnico do município; se vazio, cai na tabela por DDD (`comercial_bmax_vendedores`, onde o DDD 35 passou para o Max).
 - **Cuidado com simulação local:** `vercel env pull` traz as variáveis sensíveis como "[SENSITIVE]" (`CRM_PROVIDER`, `PIPEFY_MAPA_JSON`, chaves Supabase); localmente o `getLeads` cai no RD. Não confiar em simulação local do robô de comissões; consultar o cache do Pipefy no banco.
+
+## CNPJ da própria empresa em card (10/12/2026)
+
+- **Regra (André):** card com o CNPJ da Tekweld/Boxer (raiz `13.881.630`, matriz e filiais) é teste ou cadastro errado, não cliente. Caso de origem: "Bianca Trevizan" (card 1480453932, PCI 12, Negociação), que aparecia para a Ultra Máquinas com o CNPJ 13.881.630/0001-64 sem pontuação. O André moveu o card para Perdidos em 10/12.
+- **`src/services/cnpjProprio.js`:** `ehCnpjProprio(cnpj)` compara pela raiz; lista configurável em `CNPJS_PROPRIOS` (raízes ou CNPJs, separados por vírgula; padrão `13881630`).
+- **Portal (`rd.leads.service.getLeads`):** para revenda e representante, card ABERTO com CNPJ próprio não aparece. Venda fechada não é tocada (comissão e Performance iguais). O admin continua vendo tudo.
+- **Auditor, tema 21 `cnpj_proprio`:** aviso por card (Gestão). Ignora Perdidos. Card aberto = gravidade média; venda fechada só é apontada se o card foi criado a partir de 10/12/2026, com gravidade alta. A venda real da Viviane Gueiros Belo (1485028622, de 30/11, com o CNPJ da Tekweld) fica como está, por decisão do André. Só avisa; não altera o Pipefy.
+

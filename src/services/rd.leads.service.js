@@ -349,9 +349,18 @@ async function getLeads(username, role) {
     if (role === "revenda" || role === "representante") {
         const { podeVerPci } = require("./visibilidadePci.service");
         allDeals = allDeals.filter(d => podeVerPci(role, getCustomField(d, "PERFIL PCI")));
+        // CNPJ da própria empresa (Tekweld/Boxer) em card ABERTO = teste ou cadastro errado: não aparece para revenda/representante (André, 10/12/2026).
+        // Venda já fechada continua como está (não mexe em comissão); o auditor avisa (tema cnpj_proprio).
+        const { ehCnpjProprio } = require("./cnpjProprio");
+        allDeals = allDeals.filter(d => !(ehCnpjProprio(getCustomField(d, "CNPJ")) && !dealFechado(d)));
     }
 
     return allDeals;
+}
+
+// Venda fechada (ganha ou em fase de venda/entrega): usado para não esconder venda real
+function dealFechado(d) {
+    return d.win === true || vendaOuPerdidoStages.has(d.deal_stage && d.deal_stage.id);
 }
 
 // ─── DEALS (WRITE) ───────────────────────────────────────────

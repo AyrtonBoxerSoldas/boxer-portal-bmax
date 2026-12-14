@@ -19,6 +19,8 @@ const diasDesde = (iso, hoje) => iso ? (hoje.getTime() - new Date(iso).getTime()
 // negociacoes = negociações do Portal para o CNPJ criadas por revenda/representante: { papel, revenda, em }
 // unidades = cards de OUTRO CNPJ da mesma raiz com RD: BMAX ativo (só para aviso)
 // Função pura.
+// "dd/mm/aaaa" (campo Data de fechamento do Pipefy) -> ISO; vazio/inválido -> null
+function isoDoFechamento(v) { const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(String(v || "")); return m ? `${m[3]}-${m[2]}-${m[1]}T12:00:00-03:00` : null; }
 function decidirBlindagem({ outros = [], negociacoes = [], unidades = [], hoje = new Date(), vinculoDias = VINCULO_DIAS_PADRAO, inativas = null } = {}) {
     const aviso = unidades.length ? `outra unidade da mesma empresa já está no funil BMAX (${unidades.map(u => u.titulo || u.id).slice(0, 2).join(", ")}): alinhar o atendimento` : null;
     const candidatos = [];
@@ -29,7 +31,7 @@ function decidirBlindagem({ outros = [], negociacoes = [], unidades = [], hoje =
             && !(c.prazo12aVence && new Date(c.prazo12aVence) < hoje);
         if (!ehBmax && !eh12aVivo) continue;
         const encerrado = FASES_ENCERRADAS.has(norm(c.fase));
-        const idade = diasDesde(encerrado ? c.atualizadoEm : c.criadoEm, hoje);
+        const idade = diasDesde(encerrado ? (isoDoFechamento(c.fechamentoEm) || c.atualizadoEm) : c.criadoEm, hoje);   // "Data de fechamento" do card: o auditor/Portal escrevem em card antigo e mexem no updated_at, o que "rejuvenescia" o vínculo de 60 dias
         if (!encerrado) candidatos.push({ blindado: true, tipo: "card", cardId: c.id, fase: c.fase, revenda: c.revenda || null, representante: c.representante || null, desde: c.criadoEm, motivo: `CNPJ já está no funil BMAX (card ${c.id}, fase ${c.fase}${c.revenda ? ", revenda " + c.revenda : ""})`, quando: c.atualizadoEm });
         else if (idade <= vinculoDias) candidatos.push({ blindado: true, tipo: "card_encerrado", cardId: c.id, fase: c.fase, revenda: c.revenda || null, representante: c.representante || null, desde: c.criadoEm, motivo: `CNPJ do funil BMAX encerrado há ${Math.floor(idade)} dia(s) (card ${c.id}, fase ${c.fase}${c.revenda ? ", revenda " + c.revenda : ""}); vínculo de ${vinculoDias} dias ainda vale`, quando: c.atualizadoEm });
     }
@@ -70,9 +72,9 @@ async function verificar(sequelize, cnpj, cardId, { hoje = new Date(), vinculoDi
     if (d14.length !== 14) return { blindado: false };
     const exprCnpj = `regexp_replace(COALESCE(NULLIF(btrim(jsonb_path_query_first(c.card, '$.fields[*] ? (@.field.id == "cnpj").value') #>> '{}', '[]" '), ''), ''), '\\D', '', 'g')`;
     const campo = id => `NULLIF(btrim(jsonb_path_query_first(c.card, '$.fields[*] ? (@.field.id == "${id}").value') #>> '{}', '[]" '), '')`;
-    const sel = `SELECT c.card_id::text AS id, c.card->>'title' AS titulo, c.card->'current_phase'->>'name' AS fase, c.card->>'created_at' AS criado, c.card->>'updated_at' AS atualizado, ${campo("revenda_loja")} AS revenda, ${campo("representante")} AS representante, ${campo("perfil_pci")} AS pci, ${campo("prazo_12a_vence_em")} AS prazo12a,
+    const sel = `SELECT c.card_id::text AS id, c.card->>'title' AS titulo, c.card->'current_phase'->>'name' AS fase, c.card->>'created_at' AS criado, c.card->>'updated_at' AS atualizado, ${campo("revenda_loja")} AS revenda, ${campo("representante")} AS representante, ${campo("data_de_fechamento")} AS fechamento, ${campo("perfil_pci")} AS pci, ${campo("prazo_12a_vence_em")} AS prazo12a,
         (SELECT COALESCE(json_agg(x->>'name'), '[]'::json) FROM jsonb_array_elements(c.card->'labels') x) AS etiquetas FROM bmax_pipefy_cache_cards c WHERE c.pipe = 'CRM BOXER SOLDAS'`;
-    const mapa = r => ({ id: r.id, titulo: r.titulo, fase: r.fase, criadoEm: r.criado, atualizadoEm: r.atualizado, revenda: r.revenda, representante: r.representante, pci: r.pci, prazo12aVence: r.prazo12a, etiquetas: require("./etiquetasEfetivas").etiquetasEfetivas(typeof r.etiquetas === "string" ? JSON.parse(r.etiquetas) : r.etiquetas) });
+    const mapa = r => ({ id: r.id, titulo: r.titulo, fase: r.fase, criadoEm: r.criado, atualizadoEm: r.atualizado, revenda: r.revenda, representante: r.representante, fechamentoEm: r.fechamento, pci: r.pci, prazo12aVence: r.prazo12a, etiquetas: require("./etiquetasEfetivas").etiquetasEfetivas(typeof r.etiquetas === "string" ? JSON.parse(r.etiquetas) : r.etiquetas) });
     const outros = (await sequelize.query(`${sel} AND c.card_id::text <> :id AND ${exprCnpj} = :cnpj`, { replacements: { id: String(cardId), cnpj: d14 }, type: QueryTypes.SELECT })).map(mapa);
     const unidades = (await sequelize.query(`${sel} AND ${exprCnpj} LIKE :raiz AND ${exprCnpj} <> :cnpj AND c.card->'labels' @> '[{"name":"RD: BMAX"}]'::jsonb`, { replacements: { raiz: d14.slice(0, 8) + "%", cnpj: d14 }, type: QueryTypes.SELECT })).map(mapa).filter(u => u.etiquetas.includes("RD: BMAX") && !FASES_ENCERRADAS.has(norm(u.fase)));
     const negociacoes = (await sequelize.query(`SELECT u.role AS papel, n.revenda, n."createdAt" AS em FROM "Negociacoes" n JOIN "Users" u ON u.id = n.user_id WHERE regexp_replace(n.cnpj, '\\D', '', 'g') = :cnpj AND u.role IN ('revenda','representante') ORDER BY n."createdAt" DESC LIMIT 5`, { replacements: { cnpj: d14 }, type: QueryTypes.SELECT })).map(n => ({ papel: n.papel, revenda: n.revenda, em: n.em }));

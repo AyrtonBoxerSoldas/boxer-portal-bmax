@@ -276,10 +276,10 @@ describe("coerência de revenda e representante com o Motor (09/12/2026)", () =>
         const r = C.planejarRevendaRep({ revenda: "Sem revenda", representante: "Sem representante", analise: an({ revenda: null, revendasNoRaio: [], representante: null }), opcoes });
         expect(r).toEqual({ plano: [], avisos: [] });
     });
-    test("revenda e representante reais diferentes do Motor: só avisa, não corrige", () => {
+    test("revenda e representante reais diferentes do Motor: revenda só avisa; representante vira troca", () => {
         require("./influenciadores")._definirCadastro(["Fulano"]);   // representante BMax: a diferença com a cobertura é avisada
         const r = C.planejarRevendaRep({ revenda: "Outra", representante: "Fulano", analise: an(), opcoes });
-        expect(r.plano).toEqual([]); expect(r.avisos).toHaveLength(2);
+        expect(r.plano).toEqual([expect.objectContaining({ campo: "representante", de: "Fulano", troca: true })]); expect(r.avisos).toHaveLength(1);   // 14/12/2026: o representante é corrigido (venda nova); a revenda segue só como aviso
         require("./influenciadores")._definirCadastro(["Outro BMax"]);   // representante de fora do BMax: mantido, sem aviso
         expect(C.planejarRevendaRep({ revenda: "Outra", representante: "Fulano", analise: an(), opcoes }).avisos).toHaveLength(1);
         require("./influenciadores")._definirCadastro(null);
@@ -328,5 +328,41 @@ describe("planejarDuplicidadeCnpj (14/12/2026)", () => {
         expect(C.planejarDuplicidadeCnpj([raw("1", "57494031000163", "Lead", ["RD: Revenda"]), raw("2", "57494031000163", "Lead", ["RD: Revenda"])])).toEqual([]);
         expect(C.planejarDuplicidadeCnpj([raw("1", "57494031000163", "Venda Efetiva"), raw("2", "57494031000163", "Lead")])).toEqual([]);
         expect(C.planejarDuplicidadeCnpj([raw("1", "57494031000163", "Lead"), raw("2", "11111111000191", "Lead")])).toEqual([]);
+    });
+});
+
+describe("planejarEspelhoCep (14/12/2026)", () => {
+    const raw = (cep, emp) => ({ fields: [{ field: { id: "cep" }, value: cep }, { field: { id: "cep_da_empresa" }, value: emp }] });
+    test("CEP preenchido e CEP da empresa vazio: copia com hífen", () => {
+        expect(C.planejarEspelhoCep(raw("13874673", ""))).toMatchObject({ campo: "cep_da_empresa", para: "13874-673" });
+    });
+    test("campo número que perdeu o zero da frente (7 dígitos) volta com 8", () => {
+        expect(C.planejarEspelhoCep(raw("9426900", ""))).toMatchObject({ campo: "cep_da_empresa", para: "09426-900" });
+    });
+    test("só o CEP da empresa preenchido: copia os dígitos para o CEP", () => {
+        expect(C.planejarEspelhoCep(raw("", "09.426-900"))).toMatchObject({ campo: "cep", para: "09426900" });
+    });
+    test("os dois preenchidos, os dois vazios ou valor inválido: nada a fazer", () => {
+        expect(C.planejarEspelhoCep(raw("13874673", "13874-673"))).toBeNull();
+        expect(C.planejarEspelhoCep(raw("", ""))).toBeNull();
+        expect(C.planejarEspelhoCep(raw("123", ""))).toBeNull();
+    });
+});
+
+describe("Sem PCI pelo segmento e troca de representante (14/12/2026)", () => {
+    const raw = (fase, pci, seg, criado = "2026-11-18T10:00:00Z") => ({ id: "9", created_at: criado, current_phase: { name: fase }, fields: [{ field: { id: "perfil_pci" }, value: pci }, { field: { id: "segmento_de_produto" }, value: seg }] });
+    test("card aberto com segmento Não se aplica e PCI vazio vira Sem PCI", () => {
+        expect(C.planejarSemPciPorSegmento(raw("Negociação", "", "Não se aplica"))).toMatchObject({ campo: "perfil_pci", para: "Sem PCI" });
+    });
+    test("PCI preenchido, outro segmento ou card fechado: nada a fazer", () => {
+        expect(C.planejarSemPciPorSegmento(raw("Negociação", "PCI 5", "Não se aplica"))).toBeNull();
+        expect(C.planejarSemPciPorSegmento(raw("Negociação", "", "Laser"))).toBeNull();
+        expect(C.planejarSemPciPorSegmento(raw("Venda Efetiva", "", "Não se aplica"))).toBeNull();
+    });
+    test("representante diferente da cobertura vira item de troca (não é mais só aviso)", () => {
+        require("./influenciadores")._definirCadastro(["Lucas do Vale", "Victor VLM"]);
+        const an = { origem: { origem: "boxer" }, resultado: { estado: "definido", confianca: "alta", revenda: null, revendasNoRaio: [], representante: "Victor VLM" } };
+        const pl = C.planejarRevendaRep({ revenda: "Sem revenda", representante: "Lucas do Vale", analise: an, opcoes: { representante: ["Victor VLM", "Patrick"], revenda: [] } });
+        expect(pl.plano).toEqual([expect.objectContaining({ campo: "representante", de: "Lucas do Vale", para: "Victor VLM", troca: true })]);
     });
 });

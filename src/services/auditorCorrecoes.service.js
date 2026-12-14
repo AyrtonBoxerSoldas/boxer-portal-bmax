@@ -312,7 +312,9 @@ function planejarRevendaRep({ revenda, representante, analise, opcoes = {} }) {
         else out.avisos.push(`"Sem representante", mas a cobertura indica ${r.representante} e ele não está nas opções do Pipefy`);
     } else if (!semRep && String(representante || "").trim() && r.representante && !igual(representante, r.representante)
         && !require("./influenciadores").mantemRepresentante(representante)) {   // influenciador ou representante/funcionário Boxer de fora do BMax é válido (André, 10/12/2026)
-        out.avisos.push(`representante "${String(representante).trim()}" difere do da cobertura (${r.representante})`);
+        const opcR = Agente.opcaoDoPipefy(opcoes.representante, r.representante);
+        if (opcR) out.plano.push({ campo: "representante", rotulo: "Representante", de: String(representante).trim(), para: opcR, troca: true, motivo: `o representante do card difere do da cobertura do município (${r.representante})` });
+        else out.avisos.push(`representante "${String(representante).trim()}" difere do da cobertura (${r.representante}), que não está nas opções do Pipefy`);
     }
     return out;
 }
@@ -381,6 +383,7 @@ async function verificarRevendaRepAbertos(cards, d, { aplicar = false, registrar
         if (!an) continue;
         const pl = planejarRevendaRep({ revenda, representante: rep, analise: an, opcoes: await opcoesRevendaRep(d) });
         for (const a of pl.avisos) duvida(c, "revenda_rep_conferir", a);
+        pl.plano = pl.plano.filter(x => !x.troca);   // troca de representante já preenchido só vale para venda fechada (verificarVendidos)
         if (!pl.plano.length) continue;
         const notas = [];
         for (const x of pl.plano) {
@@ -449,7 +452,9 @@ async function verificarVendidos(cards, d, opts = {}) {
         // CEP (André, 09/12/2026): o campo CEP é obrigatório em todo card do BMax; vazio = o auditor busca o CEP do CNPJ (BrasilAPI) e preenche, sem exceção de data.
         const cepVazio = !campoDoCard(raw, "cep").trim() && cnpj.length === 14;
         // fora da janela do Portal (legado) ou fora do funil: só o CEP vazio é preenchido (10/12/2026: antes o legado ficava sem CEP, ex. MACOL); nada mais é tocado
-        if (!janela || foraDoPortal) { if (!janela && lac0.length) r.antigos++; if (cepVazio) fila.push({ raw, cnpj, base, soCep: true }); continue; }
+        // 14/12/2026: 12A vendido / fora do funil também recebe o Representante quando está VAZIO (cobertura do município); "Sem representante" é resposta e não se mexe.
+        const repVazio = foraDoPortal && janela && cnpj.length === 14 && !String(base.representante || "").trim();
+        if (!janela || foraDoPortal) { if (!janela && lac0.length) r.antigos++; if (cepVazio || repVazio) fila.push({ raw, cnpj, base, soCep: true, cepVazio, repVazio }); continue; }
         // ACESSÓRIO/CONSUMÍVEL pelo NOME da máquina de interesse (tabela de preços Boxer): a resposta certa é "Sem PCI" + "Não se aplica", nunca PCI de máquina.
         let cls = { tipo: null };
         try { cls = await Catalogo.classificarMaquina(campoDoCard(raw, "m_quina_de_interesse")); } catch (e) { cls = { tipo: null }; }
@@ -488,6 +493,27 @@ async function verificarVendidos(cards, d, opts = {}) {
         if (it.soCep) {   // legado/fora do funil/12A vendido: só o CEP, pelo cadastro do CNPJ
             if (cepsFeitos >= MAX_CEP_POR_RODADA) continue;
             cepsFeitos++;
+            if (it.repVazio) {
+                try {
+                    const an = await analisarSeguro(raw, d);
+                    const rep = an && an.resultado && an.resultado.representante;
+                    const opc = await opcoesRevendaRep(d).catch(() => ({}));
+                    const nome = rep && require("./motorPciAgente.service").opcaoDoPipefy(opc.representante, rep);
+                    if (nome) {
+                        if (!aplicar) feito(c, `preencheria Representante do card vendido: ${nome} (cobertura do município)`);
+                        else {
+                            const vivoR = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id: c.id })).card;
+                            if (vivoR && !String(campoDoCard(vivoR, "representante") || "").trim()) {
+                                await d.updateCardField(c.id, "representante", nome);
+                                await registrar(c, "campo", "representante", null, nome, "cobertura do município (Motor PCI)");
+                                await d.createComment(c.id, `🤖 Auditor: Representante preenchido: ${nome} (cobertura do município / representante da revenda no raio).`);
+                                feito(c, `preencheu Representante do card vendido: ${nome} (cobertura do município)`); r.corrigidos++;
+                            }
+                        }
+                    }
+                } catch (e) { /* sem o Motor nesta rodada: tenta de novo na próxima */ }
+            }
+            if (!it.cepVazio) continue;
             let info = null;
             try { info = await d.motor.consultarCnpj(cnpj, (d._ctxCnpj = d._ctxCnpj || { cache: { cnpj: new Map() } })); } catch (e) { info = null; }
             const cep = info && /^\d{8}$/.test(String(info.cep || "")) ? String(info.cep) : null;
@@ -588,6 +614,20 @@ async function verificarVendidos(cards, d, opts = {}) {
         if (precisaRR) {
             const a4 = await obterAn();
             const pl = a4 ? planejarRevendaRep({ revenda: base.revenda, representante: base.representante, analise: a4, opcoes: await opcoesRevendaRep(d).catch(() => ({})) }) : { plano: [], avisos: [] };
+            // REPRESENTANTE (André, 14/12/2026): na venda NOVA (desde o marco) o auditor corrige o representante pela cobertura do município ("Sem representante" ou
+            // diferente da cobertura); o robô de comissões recalcula sozinho. Revenda e venda anterior ao marco continuam só como proposta (dinheiro retroativo).
+            const aplicados = new Set();
+            if (aplicar && podeGravar) {
+                for (const x of pl.plano.filter(y => y.campo === "representante")) {
+                    const vivoR = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id: c.id })).card;
+                    if (!vivoR || String(campoDoCard(vivoR, "representante")).trim() !== String(x.de).trim()) continue;   // mudou entre a leitura e agora
+                    await d.updateCardField(c.id, "representante", x.para);
+                    await registrar(c, "campo", "representante", x.de, x.para, "coerência com o Motor PCI: " + x.motivo);
+                    await d.createComment(c.id, `🤖 Auditor: Representante corrigido de "${x.de}" para "${x.para}" (${x.motivo}). A comissão é recalculada pelo Portal.`);
+                    feito(c, `corrigiu Representante de "${x.de}" para "${x.para}" no card vendido: ${x.motivo}`); r.corrigidos++; aplicados.add(x);
+                }
+            }
+            pl.plano = pl.plano.filter(x => !aplicados.has(x));
             const linhas = [...pl.plano.map(x => `${x.rotulo}: "${x.de}" → "${x.para}" (${x.motivo})`), ...pl.avisos];
             if (linhas.length) {
                 for (const x of pl.plano) feito(c, `PROPÕE ${x.rotulo} "${x.para}" no card vendido: ${x.motivo}`);
@@ -666,6 +706,26 @@ function planejarDuplicidadeCnpj(cards) {
         out.push({ card: lista[0].id, titulo: lista[0].titulo, link: `https://app.pipefy.com/open-cards/${lista[0].id}`, tipo: "cnpj_duplicado", motivo: `o CNPJ ${cnpj} tem ${lista.length} cards abertos de venda: ${resumo}. Decida qual fica; o outro deve ser encerrado.` });
     }
     return out;
+}
+// CARD ABERTO com Segmento "Não se aplica" e PCI vazio: o par certo é "Sem PCI" (André, 14/12/2026, caso Murillo Senff); a regra de consumível/acessório já usa esse par.
+const MAX_SEM_PCI_POR_RODADA = 30;
+function planejarSemPciPorSegmento(raw) {
+    const fase = raw.current_phase && raw.current_phase.name;
+    if (!FASES_ABERTAS.has(fase) || !dentroDaJanelaPortal(raw)) return null;
+    if (campoDoCard(raw, "perfil_pci").trim()) return null;
+    return semAcento(campoDoCard(raw, "segmento_de_produto")).trim() === "nao se aplica" ? { campo: "perfil_pci", rotulo: "PCI", de: "", para: "Sem PCI" } : null;
+}
+// DOIS CAMPOS DE CEP (André, 14/12/2026): "CEP" (número, campo antigo) e "CEP da empresa" (texto, com hífen). Os dois ficam sempre preenchidos: o que estiver preenchido copia para o vazio.
+// Só mexe quando exatamente um dos dois tem valor; nunca troca valor existente.
+const MAX_ESPELHO_CEP_POR_RODADA = 60;
+function planejarEspelhoCep(raw) {
+    const cep = String(campoDoCard(raw, "cep")).replace(/\D/g, ""), emp = String(campoDoCard(raw, "cep_da_empresa")).replace(/\D/g, "");
+    if (cep && !emp) {
+        const d8 = cep.length === 7 ? cep.padStart(8, "0") : cep;   // o campo número perde o zero da frente
+        return d8.length === 8 ? { campo: "cep_da_empresa", rotulo: "CEP da empresa", de: "", para: `${d8.slice(0, 5)}-${d8.slice(5)}` } : null;
+    }
+    if (!cep && emp.length === 8) return { campo: "cep", rotulo: "CEP", de: "", para: emp };
+    return null;
 }
 async function rodar({ modo = modoAtual(), deps = {} } = {}) {
     const sequelize = (deps.sequelize || require("../database").sequelize);
@@ -886,6 +946,38 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
     try { res.vendidos = await verificarVendidos(cards, d, { aplicar, registrar, feito }); for (const x of res.vendidos.alertas) res.duvidas.push(x); }
     catch (e) { res.erros.push({ card: "-", erro: "conferência dos vendidos: " + String(e.message || e).slice(0, 160) }); }
 
+    // 5a) Dois campos de CEP sempre preenchidos (cards abertos e vendidos): cada rodada trata até MAX_ESPELHO_CEP_POR_RODADA, em rodízio
+    try {
+        const alvos = cards.map(raw => ({ raw, p: planejarEspelhoCep(raw) })).filter(x => x.p && (FASES_ABERTAS.has(x.raw.current_phase && x.raw.current_phase.name) || ehFaseVendida(x.raw.current_phase && x.raw.current_phase.name)));
+        res.espelhoCep = { pendentes: alvos.length, feitos: 0 };
+        for (const { raw, p } of girar(alvos, rodizioInicio(alvos.length, MAX_ESPELHO_CEP_POR_RODADA)).slice(0, MAX_ESPELHO_CEP_POR_RODADA)) {
+            const c = { id: String(raw.id), titulo: raw.title || "" };
+            if (aplicar) {
+                const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id: c.id })).card;   // o cache pode estar defasado
+                const p2 = vivo && planejarEspelhoCep(vivo);
+                if (!p2 || p2.campo !== p.campo) continue;
+                await d.updateCardField(c.id, p2.campo, p2.para);
+                await registrar(c, "campo", p2.campo, "", p2.para, "os dois campos de CEP devem ficar preenchidos");
+                res.espelhoCep.feitos++;
+            }
+            feito(c, `${aplicar ? "preencheu" : "preencheria"} ${p.rotulo}: ${p.para} (cópia do outro campo de CEP)`);
+        }
+    } catch (e) { res.erros.push({ card: "-", erro: "espelho dos dois CEPs: " + String(e.message || e).slice(0, 160) }); }
+    // 5a2) Segmento "Não se aplica" com PCI vazio em card aberto: "Sem PCI"
+    try {
+        const alvosP = cards.map(raw => ({ raw, p: planejarSemPciPorSegmento(raw) })).filter(x => x.p).slice(0, MAX_SEM_PCI_POR_RODADA);
+        for (const { raw, p } of alvosP) {
+            const c = { id: String(raw.id), titulo: raw.title || "" };
+            if (aplicar) {
+                const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id: c.id })).card;
+                if (!vivo || campoDoCard(vivo, "perfil_pci").trim() || semAcento(campoDoCard(vivo, "segmento_de_produto")).trim() !== "nao se aplica") continue;
+                await d.updateCardField(c.id, "perfil_pci", "Sem PCI");
+                await registrar(c, "pci", "perfil_pci", "", "Sem PCI", 'segmento "Não se aplica" com PCI vazio');
+                await d.createComment(c.id, '🤖 Auditor: PCI preenchido: Sem PCI (o segmento do card é "Não se aplica" e o PCI estava vazio).');
+            }
+            feito(c, `${aplicar ? "preencheu" : "preencheria"} PCI "Sem PCI" (segmento "Não se aplica" com PCI vazio)`);
+        }
+    } catch (e) { res.erros.push({ card: "-", erro: 'Sem PCI pelo segmento "Não se aplica": ' + String(e.message || e).slice(0, 160) }); }
     // 5b) Mesmo CNPJ com 2+ cards ABERTOS de venda (Indústria/BMAX): alerta, nunca mexe (caso Companhia Brasileira, 14/12/2026). Lead de revenda fica de fora.
     try { for (const g of planejarDuplicidadeCnpj(cards)) res.duvidas.push(g); }
     catch (e) { res.erros.push({ card: "-", erro: "conferência de CNPJ duplicado: " + String(e.message || e).slice(0, 160) }); }
@@ -910,7 +1002,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
 }
 
 module.exports = {
-    planejarDuplicidadeCnpj, planejarRevendaRep, verificarAcessoriosAbertos, rodizioInicio, girar, porqueNaoPreencheu, maquinaDosTextos,
+    planejarSemPciPorSegmento, planejarEspelhoCep, planejarDuplicidadeCnpj, planejarRevendaRep, verificarAcessoriosAbertos, rodizioInicio, girar, porqueNaoPreencheu, maquinaDosTextos,
     rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
     ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
 };

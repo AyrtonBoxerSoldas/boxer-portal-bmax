@@ -105,3 +105,16 @@ describe("decidirBlindagem: card 12A aberto de outra revenda (14/12/2026)", () =
         expect(B.decidirBlindagem({ outros: [a12({ pci: "PCI 6" })], hoje }).blindado).toBe(false);
     });
 });
+
+describe("decidirBlindagem: idade do card encerrado pela Data de fechamento (14/12/2026)", () => {
+    test("card vendido há 200 dias, mexido hoje pelo auditor (updated_at recente), não blinda mais", () => {
+        const fech = new Date(hoje.getTime() - 200 * 86400000), dd = n => String(n).padStart(2, "0");
+        const br = `${dd(fech.getUTCDate())}/${dd(fech.getUTCMonth() + 1)}/${fech.getUTCFullYear()}`;
+        const c = { id: "7", fase: "Venda Efetiva", etiquetas: ["RD: BMAX"], criadoEm: dias(300), atualizadoEm: dias(1), revenda: "Mil Máquinas", fechamentoEm: br };
+        expect(B.decidirBlindagem({ outros: [c], hoje }).blindado).toBe(false);
+    });
+    test("sem Data de fechamento segue usando a última atualização", () => {
+        const c = { id: "8", fase: "Venda Efetiva", etiquetas: ["RD: BMAX"], criadoEm: dias(300), atualizadoEm: dias(10), revenda: "Mil Máquinas" };
+        expect(B.decidirBlindagem({ outros: [c], hoje }).blindado).toBe(true);
+    });
+});

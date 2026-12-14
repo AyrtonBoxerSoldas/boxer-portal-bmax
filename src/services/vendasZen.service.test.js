@@ -157,3 +157,30 @@ describe("checarVendasZen (auditor)", () => {
         await expect(checarVendasZen(ctx([c()], [], false))).rejects.toThrow(/ZEN/);
     });
 });
+
+describe("valor do card sem frete: casa com o total do pedido (14/12/2026)", () => {
+    const { notasPrecisamPedido } = require("./vendasZen.service");
+    const nfp = (numero, total, pedidoTotal, pid = "100") => ({ numero, total, data: "2026-11-10", pedidoTotal, cab: { pedido_id: pid } });
+    test("Automatsmart: NF R$ 3.379,85 (com frete) e pedido R$ 3.259,85 fecham com o card de R$ 3.259", () => {
+        const c = card({ valor: 3259 });
+        expect(avaliarVenda(c, [nfp("128814", 3379.85, undefined)]).estado).toBe("valor_diverge");
+        const r = avaliarVenda(c, [nfp("128814", 3379.85, 3259.85)]);
+        expect(r.estado).toBe("ok"); expect(r.nota).toBe("128814");
+    });
+    test("Nespr (frete 126) e Ambipar (frete 150) também ligam pelo pedido", () => {
+        expect(avaliarVenda(card({ valor: 1487 }), [nfp("146405", 1613.21, 1487.21)]).estado).toBe("ok");
+        expect(avaliarVenda(card({ valor: 2998 }), [nfp("125232", 3148.7, 2998.7)]).estado).toBe("ok");
+    });
+    test("NF menor que o pedido é faturamento parcial: não liga sozinha pelo pedido", () => {
+        expect(avaliarVenda(card({ valor: 10000 }), [nfp("1", 6000, 10000)]).estado).toBe("valor_diverge");
+    });
+    test("pedido que não bate com o card também não liga", () => {
+        expect(avaliarVenda(card({ valor: 3000 }), [nfp("1", 3379.85, 3259.85)]).estado).toBe("valor_diverge");
+    });
+    test("notasPrecisamPedido: só notas até 25% acima do card, na janela, com pedido e sem total do pedido", () => {
+        const c = card({ valor: 3259 });
+        const mapa = new Map([[c.cnpj, [nfp("a", 3379.85, undefined, "34145"), nfp("b", 9000, undefined, "9"), nfp("c", 3259, undefined, "7"), nfp("d", 3379.85, 3259.85, "8")]]]);
+        const out = notasPrecisamPedido([c], mapa);
+        expect([...out.keys()]).toEqual(["34145"]);
+    });
+});

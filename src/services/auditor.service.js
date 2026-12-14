@@ -567,6 +567,16 @@ async function checarVendasZen(ctx) {
     }));
     if (cnpjs.length && falhas === cnpjs.length) throw new Error("não foi possível ler nenhuma nota do ZEN");
     const comNotas = cards.filter(c => nfsPorCnpj.has(c.cnpj));
+    // (14/12/2026) valor do card = valor SEM frete: lê o total do pedido das notas que só diferem do card pelo frete (NF até 25% acima do card)
+    try {
+        const filaP = [...V.notasPrecisamPedido(comNotas, nfsPorCnpj).entries()];
+        await Promise.all(Array.from({ length: 6 }, async () => {
+            while (filaP.length) {
+                const [pid, notas] = filaP.shift();
+                try { const p = await ctx.zen.pedidoDeVenda(pid); if (p && p.total != null && Number.isFinite(Number(p.total))) for (const n of notas) n.pedidoTotal = Number(p.total); } catch (e) { logger.warn({ message: "Auditor: falha ao ler o pedido da nota no ZEN", pedido: pid, error: e.message }); }
+            }
+        }));
+    } catch (e) { ctx.avisos.push("Total do pedido (valor sem frete) indisponível: notas com frete podem aparecer como divergência de valor. " + String(e.message).slice(0, 120)); }
     const res = V.avaliarVendas(comNotas, nfsPorCnpj);
     let tabela = null;
     try { tabela = await ctx.zen.tabelaBmax(); } catch (e) { ctx.avisos.push("Tabela de Preços BMax indisponível: o produto foi conferido só pela descrição dos itens da nota."); }
@@ -634,7 +644,7 @@ async function checarVendasZen(ctx) {
                 titulo: `"${c.nome}" (${brl(c.valor)}, vendido em ${base.fechadoEm}): nenhuma nota do ZEN com o mesmo valor (até 1%) entre ${dataBr(r.janela && r.janela.de)} e ${dataBr(r.janela && r.janela.ate)}. A mais parecida: nota ${r.nota} ${brl(r.notaTotal)} de ${dataBr(r.notaData)} (diferença ${brl(r.diff)}, ${(r.pct * 100).toFixed(1).replace(".", ",")}%)${respTxt(c)}`,
                 detalhe: { ...base, pista: r.nota, notaData: r.notaData, notaTotal: r.notaTotal, diferenca: r.diff, pct: r.pct },
                 link: linkCard(c.id),
-                acao: `Conferir o valor e a data de fechamento do card com o pedido/nota da venda (o valor do card tem que ser o total da nota). Pode ser valor errado no card, faturamento parcial, ou a nota da venda está com outro CNPJ. A nota citada é só a mais parecida: o auditor não a liga ao card.${dicaPix} Se houve venda complementar, o André, o Julio ou o Bruno comenta \"Divergência justificada: venda complementar de R$ valor\" e o auditor confere se nota + complemento = card. Outro motivo real: \"Divergência justificada: motivo e valor\".${r.complementoNaoFecha ? ` ATENÇÃO: o complemento comentado (${brl(r.complementoNaoFecha.complemento)}) não fecha a conta: nota + complemento = ${brl(r.complementoNaoFecha.soma)}, card ${brl(c.valor)}, diferença ${brl(r.complementoNaoFecha.falta)}.` : ""}`,
+                acao: `Conferir o valor e a data de fechamento do card com o pedido/nota da venda (o valor do card é o da venda sem frete: o total do pedido no ZEN, ou o total da nota menos o frete). Pode ser valor errado no card, faturamento parcial, ou a nota da venda está com outro CNPJ. A nota citada é só a mais parecida: o auditor não a liga ao card.${dicaPix} Se houve venda complementar, o André, o Julio ou o Bruno comenta \"Divergência justificada: venda complementar de R$ valor\" e o auditor confere se nota + complemento = card. Outro motivo real: \"Divergência justificada: motivo e valor\".${r.complementoNaoFecha ? ` ATENÇÃO: o complemento comentado (${brl(r.complementoNaoFecha.complemento)}) não fecha a conta: nota + complemento = ${brl(r.complementoNaoFecha.soma)}, card ${brl(c.valor)}, diferença ${brl(r.complementoNaoFecha.falta)}.` : ""}`,
             });
         }
         // BRINDE DENTRO DO VALOR DO CARD (André, 10/12/2026): não há comissão sobre brinde; o card deve ter só o valor das notas de venda

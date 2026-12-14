@@ -38,6 +38,26 @@ const mes = d => String(d || "").slice(0, 7);
 const mesBr = d => { const m = mes(d); return m ? `${m.slice(5, 7)}/${m.slice(0, 4)}` : "?"; };
 const naJanela = (n, fechado) => Math.abs(difDias(n.data, fechado)) <= JANELA_DIAS;
 const bateValor = (total, valor) => Math.abs(total - valor) <= Math.max(0.05, valor * LIMITE_PCT);
+// VALOR DO CARD = VALOR SEM FRETE (André, 14/12/2026, casos Automatsmart, Nespr, BR Indústria e Ambipar): a NF traz o frete (R$ 120 a 178 por UF, Política V9 item 11) e o card não;
+// o total do PEDIDO de venda do ZEN é o valor sem frete. A nota casa com o card pelo total da NF OU pelo total do pedido (n.pedidoTotal). Só vale quando a NF é maior ou igual ao pedido:
+// NF menor que o pedido é faturamento parcial (o pedido está dividido em várias notas) e não pode ser ligada sozinha.
+const bateNota = (n, valor) => bateValor(n.total, valor) || (n.pedidoTotal != null && n.total >= n.pedidoTotal - 0.05 && bateValor(n.pedidoTotal, valor));
+const valorDaNota = (n, valor) => (bateValor(n.total, valor) ? n.total : n.pedidoTotal);
+// Notas (na janela de data de algum card) que só diferem do card pelo que parece ser frete (NF até 25% acima) e ainda não têm o total do pedido: pedido_id -> notas.
+function notasPrecisamPedido(cards, nfsPorCnpj) {
+    const out = new Map();
+    for (const c of cards || []) {
+        const valor = Number(c.valor) || 0, fechado = dia(c.fechadoEm) || dia(c.criadoEm) || "0000-00-00";
+        for (const n of (nfsPorCnpj.get(c.cnpj) || [])) {
+            if (n.soComplemento || n.pedidoTotal != null || !n.cab || !n.cab.pedido_id) continue;
+            if (!naJanela(n, fechado) || bateValor(n.total, valor) || !(n.total > valor && n.total <= valor * 1.25)) continue;
+            const pid = String(n.cab.pedido_id);
+            if (!out.has(pid)) out.set(pid, []);
+            if (!out.get(pid).includes(n)) out.get(pid).push(n);
+        }
+    }
+    return out;
+}
 // nota(s) ligada(s) de outro mês que o fechamento do card -> { mesCard, mesNota } ou null
 function outroMes(usadas, fechado) {
     const meses = [...new Set((usadas || []).map(n => mes(n.data)))].filter(m => m && m !== mes(fechado));
@@ -58,12 +78,12 @@ function avaliarVenda(card, nfs, preferida = null) {
         const brinde = sobra > 0.05 ? cand.find(n => n.soComplemento && Math.abs(n.total - sobra) <= 0.05) : null;
         return { ...r, outroMes: outroMes(r.usadas, fechado), brindeNoCard: brinde ? { nota: brinde.numero, total: brinde.total, valorCerto: soma } : null };
     };
-    if (preferida && cand.includes(preferida) && bateValor(preferida.total, valor)) return fim({ estado: "ok", nota: preferida.numero, usadas: [preferida] });
+    if (preferida && cand.includes(preferida) && bateNota(preferida, valor)) return fim({ estado: "ok", nota: preferida.numero, usadas: [preferida] });
     // 1) uma nota de valor igual (até 1%), a mais perto do fechamento
     const venda = cand.filter(n => !n.soComplemento);
     if (!venda.length) return { estado: "sem_nota", janela: { de: addDias(fechado, -JANELA_DIAS), ate: addDias(fechado, JANELA_DIAS) } };   // só brinde na janela
-    const iguais = venda.filter(n => bateValor(n.total, valor)).sort((a, b) => Math.abs(difDias(a.data, fechado)) - Math.abs(difDias(b.data, fechado)));
-    const exata = iguais.length && Math.abs(iguais[0].total - valor) <= 0.05;
+    const iguais = venda.filter(n => bateNota(n, valor)).sort((a, b) => Math.abs(difDias(a.data, fechado)) - Math.abs(difDias(b.data, fechado)));
+    const exata = iguais.length && Math.abs(valorDaNota(iguais[0], valor) - valor) <= 0.05;
     if (iguais.length && exata) return fim({ estado: "ok", nota: iguais[0].numero, usadas: [iguais[0]] });
     // 2) pedido faturado em várias notas de venda: soma de 2 a 6 notas = valor do card (até 1%). Se já há uma nota sozinha até 1% mas não exata,
     //    a soma só ganha se chegar MAIS perto do valor do card.
@@ -77,7 +97,7 @@ function avaliarVenda(card, nfs, preferida = null) {
         const d = Math.abs(soma - valor);
         if (!melhor || d < melhor.d - 0.005 || (Math.abs(d - melhor.d) <= 0.005 && sub.length < melhor.sub.length)) melhor = { sub, soma, d };
     }
-    if (iguais.length && (!melhor || melhor.d >= Math.abs(iguais[0].total - valor))) return fim({ estado: "ok", nota: iguais[0].numero, usadas: [iguais[0]] });
+    if (iguais.length && (!melhor || melhor.d >= Math.abs(valorDaNota(iguais[0], valor) - valor))) return fim({ estado: "ok", nota: iguais[0].numero, usadas: [iguais[0]] });
     if (melhor) return fim({ estado: "ok_soma", nota: melhor.sub.map(n => n.numero).join(" + "), soma: melhor.soma, usadas: melhor.sub });
     // 3) nenhuma bate: NÃO liga. Pista = a mais parecida (data + valor), só para quem for conferir.
     const pct = n => (valor ? Math.abs(n.total - valor) / valor : 1);
@@ -94,7 +114,7 @@ const CUSTO_SEM_NOTA = 60;
 function custoPar(c, n) {
     const valor = Number(c.valor) || 0;
     const fechado = dia(c.fechadoEm) || dia(c.criadoEm) || "0000-00-00";
-    if (n.soComplemento || !naJanela(n, fechado) || !bateValor(n.total, valor)) return null;   // só par que pode ser ligado (data ±30 dias e valor até 1%)
+    if (n.soComplemento || !naJanela(n, fechado) || !bateNota(n, valor)) return null;   // só par que pode ser ligado (data ±30 dias e valor até 1%)
     return Math.abs(difDias(n.data, fechado));
 }
 // -> Map card.id -> nota reservada (ou null). Exata para até 8 cards e 12 notas; acima disso devolve null (cai na regra antiga, card a card).
@@ -154,4 +174,4 @@ function produtoCompativel(maquina, segmento, itens, tabela) {
     return [...tc].some(t => tn.has(t)) || compactar(textoNota).includes(compactar(maquina).slice(0, 6)) ? { ok: true } : { ok: false, familiasCard: [], familiasNota: [...fn] };
 }
 
-module.exports = { ehNotaDeVenda, ehBrinde, paraConferir, ehCnpjDoGrupo, distribuirNotas, outroMes, JANELA_DIAS, produtoCompativel, LIMITE_PCT, avaliarVenda, avaliarVendas, ehTeste, TOLERANCIA_PCT, DIAS_ESPERA_SEM_NOTA };
+module.exports = { notasPrecisamPedido, bateNota, ehNotaDeVenda, ehBrinde, paraConferir, ehCnpjDoGrupo, distribuirNotas, outroMes, JANELA_DIAS, produtoCompativel, LIMITE_PCT, avaliarVenda, avaliarVendas, ehTeste, TOLERANCIA_PCT, DIAS_ESPERA_SEM_NOTA };

@@ -175,17 +175,21 @@ async function enviarAvisosRepresentantes({ linhas, enviarEmail, emails = null, 
 // RELATÓRIO ÚNICO DO AGENTE (15/12/2026): este módulo NÃO envia mais e-mail para a equipe. O resumo do Agente PCI é uma SEÇÃO do relatório diário do agente
 // (auditor.service -> montarEmail); aqui só se monta essa seção e se mandam os avisos aos representantes (e-mail para o REPRESENTANTE, outro assunto).
 // Linhas do AuditLogs (agente_pci_*) do dia de Brasília de `ref`.
-async function carregarLinhas(sequelize, { ref, desde = null }) {
+async function carregarLinhas(sequelize, { ref, desde = null, dias = 1 }) {
     const { QueryTypes } = require("sequelize");
-    return sequelize.query(`SELECT action, entity_id, status, metadata, "createdAt" FROM "AuditLogs" WHERE action LIKE 'agente\\_pci\\_%' ESCAPE '\\' AND action <> 'agente_pci_desfez' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = (CAST(:ref AS timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date AND (CAST(:desde AS timestamptz) IS NULL OR "createdAt" >= CAST(:desde AS timestamptz)) ORDER BY "createdAt"`, { replacements: { ref: ref.toISOString(), desde }, type: QueryTypes.SELECT });
+    return sequelize.query(`SELECT action, entity_id, status, metadata, "createdAt" FROM "AuditLogs" WHERE action LIKE 'agente\\_pci\\_%' ESCAPE '\\' AND action <> 'agente_pci_desfez' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN (CAST(:ref AS timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date - (CAST(:dias AS int) - 1) AND (CAST(:ref AS timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date AND (CAST(:desde AS timestamptz) IS NULL OR "createdAt" >= CAST(:desde AS timestamptz)) ORDER BY "createdAt"`, { replacements: { ref: ref.toISOString(), desde, dias }, type: QueryTypes.SELECT });
 }
 const diaDeReferencia = (agora, dia) => (dia === "hoje" ? agora : new Date(agora.getTime() - 86400000));
+// Relatório só em dia útil: na segunda-feira (Brasília) a seção cobre sexta, sábado e domingo; nos demais dias, só o dia anterior.
+const diasDaSecao = (agora, dia) => (dia !== "hoje" && new Date(agora).toLocaleDateString("en-US", { timeZone: "America/Sao_Paulo", weekday: "short" }) === "Mon" ? 3 : 1);
 
 // Seção "O que o Agente PCI fez" (dia anterior; "hoje" = parcial sob demanda): { html (só o miolo), anexo (planilha de detalhe), contagem, dataBr } ou null sem atividade e sem lead sem CNPJ.
 async function secaoDoDia({ sequelize, agora = new Date(), dia = "anterior", desde = null } = {}) {
     const ref = diaDeReferencia(agora, dia);
-    const linhas = await carregarLinhas(sequelize, { ref, desde });
-    const dataBr = ref.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
+    const dias = diasDaSecao(agora, dia);
+    const linhas = await carregarLinhas(sequelize, { ref, desde, dias });
+    const dataFim = ref.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
+    const dataBr = dias > 1 ? new Date(ref.getTime() - (dias - 1) * 86400000).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) + " a " + dataFim : dataFim;
     let semCnpj = []; try { semCnpj = await listarLeadsSemCnpj(sequelize, { agora }); } catch (_) { /* a lista é complementar */ }
     const rotulo = dataBr + (dia === "hoje" ? " (parcial de hoje)" : "");
     const mail = montarEmailResumo(linhas, { semCnpj, dataBr: rotulo, limiteDia: Number(process.env.AGENTE_PCI_LIMITE_DIA) || 50 });

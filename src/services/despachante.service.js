@@ -15,8 +15,8 @@ const { logger } = require("../logger");
 // (nem com falha; falha já gera aviso aos admins pelo monitor). Os demais têm controle próprio (flags, reconciliação, idempotência) e podem ser repetidos.
 // `janelaH` = por quanto tempo depois do horário ainda vale correr atrás da rodada perdida (diários: só em horário comercial, nunca de madrugada).
 const AGENDA = [
-    { robo: "auditor", chave: "auditor:manha", path: "/api/cron/auditor?rodada=manha", slots: ["09:00"], janelaH: 6 },
-    { robo: "auditor", chave: "auditor:tarde", path: "/api/cron/auditor?rodada=tarde", slots: ["16:00"], janelaH: 5 },
+    { robo: "auditor", chave: "auditor:manha", path: "/api/cron/auditor?rodada=manha", slots: ["09:00"], janelaH: 6, diasUteis: true },
+    { robo: "auditor", chave: "auditor:tarde", path: "/api/cron/auditor?rodada=tarde", slots: ["16:00"], janelaH: 5, diasUteis: true },
     { robo: "expirar-cashback", path: "/api/cron/expirar-cashback", slots: ["10:00"], janelaH: 7, soAusente: true },   // avisa por e-mail todo dia, sem controle de repetição
     { robo: "pci12a-prazo", path: "/api/cron/pci12a-prazo", slots: ["11:00"], janelaH: 7 },
     { robo: "pcix-prazo", path: "/api/cron/pcix-prazo", slots: ["11:30"], janelaH: 7 },
@@ -52,6 +52,7 @@ function rodadasVencidas(agora, agenda = AGENDA) {
         for (const hhmm of a.slots) {
             const slot = ultimoSlot(agora, hhmm);
             const idadeMin = (agora.getTime() - slot.getTime()) / 60000;
+            if (a.diasUteis && (slot.getUTCDay() === 0 || slot.getUTCDay() === 6)) continue;   // relatório do agente só em dia útil (15/12/2026): sem rodada nem recuperação no sábado e domingo
             if (idadeMin >= CARENCIA_MIN && idadeMin <= a.janelaH * 60) out.push({ robo: a.robo, chave: a.chave || a.robo, path: a.path, slot, soAusente: !!a.soAusente });
         }
     }

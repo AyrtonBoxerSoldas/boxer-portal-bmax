@@ -99,11 +99,11 @@
     },
     {
       "path": "/api/cron/auditor?rodada=manha",
-      "schedule": "0 9 * * *"
+      "schedule": "0 9 * * 1-5"
     },
     {
       "path": "/api/cron/auditor?rodada=tarde",
-      "schedule": "0 16 * * *"
+      "schedule": "0 16 * * 1-5"
     },
     {
       "path": "/api/cron/vigia-robos",

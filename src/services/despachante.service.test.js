@@ -108,3 +108,14 @@ describe("despachar", () => {
         expect(r.feitos[0].resultado).toMatch(/adiado/);
     });
 });
+
+describe("relatório do agente só em dia útil (15/12/2026)", () => {
+    const D = require("./despachante.service");
+    test("sábado e domingo: o auditor não é cobrado nem recuperado; segunda a sexta: continua", () => {
+        const auditor = d => D.rodadasVencidas(new Date(d)).filter(r => r.robo === "auditor").map(r => r.chave);
+        expect(auditor("2026-12-12T09:30:00Z")).toEqual([]);   // sábado, depois do horário da manhã
+        expect(auditor("2026-12-13T16:30:00Z")).toEqual([]);   // domingo, depois do horário da tarde
+        expect(auditor("2026-12-14T09:30:00Z")).toContain("auditor:manha");   // segunda
+        expect(auditor("2026-12-11T16:30:00Z")).toContain("auditor:tarde");   // sexta
+    });
+});

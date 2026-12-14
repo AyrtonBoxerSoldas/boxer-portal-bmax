@@ -84,3 +84,12 @@ describe("Leads sem CNPJ válido no resumo", () => {
     });
     test("sem atividade e sem cards sem CNPJ: não envia", () => { expect(S.montarEmailResumo([], { semCnpj: [] })).toBeNull(); });
 });
+
+describe("seção do Agente PCI em dia útil (15/12/2026)", () => {
+    const pega = async agora => { let dias = null; await S.secaoDoDia({ sequelize: { query: async (q, o) => { dias = o && o.replacements ? o.replacements.dias : dias; return []; } }, agora: new Date(agora) }); return dias; };
+    test("segunda-feira cobre sexta a domingo (3 dias); terça a sexta, só o dia anterior", async () => {
+        expect(await pega("2026-12-14T09:00:00Z")).toBe(3);
+        expect(await pega("2026-12-15T09:00:00Z")).toBe(1);
+        expect(await pega("2026-12-11T09:00:00Z")).toBe(1);
+    });
+});

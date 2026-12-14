@@ -42,7 +42,24 @@ async function hubRepresentanteId(erp) {
 
 // Grava/atualiza o lead na tabela hub_leads_revenda (upsert por card_id).
 // Roda em background — falha não derruba a rodada do auditor.
-async function upsertLead({ cardId, titulo, cidade, estado, ibge, comercial, erpRepresentante, cnpj, modeloLoja }) {
+
+// Quem entrou em contato (nome, telefone) e quando (14/12/2026, pedido do André para a tela de Clientes do Hub). Só devolve o que tem valor,
+// para o PATCH nunca apagar o que já está na linha. Data real do contato: "Data de criação (RD)" do card migrado; sem ela, a criação do card.
+function contatoParaHub(c = {}) {
+    const o = {};
+    if (c.nome && String(c.nome).trim()) o.contato_nome = String(c.nome).trim();
+    const tel = String(c.telefone || "").trim(); if (tel) o.contato_telefone = tel;
+    if (c.em) o.contato_em = c.em;
+    return o;
+}
+function contatoDoCard(cardRaw) {
+    const f = id => { const x = ((cardRaw.fields || []).find(y => y.field && y.field.id === id) || {}).value; return x == null ? "" : String(x).replace(/^\[\s*"?|"?\s*\]$/g, "").trim(); };
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(f("data_de_cria_o_rd"));
+    const em = m ? new Date(Date.UTC(+m[3], +m[2] - 1, +m[1], 12)).toISOString() : (cardRaw.created_at || null);
+    return { nome: f("nome_do_contato"), telefone: f("telefone"), em };
+}
+
+async function upsertLead({ cardId, titulo, cidade, estado, ibge, comercial, erpRepresentante, cnpj, modeloLoja, contato = {} }) {
     try {
         const representante_id = erpRepresentante ? await hubRepresentanteId(erpRepresentante) : null;
         const payload = {
@@ -57,14 +74,14 @@ async function upsertLead({ cardId, titulo, cidade, estado, ibge, comercial, erp
             interesse: "Revenda",
             modelo_loja: modeloLoja || null,
             origem_marketing: true,
-            ativo: true,
+            ativo: true, ...contatoParaHub(contato),
         };
         const schema = { "Accept-Profile": "comercial", "Content-Profile": "comercial" };
         await sbSistemasService(`/hub_leads_revenda?card_id=eq.${encodeURIComponent(cardId)}&select=id`, "GET", null, schema)
         .then(async rows => {
             if (Array.isArray(rows) && rows.length > 0) {
                 await sbSistemasService(`/hub_leads_revenda?card_id=eq.${encodeURIComponent(cardId)}`, "PATCH",
-                    { representante_id, ibge: payload.ibge, comercial: payload.comercial, cidade: payload.cidade, estado: payload.estado }, schema);
+                    { representante_id, ibge: payload.ibge, comercial: payload.comercial, cidade: payload.cidade, estado: payload.estado, ...contatoParaHub(contato) }, schema);
             } else {
                 await sbSistemasService(`/hub_leads_revenda`, "POST", payload, schema);
             }
@@ -107,7 +124,7 @@ async function rotearLeadRevenda(cardRaw, estadoCard, deps) {
         // await: sem isso o upsert roda fire-and-forget e a Vercel pode congelar a função
         // antes da gravação terminar (encontrado em 04/12 — 4 dos 6 leads citados pelo André
         // tinham o responsável certo no Pipefy mas nunca ganharam linha em hub_leads_revenda).
-        await upsertLead({ cardId: cardRaw.id, titulo: cardRaw.title, cidade: estadoCard.cidade, estado: estadoCard.estado, ibge: geo && geo.ibge, comercial, cnpj, modeloLoja }).catch(() => {});
+        await upsertLead({ cardId: cardRaw.id, titulo: cardRaw.title, cidade: estadoCard.cidade, estado: estadoCard.estado, ibge: geo && geo.ibge, comercial, cnpj, modeloLoja, contato: contatoDoCard(cardRaw) }).catch(() => {});
         return {
             pciPlano: null,
             esperado: { email: EMAIL_CRISTINA, nome: "Cristina A. Lima Perez", firme: true, motivo: `lead de revenda em região Boxer Interno (${estadoCard.cidade || comercial}): a Cristina atende` },
@@ -116,7 +133,7 @@ async function rotearLeadRevenda(cardRaw, estadoCard, deps) {
 
     // Representante externo: André fica como responsável no Pipefy (pode acompanhar),
     // representante entra no campo "representante" do card e vê o lead no Hub.
-    await upsertLead({ cardId: cardRaw.id, titulo: cardRaw.title, cidade: estadoCard.cidade, estado: estadoCard.estado, ibge: geo && geo.ibge, comercial, erpRepresentante: mapeado.erp, cnpj, modeloLoja }).catch(() => {});
+    await upsertLead({ cardId: cardRaw.id, titulo: cardRaw.title, cidade: estadoCard.cidade, estado: estadoCard.estado, ibge: geo && geo.ibge, comercial, erpRepresentante: mapeado.erp, cnpj, modeloLoja, contato: contatoDoCard(cardRaw) }).catch(() => {});
 
     return {
         pciPlano: null,
@@ -125,4 +142,4 @@ async function rotearLeadRevenda(cardRaw, estadoCard, deps) {
     };
 }
 
-module.exports = { rotearLeadRevenda, upsertLead, MAPA_COMERCIAL };
+module.exports = { rotearLeadRevenda, upsertLead, contatoParaHub, contatoDoCard, MAPA_COMERCIAL };

@@ -98,8 +98,10 @@ describe("checarVendasZen (auditor)", () => {
         const grande = await checarVendasZen(ctx([c()], [{ id: 5, numero: "5", total: 5000, data: dias(10) }]));
         expect(grande[0].titulo).toMatch(/nenhuma nota do ZEN com o mesmo valor/);
     });
-    test("diferença de até 1% e produto compatível não geram achado", async () => {
-        expect(await checarVendasZen(ctx([c()], [{ id: 5, numero: "5", total: 10050, data: dias(10) }]))).toHaveLength(0);
+    test("diferença de até 1% liga a nota, mas é cobrada: o valor tem que ser igual ao ZEN (14/12/2026)", async () => {
+        const r = await checarVendasZen(ctx([c()], [{ id: 5, numero: "5", total: 10050, data: dias(10) }]));
+        expect(r.map(x => x.checagem)).toEqual(["venda_valor_exato"]);
+        expect(r[0].detalhe.esperado).toBe(10050);
     });
     test("produto diferente com valor igual gera achado de produto", async () => {
         const r = await checarVendasZen(ctx([c({ maquina: "Lq2000" })], [{ id: 5, numero: "5", total: 10000, data: dias(10) }], true, [{ codigo: "3005025", descricao: "TIGON320P Inversor Tig" }]));
@@ -182,5 +184,38 @@ describe("valor do card sem frete: casa com o total do pedido (14/12/2026)", () 
         const mapa = new Map([[c.cnpj, [nfp("a", 3379.85, undefined, "34145"), nfp("b", 9000, undefined, "9"), nfp("c", 3259, undefined, "7"), nfp("d", 3379.85, 3259.85, "8")]]]);
         const out = notasPrecisamPedido([c], mapa);
         expect([...out.keys()]).toEqual(["34145"]);
+    });
+});
+
+describe("valor exatamente igual (14/12/2026)", () => {
+    const { diferencaDeCentavos } = require("./vendasZen.service");
+    test("card R$ 3.259 x pedido R$ 3.259,85: diferença de R$ 0,85 cobrada", () => {
+        const r = { estado: "ok", usadas: [{ total: 3379.85, pedidoTotal: 3259.85 }] };
+        expect(diferencaDeCentavos(3259, r)).toEqual({ esperado: 3259.85, diff: 0.85 });
+    });
+    test("valor igual ao centavo: nada a cobrar", () => {
+        expect(diferencaDeCentavos(3259.85, { estado: "ok", usadas: [{ total: 3379.85, pedidoTotal: 3259.85 }] })).toBeNull();
+        expect(diferencaDeCentavos(10000, { estado: "ok", usadas: [{ total: 10000 }] })).toBeNull();
+    });
+    test("nota maior que o card dentro de 1% (sem pedido): cobra ajustar para o total da nota", () => {
+        expect(diferencaDeCentavos(15500, { estado: "ok", usadas: [{ total: 15600 }] })).toEqual({ esperado: 15600, diff: 100 });
+    });
+    test("soma de notas e estados sem ligação", () => {
+        expect(diferencaDeCentavos(10000, { estado: "ok_soma", usadas: [{ total: 6000 }, { total: 4000 }] })).toBeNull();
+        expect(diferencaDeCentavos(9990, { estado: "ok_soma", usadas: [{ total: 6000 }, { total: 4000 }] })).toEqual({ esperado: 10000, diff: 10 });
+        expect(diferencaDeCentavos(100, { estado: "valor_diverge", usadas: [] })).toBeNull();
+    });
+});
+
+describe("valor certo = pedido sem frete quando existe (14/12/2026)", () => {
+    const { diferencaDeCentavos, notasPrecisamPedido } = require("./vendasZen.service");
+    test("NF dentro de 1% por causa do frete: o esperado é o total do pedido", () => {
+        expect(diferencaDeCentavos(3259, { estado: "ok", usadas: [{ total: 3300, pedidoTotal: 3259.85 }] })).toEqual({ esperado: 3259.85, diff: 0.85 });
+        expect(diferencaDeCentavos(3259.85, { estado: "ok", usadas: [{ total: 3300, pedidoTotal: 3259.85 }] })).toBeNull();
+    });
+    test("lê o pedido também quando a NF está dentro de 1% mas não é igual ao card", () => {
+        const c = { id: "1", cnpj: "11222333000181", valor: 3259, fechadoEm: "2026-11-10" };
+        const mapa = new Map([[c.cnpj, [{ numero: "a", total: 3300, data: "2026-11-10", cab: { pedido_id: "5" } }]]]);
+        expect([...notasPrecisamPedido([c], mapa).keys()]).toEqual(["5"]);
     });
 });

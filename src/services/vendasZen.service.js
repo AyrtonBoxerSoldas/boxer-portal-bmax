@@ -42,15 +42,17 @@ const bateValor = (total, valor) => Math.abs(total - valor) <= Math.max(0.05, va
 // o total do PEDIDO de venda do ZEN é o valor sem frete. A nota casa com o card pelo total da NF OU pelo total do pedido (n.pedidoTotal). Só vale quando a NF é maior ou igual ao pedido:
 // NF menor que o pedido é faturamento parcial (o pedido está dividido em várias notas) e não pode ser ligada sozinha.
 const bateNota = (n, valor) => bateValor(n.total, valor) || (n.pedidoTotal != null && n.total >= n.pedidoTotal - 0.05 && bateValor(n.pedidoTotal, valor));
-const valorDaNota = (n, valor) => (bateValor(n.total, valor) ? n.total : n.pedidoTotal);
-// Notas (na janela de data de algum card) que só diferem do card pelo que parece ser frete (NF até 25% acima) e ainda não têm o total do pedido: pedido_id -> notas.
+const pedidoValeParaCard = (n, valor) => n.pedidoTotal != null && n.total >= n.pedidoTotal - 0.05 && bateValor(n.pedidoTotal, valor);
+// valor "certo" da venda para o card: o do pedido (sem frete) quando existe e fecha; senão o da NF; senão o do pedido
+const valorDaNota = (n, valor) => (pedidoValeParaCard(n, valor) ? n.pedidoTotal : bateValor(n.total, valor) ? n.total : n.pedidoTotal);
+// Notas (na janela de data de algum card) acima do card em até 25% (pode ser frete, mesmo dentro de 1%) e ainda não têm o total do pedido: pedido_id -> notas.
 function notasPrecisamPedido(cards, nfsPorCnpj) {
     const out = new Map();
     for (const c of cards || []) {
         const valor = Number(c.valor) || 0, fechado = dia(c.fechadoEm) || dia(c.criadoEm) || "0000-00-00";
         for (const n of (nfsPorCnpj.get(c.cnpj) || [])) {
             if (n.soComplemento || n.pedidoTotal != null || !n.cab || !n.cab.pedido_id) continue;
-            if (!naJanela(n, fechado) || bateValor(n.total, valor) || !(n.total > valor && n.total <= valor * 1.25)) continue;
+            if (!naJanela(n, fechado) || !(n.total > valor + 0.005 && n.total <= valor * 1.25)) continue;
             const pid = String(n.cab.pedido_id);
             if (!out.has(pid)) out.set(pid, []);
             if (!out.get(pid).includes(n)) out.get(pid).push(n);
@@ -64,6 +66,15 @@ function outroMes(usadas, fechado) {
     return meses.length ? { mesCard: mesBr(fechado), mesNota: meses.map(m => mesBr(m + "-01")).join(", ") } : null;
 }
 
+// VALOR EXATAMENTE IGUAL (André, 14/12/2026): a nota é ligada com folga de 1% (para achar a venda), mas o objetivo é o Valor total do card IGUAL ao do ZEN, ao centavo.
+// Devolve { esperado, diff } quando a venda ligada (ok / ok_soma) difere do card em mais de R$ 0,005; esperado = valor sem frete (NF ou pedido) ou a soma das notas.
+function diferencaDeCentavos(valor, r) {
+    if (!r || !["ok", "ok_soma"].includes(r.estado) || !(r.usadas || []).length) return null;
+    const v = Number(valor) || 0;
+    const esperado = r.usadas.length === 1 ? valorDaNota(r.usadas[0], v) : r.usadas.reduce((t, n) => t + n.total, 0);
+    const diff = Math.round((esperado - v) * 100) / 100;
+    return Math.abs(diff) > 0.005 ? { esperado: Math.round(esperado * 100) / 100, diff } : null;
+}
 // Avalia UM card contra as notas do CNPJ dele. card: { valor, fechadoEm, criadoEm }; nfs: [{ numero, data, total }] (sem canceladas).
 // preferida (opcional): a nota que a distribuição por CNPJ (avaliarVendas) reservou para este card; ela vale antes das outras.
 // -> { estado: "ok"|"ok_soma"|"valor_diverge"|"sem_nota", nota, usadas, outroMes, ... }. "valor_diverge" = há nota do CNPJ na janela de data, mas
@@ -174,4 +185,4 @@ function produtoCompativel(maquina, segmento, itens, tabela) {
     return [...tc].some(t => tn.has(t)) || compactar(textoNota).includes(compactar(maquina).slice(0, 6)) ? { ok: true } : { ok: false, familiasCard: [], familiasNota: [...fn] };
 }
 
-module.exports = { notasPrecisamPedido, bateNota, ehNotaDeVenda, ehBrinde, paraConferir, ehCnpjDoGrupo, distribuirNotas, outroMes, JANELA_DIAS, produtoCompativel, LIMITE_PCT, avaliarVenda, avaliarVendas, ehTeste, TOLERANCIA_PCT, DIAS_ESPERA_SEM_NOTA };
+module.exports = { diferencaDeCentavos, notasPrecisamPedido, bateNota, ehNotaDeVenda, ehBrinde, paraConferir, ehCnpjDoGrupo, distribuirNotas, outroMes, JANELA_DIAS, produtoCompativel, LIMITE_PCT, avaliarVenda, avaliarVendas, ehTeste, TOLERANCIA_PCT, DIAS_ESPERA_SEM_NOTA };

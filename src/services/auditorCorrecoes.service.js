@@ -22,9 +22,9 @@ const OUTROS_FUNIS = ["RD: SDR", "RD: Revenda", "RD: BMAX"];
 const ORIGEM_SDR_IA = ["Qualificado", "Via IA (WhatsApp)"];
 // Lead que quer ser REVENDEDOR (formulário "Interesse = Revenda", ex.: loja física): etiqueta RD: Revenda e responsável Cristina, a vendedora desse tipo de cliente
 const ETIQUETA_REVENDA = { id: null, name: "RD: Revenda" };     // o id é resolvido pelo nome no pipe
-const EMAIL_CRISTINA = "vendas.3@boxersoldas.com.br";
 const LIMITE_POR_RODADA = 40;
 const EMAIL_ANDRE = "andre.coelho@boxersoldas.com.br";
+const EMAIL_CRISTINA = "vendas.3@boxersoldas.com.br";
 
 const modoAtual = (env = process.env) => (String(env.AUDITOR_CORRECOES || "simulacao").trim().toLowerCase() === "ligado" ? "ligado" : "simulacao");
 const semAcento = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
@@ -647,6 +647,26 @@ function porqueNaoPreencheu({ maquina, acess, analise, pistas, motivoClasse = nu
     };
 }
 
+// Grupos de cards ABERTOS de venda (fora "RD: Revenda") com o mesmo CNPJ: um alerta por CNPJ, apontando o card mais antigo e listando os demais.
+function planejarDuplicidadeCnpj(cards) {
+    const porCnpj = new Map();
+    for (const raw of cards || []) {
+        const cnpj = String(campoDoCard(raw, "cnpj")).replace(/\D/g, "");
+        const fase = raw.current_phase && raw.current_phase.name;
+        const etqs = (raw.labels || []).map(l => l.name);
+        if (cnpj.length !== 14 || !FASES_ABERTAS.has(fase) || etqs.includes("RD: Revenda")) continue;
+        if (!porCnpj.has(cnpj)) porCnpj.set(cnpj, []);
+        porCnpj.get(cnpj).push({ id: String(raw.id), titulo: raw.title, fase, criado: raw.created_at, revenda: campoDoCard(raw, "revenda_loja"), pci: campoDoCard(raw, "perfil_pci") });
+    }
+    const out = [];
+    for (const [cnpj, lista] of porCnpj) {
+        if (lista.length < 2) continue;
+        lista.sort((a, b) => new Date(a.criado || 0) - new Date(b.criado || 0));
+        const resumo = lista.map(x => `${x.id} (${x.fase}${x.pci ? ", " + x.pci : ""}${x.revenda ? ", " + x.revenda : ""})`).join(" × ");
+        out.push({ card: lista[0].id, titulo: lista[0].titulo, link: `https://app.pipefy.com/open-cards/${lista[0].id}`, tipo: "cnpj_duplicado", motivo: `o CNPJ ${cnpj} tem ${lista.length} cards abertos de venda: ${resumo}. Decida qual fica; o outro deve ser encerrado.` });
+    }
+    return out;
+}
 async function rodar({ modo = modoAtual(), deps = {} } = {}) {
     const sequelize = (deps.sequelize || require("../database").sequelize);
     const P = require("./pipefy.service");
@@ -738,7 +758,19 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             // então sem isso o roteamento por representante só rodava na primeira vez que o
             // auditor via o card, e todo lead de revenda caía na lógica genérica depois — o
             // campo "representante" e o upsert em hub_leads_revenda nunca se repetiam)
-            const revendaNova = c.interesse === "Revenda" || (pe.acao === "adicionar" && pe.etiqueta.name === ETIQUETA_REVENDA.name);
+            // Lead de revenda vindo da migração (etiqueta "RD: Revenda" e Interesse vazio) ainda não trabalhado (Lead / Em contato): marca Interesse = Revenda
+            // para entrar no roteamento (representante + Hub). Card com a Cristina nunca é mexido (André, 14/12/2026); Negociação/Representantes (já com a revenda) também não.
+            if (!c.interesse && (c.etiquetas || []).includes("RD: Revenda") && ["Lead", "Em contato"].includes(c.fase)
+                && ![...(c.header || []), ...(c.form || [])].some(e => String(e).toLowerCase() === EMAIL_CRISTINA)) {
+                n++;
+                if (aplicar) {
+                    await d.updateCardField(c.id, "interesse_compra_ou_revenda", "Revenda");
+                    await registrar(c, "campo", "interesse_compra_ou_revenda", "", "Revenda", 'card com a etiqueta "RD: Revenda" e Interesse vazio');
+                    comentarios.push('Interesse preenchido: Revenda (o card tem a etiqueta "RD: Revenda" e o campo estava vazio).');
+                }
+                feito(c, `${aplicar ? "preencheu" : "preencheria"} Interesse = Revenda (etiqueta "RD: Revenda" com o campo vazio)`);
+                c.interesse = "Revenda";
+            }            const revendaNova = c.interesse === "Revenda" || (pe.acao === "adicionar" && pe.etiqueta.name === ETIQUETA_REVENDA.name);
             if (pe.acao === "adicionar") {
                 let gravou = !aplicar;   // em modo ligado só conta/relata se de fato gravou (o cache pode estar defasado e o card já ter a etiqueta)
                 if (aplicar) {
@@ -854,6 +886,9 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
     try { res.vendidos = await verificarVendidos(cards, d, { aplicar, registrar, feito }); for (const x of res.vendidos.alertas) res.duvidas.push(x); }
     catch (e) { res.erros.push({ card: "-", erro: "conferência dos vendidos: " + String(e.message || e).slice(0, 160) }); }
 
+    // 5b) Mesmo CNPJ com 2+ cards ABERTOS de venda (Indústria/BMAX): alerta, nunca mexe (caso Companhia Brasileira, 14/12/2026). Lead de revenda fica de fora.
+    try { for (const g of planejarDuplicidadeCnpj(cards)) res.duvidas.push(g); }
+    catch (e) { res.erros.push({ card: "-", erro: "conferência de CNPJ duplicado: " + String(e.message || e).slice(0, 160) }); }
     // 6) Nova Negociação dos últimos 60 dias sem card no CRM: nada a completar sozinho, então avisa
     try {
         const nomeNorm = t => semAcento(String(t || "")).replace(/[^a-z0-9]/g, "");
@@ -875,7 +910,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
 }
 
 module.exports = {
-    planejarRevendaRep, verificarAcessoriosAbertos, rodizioInicio, girar, porqueNaoPreencheu, maquinaDosTextos,
+    planejarDuplicidadeCnpj, planejarRevendaRep, verificarAcessoriosAbertos, rodizioInicio, girar, porqueNaoPreencheu, maquinaDosTextos,
     rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
     ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
 };

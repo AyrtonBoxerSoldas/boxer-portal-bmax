@@ -316,3 +316,17 @@ describe("consumível/acessório em card aberto e aviso de venda (09/12/2026)", 
         expect(r.corrigidos).toBe(0); expect(d.updateCardField).not.toHaveBeenCalled();
     });
 });
+
+describe("planejarDuplicidadeCnpj (14/12/2026)", () => {
+    const raw = (id, cnpj, fase, labels = ["RD: Indústria"], extra = {}) => ({ id, title: "T" + id, created_at: `2026-12-0${id}T10:00:00Z`, current_phase: { name: fase }, labels: labels.map(name => ({ name })),
+        fields: [{ field: { id: "cnpj" }, value: cnpj }, { field: { id: "revenda_loja" }, value: extra.revenda || "" }, { field: { id: "perfil_pci" }, value: extra.pci || "" }] });
+    test("dois cards abertos de venda com o mesmo CNPJ geram um alerta apontando o mais antigo", () => {
+        const r = C.planejarDuplicidadeCnpj([raw("1", "57.494.031/0001-63", "Negociação", ["RD: Indústria"], { revenda: "Aldesoldas", pci: "PCI 12A" }), raw("2", "57494031000163", "Em contato")]);
+        expect(r).toHaveLength(1); expect(r[0].card).toBe("1"); expect(r[0].tipo).toBe("cnpj_duplicado"); expect(r[0].motivo).toMatch(/2 cards abertos/);
+    });
+    test("lead de revenda, card fechado e CNPJ único ficam de fora", () => {
+        expect(C.planejarDuplicidadeCnpj([raw("1", "57494031000163", "Lead", ["RD: Revenda"]), raw("2", "57494031000163", "Lead", ["RD: Revenda"])])).toEqual([]);
+        expect(C.planejarDuplicidadeCnpj([raw("1", "57494031000163", "Venda Efetiva"), raw("2", "57494031000163", "Lead")])).toEqual([]);
+        expect(C.planejarDuplicidadeCnpj([raw("1", "57494031000163", "Lead"), raw("2", "11111111000191", "Lead")])).toEqual([]);
+    });
+});

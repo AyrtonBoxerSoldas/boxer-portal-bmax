@@ -706,6 +706,10 @@ app.get("/api/cron/pci12a-prazo", async (req, res) => {
         try { resultado.desfechos = await require("./services/pci12Desfecho.service").reconciliar({ dryRun }); }
         catch (e) { resultado.erros++; logger.error({ message: "Erro na reconciliação do desfecho do 12a", error: e.message }); }
 
+        // Card 12A que o controle já deu como vencido/perdido mas que ficou aberto no Pipefy (copia da migração; o laço abaixo pula linhas arquivadas)
+        try { resultado.cardsAbertosFechados = await require("./services/pci12CardAberto.service").reconciliarCardsAbertos({ dryRun }); }
+        catch (e) { resultado.erros++; logger.error({ message: "Erro ao fechar cards 12a abertos com desfecho registrado", error: e.message }); }
+
         for (const d of em12a) {
             const dealId = d.id || d._id;
             // Lead migrado para o Pipefy: o controle dos 60 dias foi gravado com o id do RD — reaproveita (senão o prazo recomeçaria hoje)

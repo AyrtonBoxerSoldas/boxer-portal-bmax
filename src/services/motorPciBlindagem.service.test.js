@@ -89,3 +89,19 @@ describe("Revenda inativa e a blindagem (WST inadimplente, 10/12/2026)", () => {
         expect(r.blindado).toBe(true); expect(r.revenda).toBe("Aldesoldas"); expect(r.avisoInativa).toMatch(/WST/);
     });
 });
+
+describe("decidirBlindagem: card 12A aberto de outra revenda (14/12/2026)", () => {
+    const a12 = (o = {}) => ({ id: "900", fase: "Negociação", etiquetas: ["RD: Indústria"], pci: "PCI 12A", revenda: "Aldesoldas", criadoEm: dias(20), atualizadoEm: dias(2), titulo: "Companhia", ...o });
+    test("12A aberto dentro do prazo blinda o CNPJ (mesmo sem a etiqueta RD: BMAX)", () => {
+        const r = B.decidirBlindagem({ outros: [a12({ prazo12aVence: new Date(hoje.getTime() + 5 * 86400000).toISOString() })], hoje });
+        expect(r.blindado).toBe(true); expect(r.revenda).toBe("Aldesoldas");
+    });
+    test("12A com prazo vencido não blinda", () => {
+        expect(B.decidirBlindagem({ outros: [a12({ prazo12aVence: dias(3) })], hoje }).blindado).toBe(false);
+    });
+    test("12A sem revenda, encerrado ou de outro PCI não blinda", () => {
+        expect(B.decidirBlindagem({ outros: [a12({ revenda: null })], hoje }).blindado).toBe(false);
+        expect(B.decidirBlindagem({ outros: [a12({ fase: "Perdidos | Sem Perfil" })], hoje }).blindado).toBe(false);
+        expect(B.decidirBlindagem({ outros: [a12({ pci: "PCI 6" })], hoje }).blindado).toBe(false);
+    });
+});

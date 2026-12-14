@@ -16,6 +16,12 @@ const REGRAS_PRAZO = {
     "status-x-etapa": { caminho: "/api/cron/status-x-etapa", quando: "11:30 UTC", faz: "Confere se o status do card bate com a etapa final (ganha/perdida) e corrige" },
     "termos-prazos": { caminho: "/api/cron/termos-prazos", quando: "13:00 UTC", faz: "Termo BPartner Diamante: encerra termo sem a compra das duas máquinas após 30 dias e avisa o admin 5 dias antes" },
 };
+// DESTINATÁRIOS DO RELATÓRIO ÚNICO (15/12/2026): quem recebia o e-mail do auditor (EMAIL_AUDITOR) mais quem recebia o resumo do Agente PCI. Um só lugar; sem duplicados.
+const EQUIPE_FIXA = ["andre.coelho@boxersoldas.com.br", "lucas.landriny@boxersoldas.com.br", "marketing@boxersoldas.com.br"];
+function destinatarios(env = process.env) {
+    const extras = String(env.EMAIL_AUDITOR || "").split(/[;,\s]+/);
+    return [...new Set([...extras, ...EQUIPE_FIXA].map(s => s.trim().toLowerCase()).filter(Boolean))];
+}
 const MODOS = ["desligado", "simulacao", "gravar"];
 
 // Valor de AGENTE_MODO, ou null quando ausente/inválido (inválido nunca liga nada: cai nas chaves antigas).
@@ -46,4 +52,4 @@ async function rodar({ escopo = "completo", rodada = "manual", dryRun = false, r
     throw new Error(`escopo inválido: ${escopo} (use "rapido", "completo" ou "prazo")`);
 }
 
-module.exports = { MODOS, REGRAS_PRAZO, modoUnico, modos, rodar };
+module.exports = { MODOS, REGRAS_PRAZO, EQUIPE_FIXA, destinatarios, modoUnico, modos, rodar };

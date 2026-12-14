@@ -31,11 +31,6 @@ describe("Agente PCI: plano de gravação (etapa 2, puro)", () => {
         expect(A.montarPlano(base({ criadoEm: "2026-11-20" }), opcoes).campos.some(c => c.campo === "respons_vel")).toBe(false);
         expect(A.montarPlano(base({ criadoEm: "2026-12-02" }), opcoes).campos.some(c => c.campo === "respons_vel")).toBe(true);
     });
-    test("e-mail de aviso tem link do card e os 3 destinatários", () => {
-        const m = A.montarEmailAviso([A.montarPlano(base({}, { confianca: "baixa" }), opcoes)]);
-        expect(m.html).toContain("https://app.pipefy.com/open-cards/1");
-        expect(m.para).toEqual(["andre.coelho@boxersoldas.com.br", "lucas.landriny@boxersoldas.com.br", "marketing@boxersoldas.com.br"]);
-    });
 });
 
 describe("Agente PCI: nunca grava 12A/12B", () => {

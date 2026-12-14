@@ -2,7 +2,7 @@
 // Chave AGENTE_PCI_MODO (variável de ambiente da Vercel):
 //   "desligado" (padrão)  → não faz nada;
 //   "simulacao"           → analisa e devolve o plano; NÃO grava no Pipefy, NÃO envia e-mail, NÃO registra auditoria (o card continua "novo" para a rodada real);
-//   "gravar"              → grava no Pipefy + comentário + etiqueta, registra em AuditLogs (valor anterior, para desfazer) e manda UM e-mail de aviso por rodada.
+//   "gravar"              → grava no Pipefy + comentário + etiqueta e registra em AuditLogs (valor anterior, para desfazer). NÃO envia e-mail: o que o agente fez entra como seção do relatório diário do agente (auditor, manhã).
 // Cada card é tratado uma vez só (AuditLogs com action agente_pci_*). Antes de gravar, relê o card AO VIVO: se saiu da fase Lead, não mexe.
 // Responsável: gravado como ASSIGNEE do card (o mesmo caminho do robô PCI 12, updateCard assignee_ids), só em card criado depois da entrada em produção.
 // Os vendedores têm perfil "my_cards_only" no Pipefy: o card só aparece para eles quando é atribuído a eles — por isso gravar o responsável é o que faz o lead chegar.

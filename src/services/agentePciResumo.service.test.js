@@ -38,15 +38,14 @@ describe("Resumo diário do Agente PCI", () => {
         const m = wb.getWorksheet("Cards x campos"); const cab = m.getRow(1).values; expect(cab).toContain("PCI"); expect(cab).toContain("Revenda");
     }, 30000);
     test("sem atividade não gera e-mail", () => { expect(S.montarEmailResumo([])).toBeNull(); });
-    test("só envia se houver atividade", async () => {
-        const enviados = [];
-        process.env.AGENTE_PCI_EMAIL_RESUMO = "";
+    test("secaoDoDia monta a seção (miolo do html + planilha) só se houver atividade, sem enviar nada", async () => {
         const sequelize = { query: async () => linhas };
-        const r = await S.enviarResumoDiario({ sequelize, enviarEmail: async (...a) => enviados.push(a) });
-        expect(r.enviado).toBe(true); expect(enviados[0][0]).toEqual(["andre.coelho@boxersoldas.com.br", "marketing@boxersoldas.com.br", "lucas.landriny@boxersoldas.com.br"]);
-        expect(r.planilha).toBe(true); expect(enviados[0][3].anexos[0].filename).toMatch(/^Agente_PCI_detalhe_.*\.xlsx$/); expect(Buffer.isBuffer(enviados[0][3].anexos[0].content)).toBe(true);
-        expect((await S.enviarResumoDiario({ sequelize: { query: async () => [] }, enviarEmail: async () => { throw new Error("não deveria"); } })).enviado).toBe(false);
-    });
+        const r = await S.secaoDoDia({ sequelize });
+        expect(r.html).toContain("<"); expect(r.html).not.toMatch(/<body|<html/i); expect(r.dataBr).toMatch(/\d{2}\/\d{2}\/\d{4}/);
+        expect(r.anexo.filename).toMatch(/^Agente_PCI_detalhe_.*\.xlsx$/); expect(Buffer.isBuffer(r.anexo.content)).toBe(true);
+        expect(r.contagem.gravados).toBeGreaterThan(0);
+        expect(await S.secaoDoDia({ sequelize: { query: async () => [] } })).toBeNull();
+    }, 30000);
 });
 
 describe("Aviso ao representante (leads blindados)", () => {
@@ -64,13 +63,10 @@ describe("Aviso ao representante (leads blindados)", () => {
         expect(enviados[0][2]).toContain("Duplicado SA"); expect(enviados[0][2]).toContain("Mil Máquinas"); expect(enviados[0][2]).toContain("open-cards/500"); expect(enviados[0][2]).toContain("Inox 304");
         expect(enviados[0][2]).not.toContain("Renovado");
     });
-    test("resumo diário também dispara os avisos aos representantes (só no resumo das 06h)", async () => {
+    test("avisarRepresentantes manda 1 e-mail por representante com os blindados do dia anterior", async () => {
         const enviados = [];
-        const sequelize = { query: async () => linhas };
-        const r = await S.enviarResumoDiario({ sequelize, enviarEmail: async (...a) => { enviados.push(a); return true; }, emailsReps: new Map([["victor vlm", "victor@rep.com"]]) });
-        expect(r.representantes.enviados).toBe(1);
-        const hoje = await S.enviarResumoDiario({ sequelize, enviarEmail: async () => true, dia: "hoje", emailsReps: new Map([["victor vlm", "victor@rep.com"]]) });
-        expect(hoje.representantes).toBeUndefined();
+        const r = await S.avisarRepresentantes({ sequelize: { query: async () => linhas }, enviarEmail: async (...a) => { enviados.push(a); return true; }, emailsReps: new Map([["victor vlm", "victor@rep.com"]]) });
+        expect(r.enviados).toBe(1); expect(enviados[0][0]).toEqual(["victor@rep.com"]);
     });
 });
 
@@ -87,39 +83,4 @@ describe("Leads sem CNPJ válido no resumo", () => {
         expect(m).not.toBeNull(); expect(m.html).toContain("Ação manual"); expect(m.html).toContain("open-cards/1479773618"); expect(m.html).toContain("CNPJ vazio"); expect(m.contagem.semCnpj).toBe(1);
     });
     test("sem atividade e sem cards sem CNPJ: não envia", () => { expect(S.montarEmailResumo([], { semCnpj: [] })).toBeNull(); });
-});
-
-describe("e-mail único: resumo do Agente PCI dentro do e-mail do auditor (15/12/2026)", () => {
-    const linhas = [L("agente_pci_gravou", "1", { titulo: "Cliente A", campos: [{ campo: "perfil_pci", rotulo: "PCI", de: "PCI 10", para: "PCI 11" }], falhas: [] }), L("agente_pci_avisou", "2", { titulo: "Cliente B", aviso: { motivos: ["CEP exato do lead"], sugestao: "PCI 6" }, campos: [] })];
-    test("emailsDoAuditor e emailUnicoLigado", () => {
-        expect(S.emailsDoAuditor({ EMAIL_AUDITOR: "Andre.Coelho@boxersoldas.com.br, outro@x.com; terceiro@x.com" })).toEqual(["andre.coelho@boxersoldas.com.br", "outro@x.com", "terceiro@x.com"]);
-        expect(S.emailsDoAuditor({})).toEqual([]);
-        expect(S.emailUnicoLigado({})).toBe(false);
-        expect(S.emailUnicoLigado({ AGENTE_EMAIL_UNICO: "qualquer" })).toBe(false);
-        expect(S.emailUnicoLigado({ AGENTE_EMAIL_UNICO: "Ligado" })).toBe(true);
-    });
-    test("incluirNoEmailDoAuditor põe a seção antes do </body> e tira o html/body do resumo", () => {
-        const out = S.incluirNoEmailDoAuditor("<html><body><p>auditor</p></body></html>", { html: "<html><body><table><tr><td>pci</td></tr></table></body></html>", dataBr: "14/12/2026" });
-        expect(out).toContain("<p>auditor</p>"); expect(out).toContain("Agente PCI: resumo de 14/12/2026"); expect(out).toContain("<td>pci</td>");
-        expect(out.match(/<body/gi)).toHaveLength(1); expect(out.indexOf("pci")).toBeLessThan(out.indexOf("</body>"));
-        expect(S.incluirNoEmailDoAuditor("<p>x</p>", null)).toBe("<p>x</p>");
-        expect(S.incluirNoEmailDoAuditor("<p>x</p>", { html: "<b>y</b>", dataBr: "d" })).toMatch(/^<p>x<\/p>.*<b>y<\/b>$/);
-    });
-    test("soMontar devolve o conteúdo sem enviar nada nem avisar representantes", async () => {
-        process.env.AGENTE_PCI_EMAIL_RESUMO = "";
-        const sequelize = { query: async () => linhas };
-        const r = await S.enviarResumoDiario({ sequelize, soMontar: true, enviarEmail: async () => { throw new Error("não deveria enviar"); } });
-        expect(r.enviado).toBe(false); expect(r.montado.assunto).toBeTruthy(); expect(r.montado.html).toContain("<"); expect(Buffer.isBuffer(r.montado.anexos[0].content)).toBe(true);
-        expect(r.representantes).toBeUndefined();
-        expect((await S.enviarResumoDiario({ sequelize: { query: async () => [] }, soMontar: true })).montado).toBeNull();
-    }, 30000);
-    test("excluir tira quem já recebe no e-mail do auditor; sem sobrar ninguém, não envia o resumo", async () => {
-        process.env.AGENTE_PCI_EMAIL_RESUMO = "";
-        const sequelize = { query: async () => linhas }, enviados = [];
-        const r = await S.enviarResumoDiario({ sequelize, enviarEmail: async (...a) => { enviados.push(a); return true; }, excluir: ["andre.coelho@boxersoldas.com.br"] });
-        expect(r.enviado).toBe(true); expect(enviados[0][0]).toEqual(["marketing@boxersoldas.com.br", "lucas.landriny@boxersoldas.com.br"]);
-        const todos = [], r2 = await S.enviarResumoDiario({ sequelize, enviarEmail: async (...a) => { todos.push(a); return true; }, excluir: S.DESTINATARIOS_RESUMO });
-        expect(r2.enviado).toBe(false); expect(r2.motivo).toMatch(/auditor/);
-        expect(todos.filter(a => /Agente PCI/i.test(String(a[1] || "")) && Array.isArray(a[0]) && a[0].length > 1)).toHaveLength(0);
-    }, 30000);
 });

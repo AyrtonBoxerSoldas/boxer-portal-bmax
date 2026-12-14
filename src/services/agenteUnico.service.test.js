@@ -54,3 +54,10 @@ describe("agente único: robôs de prazo (etapa 3)", () => {
         } finally { D.chamarRobo = orig; }
     });
 });
+
+describe("relatório único: destinatários (15/12/2026)", () => {
+    test("EMAIL_AUDITOR + equipe fixa, sem duplicados e em minúsculas", () => {
+        expect(AU.destinatarios({})).toEqual(AU.EQUIPE_FIXA);
+        expect(AU.destinatarios({ EMAIL_AUDITOR: "Andre.Coelho@boxersoldas.com.br, novo@x.com; outro@x.com" })).toEqual(["andre.coelho@boxersoldas.com.br", "novo@x.com", "outro@x.com", "lucas.landriny@boxersoldas.com.br", "marketing@boxersoldas.com.br"]);
+    });
+});

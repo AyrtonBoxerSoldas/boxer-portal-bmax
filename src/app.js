@@ -932,7 +932,7 @@ app.get("/api/cron/cheques-zen", async (req, res) => {
     }
 });
 
-// Resumo diário do Agente PCI (30/11/2026): e-mail com o que o agente alterou/inseriu/não conseguiu classificar no dia. Sem atividade, não envia.
+// Avisos aos REPRESENTANTES (leads blindados do dia anterior). O resumo da equipe virou seção do relatório único do agente (auditor, manhã); este cron mantém o nome por causa da agenda do despachante.
 app.get("/api/cron/agente-pci-resumo", async (req, res) => {
     const secret = req.headers["authorization"];
     const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||
@@ -940,8 +940,7 @@ app.get("/api/cron/agente-pci-resumo", async (req, res) => {
     if (!valido) return res.status(401).json({ error: "unauthorized" });
     try {
         const { sequelize } = require("./database");
-        const R = require("./services/agentePciResumo.service");
-        res.json(await R.enviarResumoDiario({ sequelize, enviarEmail: require("./services/email.service").sendEmail, excluir: R.emailUnicoLigado() ? R.emailsDoAuditor() : [] }));   // e-mail único: quem já recebe o resumo no e-mail do auditor não recebe de novo
+        res.json({ representantes: await require("./services/agentePciResumo.service").avisarRepresentantes({ sequelize, enviarEmail: require("./services/email.service").sendEmail }) });
     } catch (err) {
         logger.error({ message: "Erro no resumo diário do Agente PCI", error: err.message, stack: err.stack });
         res.status(500).json({ error: err.message });

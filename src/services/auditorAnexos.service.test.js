@@ -64,12 +64,21 @@ describe("leads sem CNPJ válido", () => {
     });
 });
 
-describe("e-mail do auditor mostra o resumo das duas planilhas", () => {
+describe("relatório do agente mostra o resumo da planilha cards x NF (a lista de sem CNPJ está na seção do Agente PCI)", () => {
     test("com casos: total e quebra por tipo; zerado: mostra 0", () => {
-        const a = montarEmail({ novos: [], pendentes: [], abertosTotal: 1, atuais: [{ chave: "x", checagem: "saldo_vs_razao", severidade: "media", titulo: "t" }], linhas: [], anexosFixos: { nf: { total: 3, porTipo: { "Valor diferente": 2, "Sem nota no ZEN": 1 } }, semCnpj: 10 } });
-        expect(a.html).toMatch(/Planilhas anexas/); expect(a.html).toMatch(/3 \(Valor diferente: 2 · Sem nota no ZEN: 1\)/); expect(a.html).toMatch(/<strong>10<\/strong>/);
-        const b = montarEmail({ novos: [], pendentes: [], abertosTotal: 1, atuais: [{ chave: "x", checagem: "saldo_vs_razao", severidade: "media", titulo: "t" }], linhas: [], anexosFixos: { nf: { total: 0, porTipo: {} }, semCnpj: 0 } });
+        const a = montarEmail({ novos: [], pendentes: [], abertosTotal: 1, atuais: [{ chave: "x", checagem: "saldo_vs_razao", severidade: "media", titulo: "t" }], linhas: [], anexosFixos: { nf: { total: 3, porTipo: { "Valor diferente": 2, "Sem nota no ZEN": 1 } } } });
+        expect(a.html).toMatch(/Planilhas anexas/); expect(a.html).toMatch(/3 \(Valor diferente: 2 · Sem nota no ZEN: 1\)/); expect(a.html).not.toMatch(/Leads sem CNPJ/);
+        const b = montarEmail({ novos: [], pendentes: [], abertosTotal: 1, atuais: [{ chave: "x", checagem: "saldo_vs_razao", severidade: "media", titulo: "t" }], linhas: [], anexosFixos: { nf: { total: 0, porTipo: {} } } });
         expect(b.html).toMatch(/NF do ZEN: <strong>0<\/strong>/);
         expect(montarEmail({ novos: [], pendentes: [], abertosTotal: 0, atuais: [], linhas: [] }).html).not.toMatch(/Planilhas anexas/);
+    });
+});
+
+describe("relatório único: seção do Agente PCI no e-mail (15/12/2026)", () => {
+    test("seção aparece com a data e o miolo do resumo; sem seção, nada", () => {
+        const base = { novos: [], pendentes: [], abertosTotal: 1, atuais: [{ chave: "x", checagem: "saldo_vs_razao", severidade: "media", titulo: "t" }], linhas: [] };
+        const com = montarEmail({ ...base, pci: { dataBr: "14/12/2026", html: "<table><tr><td>cliente-pci</td></tr></table>" } });
+        expect(com.assunto).toMatch(/Relatório do agente/); expect(com.html).toContain("Relatório diário do agente BMAX"); expect(com.html).toContain("Agente PCI: o que fez em 14/12/2026"); expect(com.html).toContain("cliente-pci");
+        expect(montarEmail(base).html).not.toContain("Agente PCI: o que fez");
     });
 });

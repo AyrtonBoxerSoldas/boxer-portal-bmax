@@ -18,7 +18,6 @@ const FASE_LEAD_ID = "343660995";
 // fases em que o agente atua (e para onde o desfazer devolve um blindado)
 const FASES_AGENTE = ["Lead", "Em contato"];
 const FASE_ID_POR_NOME = { "Lead": "343660995", "Em contato": "343660996" };
-const DESTINATARIOS_AVISO = ["andre.coelho@boxersoldas.com.br", "lucas.landriny@boxersoldas.com.br", "marketing@boxersoldas.com.br"];
 const semAcento = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const linkDoCard = id => `https://app.pipefy.com/open-cards/${id}`;
 
@@ -128,19 +127,6 @@ function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30", preservarPci
     };
 }
 
-// E-mail ÚNICO com todos os cards em dúvida da rodada (com link clicável)
-function montarEmailAviso(planos, { dataBr = "" } = {}) {
-    const itens = planos.filter(p => p.acao === "avisar");
-    if (!itens.length) return null;
-    const esc = s => String(s == null ? "" : s).replace(/[&<>]/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[m]));
-    const linhas = itens.map(p => `<tr><td style="padding:6px 8px;border-bottom:1px solid #e5e7eb"><a href="${p.link}">${esc(p.titulo)}</a></td><td style="padding:6px 8px;border-bottom:1px solid #e5e7eb">${esc(p.aviso.motivos.join("; "))}</td><td style="padding:6px 8px;border-bottom:1px solid #e5e7eb">${esc(p.aviso.sugestao || "—")}</td></tr>`).join("");
-    return {
-        para: DESTINATARIOS_AVISO,
-        assunto: `Agente PCI: ${itens.length} lead(s) para conferir manualmente${dataBr ? " — " + dataBr : ""}`,
-        html: `<div style="font-family:Arial,sans-serif;font-size:14px"><p>O agente PCI não conseguiu classificar com segurança os leads abaixo. O agente não alterou o PCI (se o card já tinha um, ele foi mantido) e o card recebeu a etiqueta <b>⚠ Incompleto</b>.</p><table style="border-collapse:collapse;width:100%"><tr style="background:#1d327b;color:#fff"><th align="left" style="padding:6px 8px">Card</th><th align="left" style="padding:6px 8px">Por que</th><th align="left" style="padding:6px 8px">Sugestão (não aplicada)</th></tr>${linhas}</table></div>`,
-    };
-}
-
 // E-mail da SIMULAÇÃO (só para o André, enquanto a chave estiver em "simulacao"): o que o agente TERIA feito em cada card, como está hoje x como ficaria.
 function montarEmailSimulacao(planos, { dataBr = "" } = {}) {
     const itens = planos.filter(p => p.acao === "gravar" || p.acao === "avisar");
@@ -159,4 +145,4 @@ function montarEmailSimulacao(planos, { dataBr = "" } = {}) {
     };
 }
 
-module.exports = { FASES_AGENTE, ETIQUETA_INDUSTRIA, FASE_PERDIDOS, FASE_LEAD_ID, MOTIVO_PERDA_BLINDADO, etiquetaBlindado, montarEmailSimulacao, ETIQUETA_INCOMPLETO, DESTINATARIOS_AVISO, opcaoDoPipefy, opcaoDoEstado, montarPlano, montarEmailAviso, linkDoCard };
+module.exports = { FASES_AGENTE, ETIQUETA_INDUSTRIA, FASE_PERDIDOS, FASE_LEAD_ID, MOTIVO_PERDA_BLINDADO, etiquetaBlindado, montarEmailSimulacao, ETIQUETA_INCOMPLETO, opcaoDoPipefy, opcaoDoEstado, montarPlano, linkDoCard };

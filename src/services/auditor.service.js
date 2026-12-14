@@ -12,7 +12,7 @@ const { logger } = require("../logger");
 // AUDITOR DIÁRIO (25/11/2026). REGRA ATUAL (André, 03/12/2026): o auditor CORRIGE sozinho o que tem CERTEZA (ver auditorCorrecoes.service.js: etiqueta
 // "RD: Indústria" e responsável nos dois campos, validando o PCI com o Motor PCI) e deixa comentário no card; só AVISA o que tem dúvida ou não
 // consegue resolver. Etiquetas: só acrescenta e só remove as que ele mesmo inseriu. (A regra antiga, "só avisa, nunca corrige", foi SUBSTITUÍDA.)
-// As checagens abaixo apenas leem; o que ele grava no Portal são as tabelas dele (bmax_auditoria_*). O e-mail vai só para EMAIL_AUDITOR e só quando há
+// As checagens abaixo apenas leem; o que ele grava no Portal são as tabelas dele (bmax_auditoria_*). O e-mail (relatório único do agente) vai para agenteUnico.destinatarios() e só quando há
 // achado novo ou um achado antigo que venceu o lembrete semanal. Um achado continua "aberto" até uma rodada não o encontrar mais; checagem que falhou
 // ao rodar NUNCA marca seus achados como resolvidos.
 
@@ -908,8 +908,8 @@ function blocoCorrecoes(corr) {
 function blocoAnexosFixos(a) {
     if (!a) return "";
     const nf = a.nf.total ? `${a.nf.total} (${Object.entries(a.nf.porTipo).map(([t, n]) => `${esc(t)}: ${n}`).join(" · ")})` : "0";
-    return `<div style="background:#eef2fb;border-left:4px solid #1d327b;padding:8px 12px;margin:12px 0;font-size:13px"><strong>Planilhas anexas (sempre as duas):</strong><br>
-        Cards que não bateram com a NF do ZEN: <strong>${nf}</strong><br>Leads sem CNPJ válido (Lead e Em contato): <strong>${a.semCnpj}</strong></div>`;
+    return `<div style="background:#eef2fb;border-left:4px solid #1d327b;padding:8px 12px;margin:12px 0;font-size:13px"><strong>Planilhas anexas:</strong><br>
+        Cards que não bateram com a NF do ZEN: <strong>${nf}</strong></div>`;
 }
 
 // Botões de um clique no aviso de mudança (auditorMudancaLink.service.js)
@@ -921,7 +921,7 @@ function botoesMudanca(a) {
     return `<br>${btn(b.certa, "#1d7b3a", "✅ Está certa")}${b.voltar ? btn(b.voltar, "#e8890c", `↩️ Voltar para ${b.voltarPara}`) : ""}`;
 }
 
-function montarEmail({ novos = [], pendentes = [], lembretes = [], abertosTotal = 0, atuais = [], linhas = [], correcoes = null, anexosFixos = null }) {
+function montarEmail({ novos = [], pendentes = [], lembretes = [], abertosTotal = 0, atuais = [], linhas = [], correcoes = null, anexosFixos = null, pci = null }) {
     const pend = pendentes.length ? pendentes : lembretes;   // "lembretes" = nome antigo, mantido por compatibilidade
     const porChave = new Map();
     for (const l of linhas) if (!porChave.has(l.chave)) porChave.set(l.chave, l);
@@ -952,12 +952,12 @@ function montarEmail({ novos = [], pendentes = [], lembretes = [], abertosTotal 
     })();
     const ehCobranca = a => a.checagem === "pci12a_sem_resposta";
     const antigas = pend.filter(a => ((porChave.get(a.chave) || {}).dias || 0) >= 7).length;
-    const assunto = `BMAX - Auditor diário: ${novos.length} novo(s), ${abertosTotal} em aberto`;
+    const assunto = `BMAX - Relatório do agente: ${novos.length} novo(s), ${abertosTotal} em aberto`;
     const html = `<div style="font-family:Arial,sans-serif;max-width:720px;margin:0 auto;padding:20px">
-        <h2 style="color:#1d327b;margin-bottom:4px">Auditor diário do BMAX</h2>
+        <h2 style="color:#1d327b;margin-bottom:4px">Relatório diário do agente BMAX</h2>
         <p style="margin-top:0;color:#555"><strong>${abertosTotal}</strong> caso(s) em aberto · <strong style="color:#b45309">${novos.length} novo(s)</strong> nesta rodada · ${antigas} aberto(s) há 7 dias ou mais. Só aparecem casos que ainda precisam de ação.</p>
-        ${blocoAnexosFixos(anexosFixos)}${blocoCorrecoes(correcoes)}${bloco("Novos nesta rodada", novos.filter(a => !ehCobranca(a)), true)}${tabelaResp}${bloco("Pendentes de resolução", pend.filter(a => !ehCobranca(a)), false)}${atuais.some(ehCobranca) ? blocoCobranca12a(atuais.filter(ehCobranca)) : ""}
-        <p style="font-size:12px;color:#666;margin-top:24px">Aviso automático do Portal BMAX. O auditor corrige sozinho o que tem certeza (etiqueta &quot;RD: Indústria&quot; e responsável nos dois campos) e deixa um comentário no card; aqui só aparece o que ele tem dúvida ou não consegue resolver. O que foi resolvido deixa de aparecer. Detalhes em Gestão &gt; Auditor diário.</p></div>`;
+        ${blocoAnexosFixos(anexosFixos)}${blocoCorrecoes(correcoes)}${pci ? `<h3 style="margin:22px 0 6px;color:#1d327b">Agente PCI: o que fez em ${esc(pci.dataBr)}</h3>${pci.html}` : ""}${bloco("Novos nesta rodada", novos.filter(a => !ehCobranca(a)), true)}${tabelaResp}${bloco("Pendentes de resolução", pend.filter(a => !ehCobranca(a)), false)}${atuais.some(ehCobranca) ? blocoCobranca12a(atuais.filter(ehCobranca)) : ""}
+        <p style="font-size:12px;color:#666;margin-top:24px">Aviso automático do Portal BMAX. O agente corrige sozinho o que tem certeza (etiqueta &quot;RD: Indústria&quot; e responsável nos dois campos) e deixa um comentário no card; aqui só aparece o que ele tem dúvida ou não consegue resolver. O que foi resolvido deixa de aparecer. Detalhes em Gestão &gt; Auditor diário.</p></div>`;
     return { assunto, html };
 }
 
@@ -1035,7 +1035,10 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
     const r = reconciliar(atuais, abertos, checagensOk);
     // Política de envio (30/11/2026): de manhã sai o relatório completo sempre que houver caso aberto; à tarde (e em rodada manual) só se houver caso NOVO.
     const temCorrecoes = !!(correcoes && (correcoes.aplicadas.length || correcoes.simuladas.length));
-    const devePublicar = (atuais.length > 0 || temCorrecoes) && (rodada === "manha" || r.novos.length > 0 || !!(correcoes && correcoes.aplicadas.length));
+    // RELATÓRIO ÚNICO (15/12/2026): de manhã o resumo do dia anterior do Agente PCI é uma seção do MESMO relatório (não há mais e-mail separado do Agente PCI).
+    let pci = null;
+    if (rodada === "manha") { try { pci = await require("./agentePciResumo.service").secaoDoDia({ sequelize }); } catch (e) { ctx.avisos.push("Seção do Agente PCI não montada: " + String(e.message).slice(0, 100)); } }
+    const devePublicar = (atuais.length > 0 || temCorrecoes || !!pci) && (rodada === "manha" || r.novos.length > 0 || !!(correcoes && correcoes.aplicadas.length));
     // Responsável por ação: o do card no Pipefy (fica gravado no detalhe do achado, para a tela e a planilha sob demanda)
     let cardsPorId = new Map();
     try { cardsPorId = new Map((await ctx.cards()).map(c => [String(c.id), { responsavel: c.responsavel, nome: c.nome, revenda: c.revenda, representante: c.representante }])); } catch (e) { ctx.avisos.push("Responsável por card não resolvido (Pipefy indisponível): " + String(e.message).slice(0, 100)); }
@@ -1072,58 +1075,32 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
             { replacements: { chaves: r.resolvidos.map(x => x.chave) }, type: QueryTypes.UPDATE });
     }
 
-    const emailUnico = rodada === "manha" && require("./agentePciResumo.service").emailUnicoLigado();   // 15/12/2026: o resumo do dia anterior do Agente PCI vai junto do e-mail da manhã
     if (devePublicar) {
-        const destino = process.env.EMAIL_AUDITOR;
-        if (!destino) {
-            erros++;
-            resumo.erroEmail = "EMAIL_AUDITOR não configurado: há achados para avisar e nenhum e-mail foi enviado";
-            logger.error({ message: resumo.erroEmail });
-        } else {
-            const linhas = R.linhasDeAcao(atuais, { novos: new Set(r.novos.map(a => a.chave)), primeiraVez: new Map(abertos.map(a => [a.chave, a.primeira_vez])), temas: new Map(TEMAS), agora: new Date(), cardsPorId });
-            // Anexos fixos (André, 09/12/2026): cards x NF do ZEN (todos os abertos) e leads sem CNPJ válido, sempre juntos do e-mail
-            const anexos = [];
-            let anexosFixos = null;
-            try {
-                const A = require("./auditorAnexos.service");
-                const nfLinhas = await A.carregarNfAbertos(sequelize);
-                let semCnpj = [];
-                try { semCnpj = await require("./agentePciResumo.service").listarLeadsSemCnpj(sequelize); } catch (e) { ctx.avisos.push("Lista de leads sem CNPJ não gerada: " + String(e.message).slice(0, 100)); }
-                anexos.push({ filename: `Auditor_BMAX_cards_x_NF_ZEN_${hojeBRT()}.xlsx`, content: await A.gerarPlanilhaNf(nfLinhas) });
-                anexos.push({ filename: `Auditor_BMAX_leads_sem_CNPJ_valido_${hojeBRT()}.xlsx`, content: await A.gerarPlanilhaSemCnpj(semCnpj) });
-                anexosFixos = { nf: { total: nfLinhas.length, porTipo: A.contagemNf(nfLinhas) }, semCnpj: semCnpj.length };
-            } catch (e) { ctx.avisos.push("Planilhas fixas do auditor não geradas: " + String(e.message).slice(0, 100)); }
-            const { assunto, html } = montarEmail({ novos: r.novos, pendentes: r.persistentes, abertosTotal: atuais.length, atuais, linhas, correcoes, anexosFixos });
-            try { anexos.push({ filename: `Auditor_BMAX_acoes_por_responsavel_${hojeBRT()}.xlsx`, content: await R.gerarPlanilha(linhas) }); } catch (e) { ctx.avisos.push("Planilha do auditor não gerada: " + String(e.message).slice(0, 100)); }
-            // E-MAIL ÚNICO (15/12/2026): na rodada da manhã o resumo do dia anterior do Agente PCI entra como seção do mesmo e-mail (e a planilha dele como anexo)
-            let htmlFinal = html;
-            if (emailUnico) {
-                try {
-                    const R2 = require("./agentePciResumo.service");
-                    const m = (await R2.enviarResumoDiario({ sequelize, soMontar: true })).montado;
-                    if (m) { htmlFinal = R2.incluirNoEmailDoAuditor(html, m); for (const x of m.anexos || []) anexos.push(x); resumo.resumoPciNoEmail = true; }
-                } catch (e) { ctx.avisos.push("Resumo do Agente PCI não incluído no e-mail: " + String(e.message).slice(0, 100)); }
-            }
-            const enviado = await sendEmail(destino, assunto, htmlFinal, { anexos }).catch(() => false);
-            if (enviado === false) {
-                erros++;
-                resumo.erroEmail = "falha ao enviar o e-mail do auditor";
-            } else {
-                resumo.emailEnviado = true;
-                resumo.avisados = atuais.length;
-                await sequelize.query(`UPDATE bmax_auditoria_achados SET ultimo_aviso_em = now() WHERE chave IN (:chaves)`,
-                    { replacements: { chaves: atuais.map(x => x.chave) }, type: QueryTypes.UPDATE });
-            }
-        }
-    }
-
-    // E-MAIL ÚNICO: manhã sem nada do auditor para avisar, mas com atividade do Agente PCI no dia anterior: o resumo sai sozinho para o mesmo destino (quem já o recebe aqui não o recebe do robô do resumo)
-    if (!devePublicar && emailUnico && process.env.EMAIL_AUDITOR) {
+        const destino = require("./agenteUnico.service").destinatarios();   // um só e-mail do agente (15/12/2026): EMAIL_AUDITOR + equipe fixa
+        const linhas = R.linhasDeAcao(atuais, { novos: new Set(r.novos.map(a => a.chave)), primeiraVez: new Map(abertos.map(a => [a.chave, a.primeira_vez])), temas: new Map(TEMAS), agora: new Date(), cardsPorId });
+        // Anexos: cards x NF do ZEN (todos os abertos, sempre), ações por responsável e, de manhã, o detalhe do Agente PCI (que já traz os leads sem CNPJ)
+        const anexos = [];
+        let anexosFixos = null;
         try {
-            const R2 = require("./agentePciResumo.service");
-            const m = (await R2.enviarResumoDiario({ sequelize, soMontar: true })).montado;
-            if (m) { const ok = await sendEmail(process.env.EMAIL_AUDITOR, m.assunto, m.html, m.anexos && m.anexos.length ? { anexos: m.anexos } : {}).catch(() => false); resumo.resumoPciEmailProprio = ok !== false; if (ok === false) erros++; }
-        } catch (e) { ctx.avisos.push("Resumo do Agente PCI não enviado: " + String(e.message).slice(0, 100)); }
+            const A = require("./auditorAnexos.service");
+            const nfLinhas = await A.carregarNfAbertos(sequelize);
+            anexos.push({ filename: `Auditor_BMAX_cards_x_NF_ZEN_${hojeBRT()}.xlsx`, content: await A.gerarPlanilhaNf(nfLinhas) });
+            anexosFixos = { nf: { total: nfLinhas.length, porTipo: A.contagemNf(nfLinhas) } };
+        } catch (e) { ctx.avisos.push("Planilha cards x NF do auditor não gerada: " + String(e.message).slice(0, 100)); }
+        const { assunto, html } = montarEmail({ novos: r.novos, pendentes: r.persistentes, abertosTotal: atuais.length, atuais, linhas, correcoes, anexosFixos, pci });
+        try { anexos.push({ filename: `Auditor_BMAX_acoes_por_responsavel_${hojeBRT()}.xlsx`, content: await R.gerarPlanilha(linhas) }); } catch (e) { ctx.avisos.push("Planilha do auditor não gerada: " + String(e.message).slice(0, 100)); }
+        if (pci && pci.anexo) anexos.push(pci.anexo);
+        const enviado = await sendEmail(destino, assunto, html, { anexos }).catch(() => false);
+        if (enviado === false) {
+            erros++;
+            resumo.erroEmail = "falha ao enviar o e-mail do agente";
+        } else {
+            resumo.emailEnviado = true;
+            resumo.avisados = atuais.length;
+            if (pci) resumo.agentePci = pci.contagem;
+            if (atuais.length) await sequelize.query(`UPDATE bmax_auditoria_achados SET ultimo_aviso_em = now() WHERE chave IN (:chaves)`,
+                { replacements: { chaves: atuais.map(x => x.chave) }, type: QueryTypes.UPDATE });
+        }
     }
     resumo.ok = erros === 0;
     if (erros) resumo.erros = erros;   // o monitor dos robôs (cronTracker) trata "erros" > 0 como falha e avisa o admin

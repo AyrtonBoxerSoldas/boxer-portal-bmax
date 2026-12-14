@@ -638,5 +638,12 @@ Código: `src/services/vendasZen.service.js` (regra do vínculo), `auditor.servi
 - **Regra de bloqueio:** bloqueada = existe cadastro com o nome (nome, nome no RD ou grupo) e NENHUM deles ativo. Revenda com várias lojas no mesmo grupo (ex.: WST tem 3 cadastros, 2 ativos em 10/12) só fica bloqueada quando TODAS as lojas forem desativadas. Se o cadastro não puder ser consultado, o saque não é liberado (segurança).
 - **Ainda NÃO bloqueia** (decisão pendente do André): login da revenda, novos créditos de cashback de vendas que fecharem, cards abertos que já estão com ela (PCI 12/12A).
 - **Política:** Política Comercial BMax cap. 4: inadimplência zera a nota e tira a revenda do programa.
-- **Blindagem por CNPJ (motorPciBlindagem):** vínculo com revenda inativa (todos os cadastros do nome/grupo inativos) não blinda mais o lead; o Agente PCI/auditor tratam como lead normal e o comentário avisa "vínculo com revenda desativada ignorado". Se o cadastro não puder ser lido, a blindagem é mantida.
+- **Blindagem por CNPJ (motorPciBlindagem):** só o vínculo de 60 dias depois de um card ENCERRADO com revenda inativa deixa de blindar o lead (o Agente PCI/auditor tratam como lead normal e o comentário avisa). Card ABERTO de revenda inativa continua blindado: a revenda termina o que já está com ela (decisão do André, 14/12/2026, caso WST). Se o cadastro não puder ser lido, a blindagem é mantida.
 - **Validação (10/12/2026):** com as 3 lojas da WST inativas, o Motor no CEP 09930-270 (Diadema, endereço da WST) listou só revendas ativas no raio de 50 km (Aldesoldas 8,9 km, Metatrônica 10,3 km, Ultra Maquinas SP 0002/0006 15,5 km, AlugaASoldas 31,5 km).
+
+## Conferência Portal x Pipefy x RD (14/12/2026)
+- Pipefy ao vivo 7.818 cards x cache do Portal 7.817 (1 Lead recém-criado). Os cards do Portal vêm do Pipefy (CRM_PROVIDER=pipefy por padrão); o arquivo rd.leads.service.js é só o adaptador legado.
+- Tela de Performance, 12A em aberto = 21 = 18 do Pipefy + Ultra Maquinas x2 (assumidos em 14/12) + Ipanema M.S.B12 (PCI 12 com controle de prazo). 7 cards 12A abertos no Pipefy estão vencido/perdido no controle do Portal (Luitex Sumaré, Companhia Brasileira, Alcav Tech e 4 da WST: SJG, Atual Cargas, Aleizon, Modelação) e 5 linhas do controle de 19/11 não têm card no Pipefy.
+- RD ainda tem 7.924 negociações; 319 sem card ligado no Pipefy (212 com card do mesmo CNPJ/nome, 107 sem). Formulário do site FORM REVENDA/REPRESENTANTES ainda grava só no RD (funil REVENDA - INTERNO, etapa Representantes).
+- 13 CNPJs com 2+ cards abertos no Pipefy (planilha Documentação/Conferencia_Portal_Pipefy_RD_14-12-2026.xlsx). 13 negociações de teste do RD foram movidas para PERDIDOS | SEM PERFIL.
+

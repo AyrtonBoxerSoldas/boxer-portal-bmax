@@ -66,22 +66,26 @@ describe("plano do lead blindado (v2: Perdidos + Sem PCI + André)", () => {
     });
 });
 
-describe("Revenda inativa não blinda (WST inadimplente, 10/12/2026)", () => {
+describe("Revenda inativa e a blindagem (WST inadimplente, 10/12/2026)", () => {
     const { decidirBlindagem } = require("./motorPciBlindagem.service");
     const hoje = new Date("2026-12-10T12:00:00Z");
-    const card = { id: "1", fase: "Em negociação", etiquetas: ["RD: BMAX"], criadoEm: "2026-12-01T00:00:00Z", atualizadoEm: "2026-12-05T00:00:00Z", revenda: "WST" };
-    test("card aberto de revenda inativa: não blinda e avisa", () => {
-        const r = decidirBlindagem({ outros: [card], hoje, inativas: new Set(["wst"]) });
+    const aberto = { id: "1", fase: "Em negociação", etiquetas: ["RD: BMAX"], criadoEm: "2026-12-01T00:00:00Z", atualizadoEm: "2026-12-05T00:00:00Z", revenda: "WST" };
+    const fechado = { id: "2", fase: "Venda efetiva", etiquetas: ["RD: BMAX"], criadoEm: "2026-11-20T00:00:00Z", atualizadoEm: "2026-12-01T00:00:00Z", revenda: "WST" };
+    test("card ABERTO de revenda inativa continua blindando (a WST termina o que já está com ela)", () => {
+        expect(decidirBlindagem({ outros: [aberto], hoje, inativas: new Set(["wst"]) }).blindado).toBe(true);
+    });
+    test("card ENCERRADO há menos de 60 dias de revenda inativa: não blinda e avisa", () => {
+        const r = decidirBlindagem({ outros: [fechado], hoje, inativas: new Set(["wst"]) });
         expect(r.blindado).toBe(false);
         expect(r.avisoInativa).toMatch(/WST/);
     });
-    test("revenda ativa continua blindando; sem lista (falha de leitura) também", () => {
-        expect(decidirBlindagem({ outros: [card], hoje, inativas: new Set(["outra"]) }).blindado).toBe(true);
-        expect(decidirBlindagem({ outros: [card], hoje, inativas: null }).blindado).toBe(true);
+    test("revenda ativa, ou lista indisponível, mantém a blindagem do card encerrado", () => {
+        expect(decidirBlindagem({ outros: [fechado], hoje, inativas: new Set(["outra"]) }).blindado).toBe(true);
+        expect(decidirBlindagem({ outros: [fechado], hoje, inativas: null }).blindado).toBe(true);
     });
-    test("inativa ignorada, mas outro vínculo ativo ainda blinda", () => {
-        const outro = { ...card, id: "2", revenda: "Aldesoldas" };
-        const r = decidirBlindagem({ outros: [card, outro], hoje, inativas: new Set(["wst"]) });
+    test("encerrado de inativa ignorado, mas card aberto de outra revenda ainda blinda", () => {
+        const outro = { ...aberto, id: "3", revenda: "Aldesoldas" };
+        const r = decidirBlindagem({ outros: [fechado, outro], hoje, inativas: new Set(["wst"]) });
         expect(r.blindado).toBe(true); expect(r.revenda).toBe("Aldesoldas"); expect(r.avisoInativa).toMatch(/WST/);
     });
 });

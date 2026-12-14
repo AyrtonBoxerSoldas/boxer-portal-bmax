@@ -235,7 +235,7 @@ async function calcularPerformance({ de = null, ate = null } = {}) {
             if (!inicio) { inicio = (pz && pz.assumido_em) || (t && t.resolvido_em) || null; fonte = "estimada"; }
             inicio12a = inicio || null;
             if (inicio) {
-                const dias = Math.floor((Date.now() - new Date(inicio).getTime()) / 864e5);
+                const dias = Math.max(0, Math.floor((Date.now() - new Date(inicio).getTime()) / 864e5));
                 prazoLista.push({ id, fonte_data: fonte, revenda: garantir(nome).nome, lead: d.name, valor: Number(d.amount_total || 0), etapa: d.deal_stage ? d.deal_stage.name : "", dias, restam: 60 - dias, assumido: inicio, atualizado: d.updated_at || null });
             }
         }
@@ -246,7 +246,7 @@ async function calcularPerformance({ de = null, ate = null } = {}) {
         const l = garantir(nome);
         l.pci12_recebidos++;
         // lead a lead (para filtrar a tabela ao clicar nos cards): cam = 12a/12b/null (aguardando); q = revenda/equipe/auto
-        l.leads12.push({ id, n: d.name, e: d.deal_stage ? d.deal_stage.name : "", p: pciCard, v: Number(d.amount_total || 0), s: sitLead(d), cam: caminho, q: auto ? "auto" : (caminho ? quem : ""), ini: inicio12a, dias: inicio12a ? Math.floor((Date.now() - new Date(inicio12a).getTime()) / 864e5) : null });
+        l.leads12.push({ id, n: d.name, e: d.deal_stage ? d.deal_stage.name : "", p: pciCard, v: Number(d.amount_total || 0), s: sitLead(d), cam: caminho, q: auto ? "auto" : (caminho ? quem : ""), ini: inicio12a, dias: inicio12a ? Math.max(0, Math.floor((Date.now() - new Date(inicio12a).getTime()) / 864e5)) : null });
 
         // "Aguardando" = ainda sem caminho E ainda aberto; vendas/perdas finalizadas sem escolha registrada não estão aguardando nada
         if (!caminho) { if (sitLead(d) === "aberto") l.aguardando++; }
@@ -286,3 +286,4 @@ async function calcularPerformance({ de = null, ate = null } = {}) {
 }
 
 module.exports = { calcularPerformance };
+

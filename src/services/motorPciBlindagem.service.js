@@ -5,7 +5,7 @@
 // Prazo (decisão do André): blindado enquanto o card da revenda estiver ATIVO, ou dentro de 60 dias (vinculo_dias do Motor) depois que ele foi encerrado
 // (Venda Efetiva / Perdidos | Sem Perfil / Entrega Técnica). Passados os 60 dias, o lead vira lead normal da Boxer.
 // Filial (mesma raiz de CNPJ, CNPJ diferente): NÃO blinda; só gera um aviso no comentário (mesma postura do Portal na Nova Negociação).
-// REVENDA INATIVA NÃO BLINDA (André, 10/12/2026, caso WST inadimplente): vínculo com revenda desativada em Gestão → Revendas BMax é ignorado,
+// REVENDA INATIVA: o vínculo de 60 dias depois de um card ENCERRADO com revenda desativada (Gestão → Revendas BMax) é ignorado; card ABERTO dela continua blindado até terminar,
 // e o lead volta a ser tratado como lead normal (Boxer/outra revenda do raio). Se o cadastro não puder ser lido, mantém a blindagem (conservador).
 
 const { QueryTypes } = require("sequelize");
@@ -33,9 +33,10 @@ function decidirBlindagem({ outros = [], negociacoes = [], unidades = [], hoje =
         const idade = diasDesde(n.em, hoje);
         if (idade <= vinculoDias) candidatos.push({ blindado: true, tipo: "negociacao", cardId: null, fase: null, revenda: n.revenda && !/sem revenda/i.test(n.revenda) ? n.revenda : null, representante: null, desde: n.em, motivo: `negociação criada no Portal por ${n.papel}${n.revenda ? " (" + n.revenda + ")" : ""} há ${Math.floor(idade)} dia(s); vínculo de ${vinculoDias} dias`, quando: n.em });
     }
-    const ehInativa = rev => !!(rev && inativas && inativas.has(norm(rev)));
-    const ignoradas = [...new Set(candidatos.filter(c => ehInativa(c.revenda)).map(c => c.revenda))];
-    const validos = candidatos.filter(c => !ehInativa(c.revenda));
+    // Só o rabo de 60 dias de card JÁ ENCERRADO é ignorado; card ABERTO (e negociação em andamento) de revenda inativa segue com ela até terminar (André, 10/12/2026: "WST tratará esses cards até o final").
+    const ehInativa = c => !!(c.revenda && c.tipo === "card_encerrado" && inativas && inativas.has(norm(c.revenda)));
+    const ignoradas = [...new Set(candidatos.filter(c => ehInativa(c)).map(c => c.revenda))];
+    const validos = candidatos.filter(c => !ehInativa(c));
     const avisoInativa = ignoradas.length ? `vínculo com revenda desativada no BMax (${ignoradas.join(", ")}) ignorado: o lead volta a ser tratado como lead normal` : null;
     if (!validos.length) return { blindado: false, avisoUnidade: aviso, revendaInativaIgnorada: ignoradas[0] || null, avisoInativa };
     candidatos.length = 0; candidatos.push(...validos);
@@ -76,3 +77,4 @@ async function verificar(sequelize, cnpj, cardId, { hoje = new Date(), vinculoDi
 }
 
 module.exports = { decidirBlindagem, verificar, revendasInativas, FASES_ENCERRADAS, VINCULO_DIAS_PADRAO };
+

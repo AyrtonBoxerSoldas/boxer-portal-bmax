@@ -24,6 +24,14 @@ Só entra aqui o que AINDA NÃO foi resolvido. O que já foi feito está em `Doc
 
 7b. **Revenda inadimplente (WST)** (Política BMax cap. 4). FEITO e no ar em 10/12 noite: as 3 lojas da WST estão inativas; Desativar tira do Motor (conferido pelo André no Motor com o CEP 09930-270: WST não aparece; ficam Aldesoldas, Metatrônica, Ultra SP 0002/0006, AlugaASoldas), bloqueia saque (saldo R$ 7.995,75 congelado, 9fd2e31), pergunta loja/grupo (8d66563) e a blindagem por CNPJ do Agente PCI/auditor ignora revenda inativa (f896cb4). **Ainda aberto, decisão do André:** (a) login da revenda inativa; (b) cashback de vendas dela que fecharem (reter?); (c) cards abertos com ela (PCI 12/12A) — trocar revenda no Pipefy; (d) "Consulta de Lead" da tela do Motor (bmax-motor) ainda considera CNPJ no funil de revenda inativa como blindado.
 
+## 1c. Conferência Portal x Pipefy x RD (14/12/2026)
+
+7c. **Planilha com links:** Documentação/Conferencia_Portal_Pipefy_RD_14-12-2026.xlsx (duplicados, 12A, RD dezembro).
+7d. **13 CNPJs com cards duplicados abertos no Pipefy** (31 cards): o time decide qual manter/arquivar; Companhia Brasileira de Cartucho está com Aldesoldas (12A) e Metatrônica (R$ 55 mil).
+7e. **7 cards 12A abertos no Pipefy que o Portal marca vencido/perdido** (Luitex Sumaré, Companhia Brasileira, Alcav Tech, WST x4): decidir se o Pipefy ou o controle de prazo está certo e alinhar. 5 linhas do controle de 19/11 sem card no Pipefy.
+7f. **Formulário do site de revenda/representante (FORM REVENDA/REPRESENTANTES)** ainda cria negociação só no RD (funil REVENDA - INTERNO). Migrar para o Pipefy. 107 negociações do RD sem card no Pipefy, a maioria teste/histórico; 16 de dezembro (13 teste movidas para Perdidos | Sem Perfil, 3 do formulário).
+7g. **WST:** cards abertos terminam com ela (decisão 14/12). Blindagem só ignora o rabo de 60 dias de card encerrado.
+
 ## 2. Ação do time no Pipefy (o auditor só aponta)
 
 7. **Classe de preço:** André decide a classe certa dos 6 cards da planilha `Projeto BMax/Classe_de_preco_card_x_nota_ZEN_10-12-2026.xlsx` (Autolife, Biosafe, Jsp Glass, Flavio Alves, Paulo Zortaka, Amilton). O auditor nunca altera classe preenchida.
@@ -72,3 +80,4 @@ Fora daqui por decisão do André: margem de contribuição (10/12: não vamos t
 
 **Why:** o André quer uma lista única e enxuta, sempre atualizada no repositório e na memória, para retomar o trabalho sem reconstruir o contexto.
 **How to apply:** ao concluir um item, APAGAR daqui e registrar no Registro do dia; ao descobrir um novo, incluir na seção certa com a data. Não duplicar a lista em outros arquivos: apontar para este.
+

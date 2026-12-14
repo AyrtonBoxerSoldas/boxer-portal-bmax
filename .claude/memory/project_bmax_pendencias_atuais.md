@@ -29,6 +29,7 @@ Só entra aqui o que AINDA NÃO foi resolvido. O que já foi feito está em `Doc
 7c. **Planilha com links:** Documentação/Conferencia_Portal_Pipefy_RD_14-12-2026.xlsx (duplicados, 12A, RD dezembro).
 7d. **13 CNPJs com cards duplicados abertos no Pipefy** (31 cards): o time decide qual manter/arquivar; Companhia Brasileira de Cartucho está com Aldesoldas (12A) e Metatrônica (R$ 55 mil).
 7e. **7 cards 12A abertos no Pipefy que o Portal marca vencido/perdido** (Luitex Sumaré, Companhia Brasileira, Alcav Tech, WST x4): decidir se o Pipefy ou o controle de prazo está certo e alinhar. 5 linhas do controle de 19/11 sem card no Pipefy.
+7f0. **15/12: conferir os 3 leads de revenda criados no Pipefy em 14/12** (cards 1491168214 Tcp Credi/Tupaciguara-MG, 1491168231 Manfe/Curitiba-PR, 1491168252 Zanin/São Sebastião do Paraíso-MG, etiqueta RD: Revenda, vindos do formulário do RD): o auditor da manhã deve definir responsável e gravar em hub_leads_revenda para Chico, Representações Patrick e Victor.
 7f. **Formulário do site de revenda/representante (FORM REVENDA/REPRESENTANTES)** ainda cria negociação só no RD (funil REVENDA - INTERNO). Migrar para o Pipefy. 107 negociações do RD sem card no Pipefy, a maioria teste/histórico; 16 de dezembro (13 teste movidas para Perdidos | Sem Perfil, 3 do formulário).
 7g. **WST:** cards abertos terminam com ela (decisão 14/12). Blindagem só ignora o rabo de 60 dias de card encerrado.
 
@@ -80,4 +81,5 @@ Fora daqui por decisão do André: margem de contribuição (10/12: não vamos t
 
 **Why:** o André quer uma lista única e enxuta, sempre atualizada no repositório e na memória, para retomar o trabalho sem reconstruir o contexto.
 **How to apply:** ao concluir um item, APAGAR daqui e registrar no Registro do dia; ao descobrir um novo, incluir na seção certa com a data. Não duplicar a lista em outros arquivos: apontar para este.
+
 

@@ -323,7 +323,7 @@ async function opcoesRevendaRep(d) {
     if (d._opcoesRR) return d._opcoesRR;
     const r = await d.pipefyFetch(`query($id: ID!) { pipe(id: $id) { start_form_fields { id options } } }`, { id: PIPE_ID });
     const f = id => ((r.pipe.start_form_fields.find(x => x.id === id) || {}).options) || [];
-    return (d._opcoesRR = { revenda: f("revenda_loja"), representante: f("representante"), maquina: f("m_quina_de_interesse") });
+    return (d._opcoesRR = { revenda: f("revenda_loja"), representante: f("representante"), maquina: f("m_quina_de_interesse"), segmento: f("segmento_de_produto") });
 }
 
 // RODÍZIO (André, 09/12/2026): quando há mais casos que o limite da rodada, o ponto de partida avança a cada janela de 6 horas (sem guardar estado), para nenhum card ficar
@@ -559,7 +559,11 @@ async function verificarVendidos(cards, d, opts = {}) {
                 if (!base.representante.trim()) { const nome = Ag.opcaoDoPipefy(opc.representante, r5.representante || "Sem representante"); if (nome) planos.push({ campo: "representante", rotulo: "Representante", lacuna: "Representante", para: nome, origem: why + (r5.representante ? `: representante ${r5.representante}` : ": cobertura sem representante") }); }
             }
         }
-        // CLASSE DE PREÇO VAZIA (André, 10/12/2026): sai do preço da nota do ZEN ligada ao card (classePrecoNota.service.js); sem nota ou preço fora da tabela, diz o motivo
+        if (!acess && !campoDoCard(raw, "segmento_de_produto").trim()) {
+            const aSeg = await obterAn();
+            const nomeSeg = segmentoPelaAnalise(aSeg, (await opcoesRevendaRep(d).catch(() => ({}))).segmento);
+            if (nomeSeg) planos.push({ campo: "segmento_de_produto", rotulo: "Segmento de produto", lacuna: null, para: nomeSeg, origem: "produto identificado pela máquina de interesse (Motor PCI)" });
+        }        // CLASSE DE PREÇO VAZIA (André, 10/12/2026): sai do preço da nota do ZEN ligada ao card (classePrecoNota.service.js); sem nota ou preço fora da tabela, diz o motivo
         let motivoClasse = null;
         // Só vendas fechadas a partir de 01/12/2026 (a tabela 2 atual); nota do ZEN primeiro, sem nota o Valor total do card (só a máquina listada).
         const fechouDesde = !!(dt && dt >= new Date(`${require("./classePrecoNota.service").CLASSE_DESDE}T00:00:00-03:00`));   // data de fechamento ou entrada na fase vendida
@@ -714,6 +718,13 @@ function planejarSemPciPorSegmento(raw) {
     if (!FASES_ABERTAS.has(fase) || !dentroDaJanelaPortal(raw)) return null;
     if (campoDoCard(raw, "perfil_pci").trim()) return null;
     return semAcento(campoDoCard(raw, "segmento_de_produto")).trim() === "nao se aplica" ? { campo: "perfil_pci", rotulo: "PCI", de: "", para: "Sem PCI" } : null;
+}
+// SEGMENTO DE PRODUTO VAZIO em venda (André, 14/12/2026, caso CAT TRON): o produto vem da máquina de interesse pelo Motor (Máquinas / Laser / Robo); só grava se for opção do Pipefy.
+function segmentoPelaAnalise(analise, opcoesSegmento = []) {
+    const sug = analise && analise.resultado && analise.resultado.segmentoSugerido;
+    if (!sug) return null;
+    const k = semAcento(sug).trim();
+    return (opcoesSegmento || []).find(o => semAcento(o).trim() === k) || null;
 }
 // DOIS CAMPOS DE CEP (André, 14/12/2026): "CEP" (número, campo antigo) e "CEP da empresa" (texto, com hífen). Os dois ficam sempre preenchidos: o que estiver preenchido copia para o vazio.
 // Só mexe quando exatamente um dos dois tem valor; nunca troca valor existente.
@@ -1002,7 +1013,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
 }
 
 module.exports = {
-    planejarSemPciPorSegmento, planejarEspelhoCep, planejarDuplicidadeCnpj, planejarRevendaRep, verificarAcessoriosAbertos, rodizioInicio, girar, porqueNaoPreencheu, maquinaDosTextos,
+    segmentoPelaAnalise, planejarSemPciPorSegmento, planejarEspelhoCep, planejarDuplicidadeCnpj, planejarRevendaRep, verificarAcessoriosAbertos, rodizioInicio, girar, porqueNaoPreencheu, maquinaDosTextos,
     rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
     ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
 };

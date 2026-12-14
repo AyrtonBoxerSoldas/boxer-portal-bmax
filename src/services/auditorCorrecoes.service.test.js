@@ -366,3 +366,16 @@ describe("Sem PCI pelo segmento e troca de representante (14/12/2026)", () => {
         expect(pl.plano).toEqual([expect.objectContaining({ campo: "representante", de: "Lucas do Vale", para: "Victor VLM", troca: true })]);
     });
 });
+
+describe("segmentoPelaAnalise (14/12/2026)", () => {
+    const an = seg => ({ resultado: { segmentoSugerido: seg } });
+    test("devolve a opção do Pipefy que casa com o segmento do Motor", () => {
+        expect(C.segmentoPelaAnalise(an("Máquinas"), ["Máquinas", "Laser", "Robo", "Não se aplica"])).toBe("Máquinas");
+        expect(C.segmentoPelaAnalise(an("Robo"), ["Máquinas", "Laser", "Robo"])).toBe("Robo");
+    });
+    test("sem sugestão do Motor ou sem a opção no Pipefy: null", () => {
+        expect(C.segmentoPelaAnalise(an(null), ["Máquinas"])).toBeNull();
+        expect(C.segmentoPelaAnalise(an("Laser"), ["Máquinas"])).toBeNull();
+        expect(C.segmentoPelaAnalise(null, ["Máquinas"])).toBeNull();
+    });
+});

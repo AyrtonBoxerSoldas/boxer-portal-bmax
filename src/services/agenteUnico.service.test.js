@@ -35,3 +35,22 @@ describe("agente único: chave única sem mudar o comportamento atual (15/12/202
         finally { if (antes !== undefined) process.env.AGENTE_MODO = antes; if (antigo !== undefined) process.env.AGENTE_PCI_MODO = antigo; }
     });
 });
+
+describe("agente único: robôs de prazo (etapa 3)", () => {
+    test("catálogo com os 6 robôs e rejeita regra desconhecida", async () => {
+        expect(Object.keys(AU.REGRAS_PRAZO).sort()).toEqual(["blindadas-prazo", "pci12-followup", "pci12a-prazo", "pcix-prazo", "status-x-etapa", "termos-prazos"]);
+        for (const r of Object.values(AU.REGRAS_PRAZO)) { expect(r.caminho).toMatch(/^\/api\/cron\//); expect(r.faz.length).toBeGreaterThan(10); }
+        await expect(AU.rodar({ escopo: "prazo", regra: "nao-existe" })).rejects.toThrow(/regra de prazo inválida/);
+        await expect(AU.rodar({ escopo: "prazo" })).rejects.toThrow(/regra de prazo inválida/);
+    });
+    test("aciona o mesmo caminho do despachante, com ?dry=1 quando simulado", async () => {
+        const D = require("./despachante.service"); const orig = D.chamarRobo; const chamadas = [];
+        D.chamarRobo = async (path, ms) => { chamadas.push([path, ms]); return { status: 200, ok: true }; };
+        try {
+            const r = await AU.rodar({ escopo: "prazo", regra: "pci12a-prazo", dryRun: true });
+            expect(r).toMatchObject({ agente: "unico", escopo: "prazo", regra: "pci12a-prazo", dryRun: true, status: 200, ok: true });
+            await AU.rodar({ escopo: "prazo", regra: "termos-prazos" });
+            expect(chamadas.map(c => c[0])).toEqual(["/api/cron/pci12a-prazo?dry=1", "/api/cron/termos-prazos"]);
+        } finally { D.chamarRobo = orig; }
+    });
+});

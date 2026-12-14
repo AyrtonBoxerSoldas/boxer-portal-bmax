@@ -1072,6 +1072,7 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
             { replacements: { chaves: r.resolvidos.map(x => x.chave) }, type: QueryTypes.UPDATE });
     }
 
+    const emailUnico = rodada === "manha" && require("./agentePciResumo.service").emailUnicoLigado();   // 15/12/2026: o resumo do dia anterior do Agente PCI vai junto do e-mail da manhã
     if (devePublicar) {
         const destino = process.env.EMAIL_AUDITOR;
         if (!destino) {
@@ -1094,7 +1095,16 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
             } catch (e) { ctx.avisos.push("Planilhas fixas do auditor não geradas: " + String(e.message).slice(0, 100)); }
             const { assunto, html } = montarEmail({ novos: r.novos, pendentes: r.persistentes, abertosTotal: atuais.length, atuais, linhas, correcoes, anexosFixos });
             try { anexos.push({ filename: `Auditor_BMAX_acoes_por_responsavel_${hojeBRT()}.xlsx`, content: await R.gerarPlanilha(linhas) }); } catch (e) { ctx.avisos.push("Planilha do auditor não gerada: " + String(e.message).slice(0, 100)); }
-            const enviado = await sendEmail(destino, assunto, html, { anexos }).catch(() => false);
+            // E-MAIL ÚNICO (15/12/2026): na rodada da manhã o resumo do dia anterior do Agente PCI entra como seção do mesmo e-mail (e a planilha dele como anexo)
+            let htmlFinal = html;
+            if (emailUnico) {
+                try {
+                    const R2 = require("./agentePciResumo.service");
+                    const m = (await R2.enviarResumoDiario({ sequelize, soMontar: true })).montado;
+                    if (m) { htmlFinal = R2.incluirNoEmailDoAuditor(html, m); for (const x of m.anexos || []) anexos.push(x); resumo.resumoPciNoEmail = true; }
+                } catch (e) { ctx.avisos.push("Resumo do Agente PCI não incluído no e-mail: " + String(e.message).slice(0, 100)); }
+            }
+            const enviado = await sendEmail(destino, assunto, htmlFinal, { anexos }).catch(() => false);
             if (enviado === false) {
                 erros++;
                 resumo.erroEmail = "falha ao enviar o e-mail do auditor";
@@ -1107,6 +1117,14 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
         }
     }
 
+    // E-MAIL ÚNICO: manhã sem nada do auditor para avisar, mas com atividade do Agente PCI no dia anterior: o resumo sai sozinho para o mesmo destino (quem já o recebe aqui não o recebe do robô do resumo)
+    if (!devePublicar && emailUnico && process.env.EMAIL_AUDITOR) {
+        try {
+            const R2 = require("./agentePciResumo.service");
+            const m = (await R2.enviarResumoDiario({ sequelize, soMontar: true })).montado;
+            if (m) { const ok = await sendEmail(process.env.EMAIL_AUDITOR, m.assunto, m.html, m.anexos && m.anexos.length ? { anexos: m.anexos } : {}).catch(() => false); resumo.resumoPciEmailProprio = ok !== false; if (ok === false) erros++; }
+        } catch (e) { ctx.avisos.push("Resumo do Agente PCI não enviado: " + String(e.message).slice(0, 100)); }
+    }
     resumo.ok = erros === 0;
     if (erros) resumo.erros = erros;   // o monitor dos robôs (cronTracker) trata "erros" > 0 como falha e avisa o admin
     resumo.duracaoMs = Date.now() - t0;

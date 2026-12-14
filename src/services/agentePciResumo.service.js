@@ -174,7 +174,7 @@ async function enviarAvisosRepresentantes({ linhas, enviarEmail, emails = null, 
 }
 
 // dia: "anterior" (padrão, o resumo das 06h) ou "hoje" (resumo parcial do dia corrente, sob demanda). O aviso aos representantes só vai no resumo das 06h.
-async function enviarResumoDiario({ sequelize, enviarEmail, agora = new Date(), dia = "anterior", para: paraManual = null, emailsReps = null, desde = null } = {}) {
+async function enviarResumoDiario({ sequelize, enviarEmail, agora = new Date(), dia = "anterior", para: paraManual = null, emailsReps = null, desde = null, soMontar = false, excluir = [] } = {}) {
     const { QueryTypes } = require("sequelize");
     const ref = dia === "hoje" ? agora : new Date(agora.getTime() - 86400000);
     const linhas = await sequelize.query(`SELECT action, entity_id, status, metadata, "createdAt" FROM "AuditLogs" WHERE action LIKE 'agente\\_pci\\_%' ESCAPE '\\' AND action <> 'agente_pci_desfez' AND ("createdAt" AT TIME ZONE 'America/Sao_Paulo')::date = (CAST(:ref AS timestamptz) AT TIME ZONE 'America/Sao_Paulo')::date AND (CAST(:desde AS timestamptz) IS NULL OR "createdAt" >= CAST(:desde AS timestamptz)) ORDER BY "createdAt"`, { replacements: { ref: ref.toISOString(), desde }, type: QueryTypes.SELECT });
@@ -187,9 +187,17 @@ async function enviarResumoDiario({ sequelize, enviarEmail, agora = new Date(), 
         const para = paraManual || (process.env.AGENTE_PCI_EMAIL_RESUMO ? process.env.AGENTE_PCI_EMAIL_RESUMO.split(",").map(s => s.trim()).filter(Boolean) : DESTINATARIOS_RESUMO);
         let anexos = [];
         try { anexos = [{ filename: `Agente_PCI_detalhe_${dataBr.replace(/\//g, "-")}.xlsx`, content: await gerarPlanilhaResumo(linhas, { semCnpj, dataBr: rotulo }) }]; } catch (e) { /* sem planilha o e-mail ainda sai */ }
-        const ok = await enviarEmail(para, mail.assunto, mail.html, anexos.length ? { anexos } : {});
-        resultado = { enviado: ok !== false, para, planilha: anexos.length > 0, ...mail.contagem };
+        // E-MAIL ÚNICO (15/12/2026): soMontar devolve o conteúdo sem enviar (o auditor o inclui no e-mail dele); excluir tira quem já recebe o resumo no e-mail do auditor.
+        if (soMontar) return { enviado: false, montado: { assunto: mail.assunto, html: mail.html, anexos, contagem: mail.contagem, dataBr: rotulo } };
+        const excl = new Set((excluir || []).map(a => String(a).trim().toLowerCase()));
+        const destinos = para.filter(a => !excl.has(String(a).trim().toLowerCase()));
+        if (!destinos.length) resultado = { enviado: false, motivo: "o resumo já vai no e-mail do auditor", ...mail.contagem };
+        else {
+            const ok = await enviarEmail(destinos, mail.assunto, mail.html, anexos.length ? { anexos } : {});
+            resultado = { enviado: ok !== false, para: destinos, planilha: anexos.length > 0, ...mail.contagem };
+        }
     }
+    if (soMontar) return { enviado: false, montado: null, motivo: resultado.motivo };
     if (dia !== "hoje") {
         try { resultado.representantes = await enviarAvisosRepresentantes({ linhas, enviarEmail, emails: emailsReps, dataBr }); }
         catch (e) { resultado.representantes = { erro: String(e.message || e).slice(0, 160) }; }
@@ -197,4 +205,16 @@ async function enviarResumoDiario({ sequelize, enviarEmail, agora = new Date(), 
     return resultado;
 }
 
-module.exports = { gerarPlanilhaResumo, listarLeadsSemCnpj, cnpjValido, montarEmailRepresentante, enviarAvisosRepresentantes, DESTINATARIOS_RESUMO, resumir, montarEmailResumo, enviarResumoDiario };
+
+// E-MAIL ÚNICO (15/12/2026). Endereços de EMAIL_AUDITOR (separados por vírgula, ponto e vírgula ou espaço), em minúsculas.
+function emailsDoAuditor(env = process.env) { return String(env.EMAIL_AUDITOR || "").split(/[;,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean); }
+// E-mail único ligado? (AGENTE_EMAIL_UNICO=ligado). Desligado (padrão): o resumo do Agente PCI e o e-mail do auditor seguem separados, como antes.
+function emailUnicoLigado(env = process.env) { return String(env.AGENTE_EMAIL_UNICO || "").trim().toLowerCase() === "ligado"; }
+// Coloca o resumo do Agente PCI (montado por enviarResumoDiario({ soMontar: true })) no fim do HTML do e-mail do auditor, como uma seção.
+function incluirNoEmailDoAuditor(htmlAuditor, montado) {
+    if (!montado || !montado.html) return htmlAuditor;
+    const miolo = String(montado.html).replace(/^[\s\S]*?<body[^>]*>/i, "").replace(/<\/body>[\s\S]*$/i, "").replace(/<\/?html[^>]*>/gi, "");
+    const secao = `<hr style="margin:28px 0;border:0;border-top:2px solid #ccc"><h2 style="font-family:Arial,sans-serif;font-size:18px">Agente PCI: resumo de ${esc(montado.dataBr || "ontem")}</h2>${miolo}`;
+    return /<\/body>/i.test(htmlAuditor) ? String(htmlAuditor).replace(/<\/body>/i, secao + "</body>") : String(htmlAuditor) + secao;
+}
+module.exports = { emailsDoAuditor, emailUnicoLigado, incluirNoEmailDoAuditor, gerarPlanilhaResumo, listarLeadsSemCnpj, cnpjValido, montarEmailRepresentante, enviarAvisosRepresentantes, DESTINATARIOS_RESUMO, resumir, montarEmailResumo, enviarResumoDiario };

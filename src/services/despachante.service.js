@@ -119,4 +119,4 @@ async function avisarEsgotado(r, detalhe) {
     await alertarAdminErro(`Robô "${r.chave}" não rodou, mesmo com ${MAX_TENTATIVAS} tentativas`, new Error(detalhe || "sem resposta"), { "rodada prevista (UTC)": r.slot.toISOString(), "o que fazer": "Ver os logs da Vercel e a tabela bmax_robo_execucoes; rodar o cron manualmente em Settings > Cron Jobs > Run." });
 }
 
-module.exports = { despachar, rodadasVencidas, pendentes, ultimoSlot, AGENDA, CARENCIA_MIN, MAX_TENTATIVAS };
+module.exports = { chamarRobo, despachar, rodadasVencidas, pendentes, ultimoSlot, AGENDA, CARENCIA_MIN, MAX_TENTATIVAS };

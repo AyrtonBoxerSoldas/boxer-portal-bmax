@@ -910,8 +910,8 @@ app.get("/api/cron/agente", async (req, res) => {
         (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
     if (!valido) return res.status(401).json({ error: "unauthorized" });
     try {
-        const escopo = req.query.escopo === "rapido" ? "rapido" : "completo";
-        res.json(await require("./services/agenteUnico.service").rodar({ escopo, rodada: "manual", dryRun: req.query.dry === "1" }));
+        const escopo = ["rapido", "prazo"].includes(req.query.escopo) ? req.query.escopo : "completo";
+        res.json(await require("./services/agenteUnico.service").rodar({ escopo, regra: req.query.regra || null, rodada: "manual", dryRun: req.query.dry === "1" }));
     } catch (err) {
         logger.error({ message: "Erro no agente único", error: err.message, stack: err.stack });
         res.status(500).json({ error: err.message });
@@ -940,7 +940,8 @@ app.get("/api/cron/agente-pci-resumo", async (req, res) => {
     if (!valido) return res.status(401).json({ error: "unauthorized" });
     try {
         const { sequelize } = require("./database");
-        res.json(await require("./services/agentePciResumo.service").enviarResumoDiario({ sequelize, enviarEmail: require("./services/email.service").sendEmail }));
+        const R = require("./services/agentePciResumo.service");
+        res.json(await R.enviarResumoDiario({ sequelize, enviarEmail: require("./services/email.service").sendEmail, excluir: R.emailUnicoLigado() ? R.emailsDoAuditor() : [] }));   // e-mail único: quem já recebe o resumo no e-mail do auditor não recebe de novo
     } catch (err) {
         logger.error({ message: "Erro no resumo diário do Agente PCI", error: err.message, stack: err.stack });
         res.status(500).json({ error: err.message });

@@ -31,7 +31,7 @@ function tetoDoDia(env = process.env, agora = new Date()) {
     return lim;
 }
 
-function modoAtual(env = process.env) { const m = String(env.AGENTE_PCI_MODO || "desligado").trim().toLowerCase(); return MODOS.includes(m) ? m : "desligado"; }
+function modoAtual(env = process.env) { const u = String(env.AGENTE_MODO || "").trim().toLowerCase(); if (MODOS.includes(u)) return u; const m = String(env.AGENTE_PCI_MODO || "desligado").trim().toLowerCase(); return MODOS.includes(m) ? m : "desligado"; }   // AGENTE_MODO (agente único, 15/12/2026) manda; sem ele vale a chave antiga
 
 async function opcoesDoPipefy(pipefyFetch) {
     const r = await pipefyFetch(`query { pipe(id: 307242360) { start_form_fields { id options } } }`);

@@ -26,7 +26,12 @@ const LIMITE_POR_RODADA = 40;
 const EMAIL_ANDRE = "andre.coelho@boxersoldas.com.br";
 const EMAIL_CRISTINA = "vendas.3@boxersoldas.com.br";
 
-const modoAtual = (env = process.env) => (String(env.AUDITOR_CORRECOES || "simulacao").trim().toLowerCase() === "ligado" ? "ligado" : "simulacao");
+const modoAtual = (env = process.env) => {
+    const u = String(env.AGENTE_MODO || "").trim().toLowerCase();   // AGENTE_MODO (agente único, 15/12/2026): gravar = ligado; desligado/simulacao = simulação. Sem ele (ou inválido) vale AUDITOR_CORRECOES.
+    if (u === "gravar") return "ligado";
+    if (u === "simulacao" || u === "desligado") return "simulacao";
+    return String(env.AUDITOR_CORRECOES || "simulacao").trim().toLowerCase() === "ligado" ? "ligado" : "simulacao";
+};
 const semAcento = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 
 // ─── Leitura do card cru do Pipefy ────────────────────────────────────────────────────────────────────────

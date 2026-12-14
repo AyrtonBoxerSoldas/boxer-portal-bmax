@@ -896,13 +896,27 @@ app.get("/api/cron/auditor", async (req, res) => {
     if (!valido) return res.status(401).json({ error: "unauthorized" });
     try {
         const rodada = ["manha", "tarde"].includes(req.query.rodada) ? req.query.rodada : "manual";
-        res.json(await require("./services/auditor.service").rodarAuditoria({ rodada, dryRun: req.query.dry === "1" }));
+        res.json(await require("./services/agenteUnico.service").rodar({ escopo: "completo", rodada, dryRun: req.query.dry === "1" }));
     } catch (err) {
         logger.error({ message: "Erro no auditor diário", error: err.message, stack: err.stack });
         res.status(500).json({ error: err.message });
     }
 });
 
+// AGENTE ÚNICO (15/12/2026): entrada manual única. ?escopo=rapido (cards novos em Lead, o que o Agente PCI faz) | completo (rodada do auditor). ?dry=1 simula o completo.
+app.get("/api/cron/agente", async (req, res) => {
+    const secret = req.headers["authorization"];
+    const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||
+        (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
+    if (!valido) return res.status(401).json({ error: "unauthorized" });
+    try {
+        const escopo = req.query.escopo === "rapido" ? "rapido" : "completo";
+        res.json(await require("./services/agenteUnico.service").rodar({ escopo, rodada: "manual", dryRun: req.query.dry === "1" }));
+    } catch (err) {
+        logger.error({ message: "Erro no agente único", error: err.message, stack: err.stack });
+        res.status(500).json({ error: err.message });
+    }
+});
 // Robô cheques-zen (27/11/2026): varre os pedidos novos do ZEN, acha os que citam código de cheque de cashback e guarda (cheque, pedido, itens). Só lê o ZEN; incremental.
 app.get("/api/cron/cheques-zen", async (req, res) => {
     const secret = req.headers["authorization"];
@@ -943,7 +957,7 @@ app.get("/api/cron/despachante", async (req, res) => {
     try {
         const r = await require("./services/despachante.service").despachar();
         // Agente PCI (etapa 2): roda a cada ciclo do despachante (10 min) conforme a chave AGENTE_PCI_MODO (padrão: desligado)
-        try { const runner = require("./services/motorPciRunner.service"); if (runner.modoAtual() !== "desligado") r.agentePci = await runner.rodar(); } catch (e) { r.agentePci = { erro: e.message }; logger.error({ message: "Agente PCI falhou", error: e.message }); }
+        try { const runner = require("./services/motorPciRunner.service"); if (runner.modoAtual() !== "desligado") r.agentePci = await require("./services/agenteUnico.service").rodar({ escopo: "rapido" }); } catch (e) { r.agentePci = { erro: e.message }; logger.error({ message: "Agente PCI falhou", error: e.message }); }
         if (r.acionados > 0) {
             const { sequelize } = require("./database");
             await sequelize.query(`INSERT INTO bmax_robo_execucoes (robo, status_http, ok, resumo) VALUES ('despachante', 200, :ok, CAST(:resumo AS jsonb))`,

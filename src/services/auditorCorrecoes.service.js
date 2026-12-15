@@ -459,7 +459,9 @@ async function verificarVendidos(cards, d, opts = {}) {
         // fora da janela do Portal (legado) ou fora do funil: só o CEP vazio é preenchido (10/12/2026: antes o legado ficava sem CEP, ex. MACOL); nada mais é tocado
         // 14/12/2026: 12A vendido / fora do funil também recebe o Representante quando está VAZIO (cobertura do município); "Sem representante" é resposta e não se mexe.
         const repVazio = foraDoPortal && janela && cnpj.length === 14 && !String(base.representante || "").trim();
-        if (!janela || foraDoPortal) { if (!janela && lac0.length) r.antigos++; if (cepVazio || repVazio) fila.push({ raw, cnpj, base, soCep: true, cepVazio, repVazio }); continue; }
+        // REGRA FIXA (André, 15/12/2026): TODA ação do auditor fica dentro da janela do Portal. Card fora dela (legado) permanece como está, mesmo com dado faltando: não recebe CEP nem nada.
+        if (!janela) { if (lac0.length) r.antigos++; continue; }
+        if (foraDoPortal) { if (cepVazio || repVazio) fila.push({ raw, cnpj, base, soCep: true, cepVazio, repVazio }); continue; }
         // ACESSÓRIO/CONSUMÍVEL pelo NOME da máquina de interesse (tabela de preços Boxer): a resposta certa é "Sem PCI" + "Não se aplica", nunca PCI de máquina.
         let cls = { tipo: null };
         try { cls = await Catalogo.classificarMaquina(campoDoCard(raw, "m_quina_de_interesse")); } catch (e) { cls = { tipo: null }; }
@@ -758,6 +760,11 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
     try { await require("./rd.leads.service").fetchAllDealsFromRD(); } catch (e) { /* segue com o que há no cache */ }
     const linhas = await sequelize.query(`SELECT card FROM bmax_pipefy_cache_cards WHERE pipe = :p`, { replacements: { p: PIPE_NOME }, type: QueryTypes.SELECT });
     const cards = linhas.map(r => (typeof r.card === "string" ? JSON.parse(r.card) : r.card));
+    // TRAVA GERAL (André, 15/12/2026): nenhuma gravação (campo, responsável, comentário, etiqueta) em card fora da janela do Portal, qualquer que seja o passo.
+    const idsForaDaJanela = new Set(cards.filter(raw => !dentroDaJanelaPortal(raw)).map(raw => String(raw.id)));
+    const barrar = id => { if (idsForaDaJanela.has(String(id))) throw new Error(`card ${id} fora da janela do Portal: o auditor não grava`); };
+    for (const nome of ["updateCardField", "updateCardAssignees", "createComment"]) { const orig = d[nome]; if (typeof orig === "function") d[nome] = (id, ...resto) => { barrar(id); return orig(id, ...resto); }; }
+    { const origFetch = d.pipefyFetch; d.pipefyFetch = (q, v, ...resto) => { if (/^\s*mutation/.test(String(q)) && v) barrar(v.id || v.card || v.cardId); return origFetch(q, v, ...resto); }; }
     const membros = indexarMembros(((await d.pipefyFetch(`query($id: ID!) { pipe(id: $id) { members { user { id name email } } } }`, { id: PIPE_ID })).pipe.members || []).map(m => m.user));
     await require("./influenciadores").carregarInfluenciadores({ pipefyFetch: d.pipefyFetch });   // lista automática (opções do Pipefy - cadastro - pessoas da Boxer)
     if (!d.classeDaNota) {
@@ -964,7 +971,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
 
     // 5a) Dois campos de CEP sempre preenchidos (cards abertos e vendidos): cada rodada trata até MAX_ESPELHO_CEP_POR_RODADA, em rodízio
     try {
-        const alvos = cards.map(raw => ({ raw, p: planejarEspelhoCep(raw) })).filter(x => x.p && (FASES_ABERTAS.has(x.raw.current_phase && x.raw.current_phase.name) || ehFaseVendida(x.raw.current_phase && x.raw.current_phase.name)));
+        const alvos = cards.map(raw => ({ raw, p: planejarEspelhoCep(raw) })).filter(x => x.p && dentroDaJanelaPortal(x.raw) && (FASES_ABERTAS.has(x.raw.current_phase && x.raw.current_phase.name) || ehFaseVendida(x.raw.current_phase && x.raw.current_phase.name)));
         res.espelhoCep = { pendentes: alvos.length, feitos: 0 };
         for (const { raw, p } of girar(alvos, rodizioInicio(alvos.length, MAX_ESPELHO_CEP_POR_RODADA)).slice(0, MAX_ESPELHO_CEP_POR_RODADA)) {
             const c = { id: String(raw.id), titulo: raw.title || "" };

@@ -223,7 +223,20 @@ describe("CEP escrito nas notas/comentários e cards vendidos (03/12/2026)", () 
         expect(C.dentroDaJanelaPortal(f({ data_de_cria_o_rd: "10/01/2026", data_de_fechamento: "31/08/2026" }))).toBe(false);
         expect(C.dentroDaJanelaPortal(f({ data_de_cria_o_rd: "30/04/2026" }))).toBe(false);
     });
-    test("venda dentro da janela mas anterior a 03/12: campo VAZIO é preenchido (janela do projeto); nada com valor é trocado", async () => {
+    test("venda LEGADA fora da janela (criada antes de 01/05/2026, fechada antes de 01/09/2026) com CEP vazio: nada é gravado, nem o CEP (regra fixa de 15/12)", async () => {
+        const d = deps({ pipefyFetch: async () => ({ card: { fields: [], phases_history: [] } }) });
+        const antigo = vend("Legado", { cep: "", cnpj: "11222333000181", data_de_cria_o_rd: "10/01/2025", data_de_fechamento: "10/03/2026" });
+        const r = await C.verificarVendidos([antigo], d, { aplicar: true });
+        expect(d.updateCardField).not.toHaveBeenCalled();
+        expect(d.createComment).not.toHaveBeenCalled();
+        expect(r.corrigidos).toBe(0);
+    });
+    test("espelho dos dois CEPs só considera card dentro da janela", () => {
+        const f = (campos, created_at) => ({ id: "1", created_at, current_phase: { name: "Negociação" }, fields: Object.entries(campos).map(([id, value]) => ({ field: { id }, value })) });
+        expect(C.planejarEspelhoCep(f({ cep: "13015000" }, "2025-07-01T00:00:00Z"))).toEqual(expect.objectContaining({ campo: "cep_da_empresa" }));   // o plano existe, mas o filtro da janela barra
+        expect(C.dentroDaJanelaPortal(f({ cep: "13015000" }, "2025-07-01T00:00:00Z"))).toBe(false);
+        expect(C.dentroDaJanelaPortal(f({ cep: "13015000" }, "2026-06-01T00:00:00Z"))).toBe(true);
+    });    test("venda dentro da janela mas anterior a 03/12: campo VAZIO é preenchido (janela do projeto); nada com valor é trocado", async () => {
         const d = deps();
         const hist = vend("Historico", { cnpj: "", perfil_pci: "PCI 5", valor_total: "1,00", data_de_cria_o_rd: "10/06/2026", data_de_fechamento: "22/06/2026", notas: "cnpj 11.222.333/0001-81", revenda_loja: "Sem revenda", representante: "Sem representante", classe_de_pre_o: "Classe 6", respons_vel: "Ana" });
         const r = await C.verificarVendidos([hist], d, { aplicar: true });

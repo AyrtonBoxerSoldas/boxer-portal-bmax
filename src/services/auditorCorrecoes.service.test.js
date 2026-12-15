@@ -236,6 +236,31 @@ describe("CEP escrito nas notas/comentários e cards vendidos (03/12/2026)", () 
         expect(C.planejarEspelhoCep(f({ cep: "13015000" }, "2025-07-01T00:00:00Z"))).toEqual(expect.objectContaining({ campo: "cep_da_empresa" }));   // o plano existe, mas o filtro da janela barra
         expect(C.dentroDaJanelaPortal(f({ cep: "13015000" }, "2025-07-01T00:00:00Z"))).toBe(false);
         expect(C.dentroDaJanelaPortal(f({ cep: "13015000" }, "2026-06-01T00:00:00Z"))).toBe(true);
+    });    const cardF = (nome, etiquetas, campos = {}, fase = "Negociação") => ({ id: nome, title: nome, created_at: "2026-11-30T10:00:00Z", current_phase: { name: fase }, labels: etiquetas.map((n, i) => ({ id: String(i + 1), name: n })), fields: Object.entries(campos).map(([id, value]) => ({ field: { id }, value })) });
+    test("tipo de funil: Indústria é uma etiqueta só; as de apoio não mudam o tipo; duas de funil = Indústria", () => {
+        expect(C.tipoFunil(cardF("a", ["RD: Indústria", "Qualificado", "Meta Ads"]))).toBe("industria");
+        expect(C.tipoFunil(cardF("b", ["RD: Revenda"]))).toBe("revenda");
+        expect(C.tipoFunil(cardF("c", ["RD: BMAX", "Qualificado"]))).toBe("bmax");
+        expect(C.tipoFunil(cardF("d", ["RD: Revenda", "RD: Indústria"]))).toBe("industria");
+        expect(C.tipoFunil(cardF("e", []))).toBe("industria");
+        expect(C.ehNaoIndustria(cardF("f", ["RD: Revenda"]))).toBe(true);
+    });
+    test("funil duplo: tira só a etiqueta de funil extra e mantém as de apoio", async () => {
+        const d = deps({ pipefyFetch: jest.fn(async () => ({})) });
+        const dup = cardF("Dup", ["RD: Indústria", "RD: Revenda", "Qualificado"]);
+        const r = await C.limparFunilDuplo([dup, cardF("Ok", ["RD: Indústria", "Qualificado"])], d, { aplicar: true });
+        expect(r).toMatchObject({ candidatos: 1, corrigidos: 1 });
+        expect(d.pipefyFetch.mock.calls[0][1]).toEqual({ id: "Dup", l: ["1", "3"] });
+    });
+    test("RD: BMAX: representante da negociação do Portal; vazio ou 'Sem representante' preenche, representante real nunca troca", async () => {
+        const papeis = new Map([["11222333000181", { rep: "Victor VLM" }]]);
+        const d = deps({ papeis, pipefyFetch: async q => (/query\(\$id: ID!\) \{ card/.test(q) && /fields/.test(q) && !/opcoes|start_form_fields/.test(q) ? { card: { fields: [] } } : { pipe: { start_form_fields: [{ id: "representante", options: ["Victor VLM", "Chico"] }, { id: "revenda_loja", options: [] }] } }) });
+        const vazio = cardF("Bmax1", ["RD: BMAX"], { cnpj: "11222333000181", representante: "" });
+        const real = cardF("Bmax2", ["RD: BMAX"], { cnpj: "11222333000181", representante: "Chico" });
+        const feitos = [];
+        await C.verificarRepresentanteBmax([vazio, real, cardF("Ind", ["RD: Indústria"], { cnpj: "11222333000181", representante: "" })], d, { aplicar: true, feito: (c, t) => feitos.push(c.id), registrar: async () => {} });
+        expect(d.updateCardField).toHaveBeenCalledTimes(1);
+        expect(d.updateCardField).toHaveBeenCalledWith("Bmax1", "representante", "Victor VLM");
     });    test("venda dentro da janela mas anterior a 03/12: campo VAZIO é preenchido (janela do projeto); nada com valor é trocado", async () => {
         const d = deps();
         const hist = vend("Historico", { cnpj: "", perfil_pci: "PCI 5", valor_total: "1,00", data_de_cria_o_rd: "10/06/2026", data_de_fechamento: "22/06/2026", notas: "cnpj 11.222.333/0001-81", revenda_loja: "Sem revenda", representante: "Sem representante", classe_de_pre_o: "Classe 6", respons_vel: "Ana" });

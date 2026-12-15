@@ -36,6 +36,8 @@ function montarPlano(analise, opcoes = {}, { goLive = "2026-11-30", preservarPci
     const c = analise.card, r = analise.resultado || {};
     const base = { cardId: c.id, titulo: c.titulo, link: linkDoCard(c.id), campos: [], etiqueta: null, comentario: null, aviso: null, responsavelSugerido: null, desfazer: [] };
     if (!FASES_AGENTE.includes(c.fase)) return { ...base, acao: "ignorar", motivo: `fase "${c.fase}" (o agente só atua nas fases Lead e Em contato)` };
+    // LEAD DE REVENDA/BMAX (André, 15/12/2026): card só com RD: Revenda ou RD: BMAX tem outro objetivo; o Agente PCI não classifica nem avisa (card com RD: Indústria junto é Indústria)
+    { const et = c.etiquetas || []; if (!et.includes("RD: Indústria") && (et.includes("RD: Revenda") || et.includes("RD: BMAX"))) return { ...base, acao: "ignorar", motivo: "card de revenda (RD: Revenda/RD: BMAX): o Agente PCI só classifica lead de Indústria" }; }
     // 12A/12B só nascem do fluxo da revenda (Portal); o agente nunca grava nem sobrescreve esses valores
     if (/12\s*[ab]/i.test(String(c.pci || ""))) return { ...base, acao: "ignorar", motivo: `PCI ${c.pci} já definido pelo fluxo da revenda: não é alterado` };
     // LEAD BLINDADO (o CNPJ já está no funil BMAX da revenda). Decisão do André (01/12/2026): marca CLARAMENTE que a revenda atende: PCI = Sem PCI, Revenda/Loja e Representante da dona,

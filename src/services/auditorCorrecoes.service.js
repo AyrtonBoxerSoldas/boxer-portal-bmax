@@ -268,7 +268,73 @@ function dentroDaJanelaPortal(raw) {
     return !!fechamento && fechamento >= JANELA_VENDAS_ANTIGAS;
 }
 const MAX_VENDIDOS_POR_RODADA = 15;
-const MAX_CEP_POR_RODADA = 25;   // vendas antigas que só precisam do CEP (consulta barata ao CNPJ)
+// TIPO DE FUNIL (André, 15/12/2026): "Indústria" = etiqueta RD: Indústria (as demais, como Qualificado e Meta Ads, são apoio). Card só RD: Revenda ou RD: BMAX tem outro objetivo:
+// o auditor só completa CEP, cidade, estado, CNPJ, interesse, etiqueta, responsável e representante; nunca PCI, segmento, revenda/loja, classe, valor, ZEN nem aviso do Agente PCI.
+// Com duas etiquetas de funil o card é Indústria (e a etiqueta de funil extra é apagada). Sem etiqueta de funil ou só RD: SDR: regra de hoje (tratado como Indústria).
+const FUNIS_RD = ["RD: Indústria", "RD: Revenda", "RD: BMAX", "RD: SDR"];
+function tipoFunil(raw) {
+    const e = require("./etiquetasEfetivas").etiquetasEfetivasDoCard(raw);
+    if (e.includes("RD: Indústria")) return "industria";
+    if (e.includes("RD: BMAX")) return "bmax";
+    if (e.includes("RD: Revenda")) return "revenda";
+    return "industria";
+}
+const ehNaoIndustria = raw => tipoFunil(raw) !== "industria";
+const MAX_REP_BMAX_POR_RODADA = 20;
+// RD: BMAX (André, 15/12/2026): o representante vem do campo "representante" da negociação do Portal; sem ele, o que o Motor PCI indica para a revenda. Só preenche vazio ou "Sem representante"; nunca troca um representante real.
+async function verificarRepresentanteBmax(cards, d, { aplicar = false, registrar = async () => {}, feito = () => {}, duvida = () => {} } = {}) {
+    const r = { candidatos: 0, corrigidos: 0 };
+    const fila = cards.filter(raw => {
+        const fase = raw.current_phase && raw.current_phase.name;
+        if (!(FASES_ABERTAS.has(fase) || ehFaseVendida(fase)) || !dentroDaJanelaPortal(raw) || tipoFunil(raw) !== "bmax") return false;
+        const rep = campoDoCard(raw, "representante");
+        return !rep.trim() || /^sem\s*representante$/.test(semAcento(rep));
+    });
+    r.candidatos = fila.length;
+    for (const raw of fila.slice(0, MAX_REP_BMAX_POR_RODADA)) {
+        const c = { id: String(raw.id), titulo: raw.title || "" };
+        const cnpj = String(campoDoCard(raw, "cnpj")).replace(/\D/g, "");
+        const neg = d.papeis && d.papeis.get(cnpj);
+        let nome = neg && String(neg.rep || "").trim() ? String(neg.rep).trim() : null, origem = "negociação do Portal";
+        if (!nome) { const an = await analisarSeguro(raw, d); nome = (an && an.resultado && an.resultado.representante) || null; origem = "representante da revenda segundo o Motor PCI"; }
+        if (!nome) { duvida(c, "representante_bmax", "card RD: BMAX sem representante: a negociação do Portal não tem e o Motor PCI não indicou nenhum"); continue; }
+        const opc = require("./motorPciAgente.service").opcaoDoPipefy((await opcoesRevendaRep(d)).representante, nome);
+        if (!opc) { duvida(c, "representante_bmax", `o representante "${nome}" (${origem}) não está nas opções do Pipefy`); continue; }
+        if (aplicar) {
+            const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id: c.id })).card;
+            const atual = vivo ? campoDoCard(vivo, "representante") : "";
+            if (atual.trim() && !/^sem\s*representante$/.test(semAcento(atual))) continue;   // alguém já preencheu
+            await d.updateCardField(c.id, "representante", opc);
+            await registrar(c, "campo", "representante", atual, opc, `card RD: BMAX: ${origem}`);
+            await d.createComment(c.id, `🤖 Auditor: Representante preenchido: ${opc} (${origem}).`);
+            r.corrigidos++;
+        }
+        feito(c, `${aplicar ? "preencheu" : "preencheria"} o Representante do card RD: BMAX: ${opc} (${origem})`);
+    }
+    return r;
+}
+// Card com RD: Indústria e outra etiqueta de funil: é Indústria; apaga só a etiqueta de funil extra (as de apoio ficam).
+async function limparFunilDuplo(cards, d, { aplicar = false, registrar = async () => {}, feito = () => {} } = {}) {
+    const r = { candidatos: 0, corrigidos: 0 };
+    for (const raw of cards) {
+        const fase = raw.current_phase && raw.current_phase.name;
+        if (!(FASES_ABERTAS.has(fase) || ehFaseVendida(fase)) || !dentroDaJanelaPortal(raw)) continue;
+        const nomes = (raw.labels || []).map(l => l.name);
+        const extras = nomes.filter(n => FUNIS_RD.includes(n) && n !== "RD: Indústria");
+        if (!nomes.includes("RD: Indústria") || !extras.length) continue;
+        r.candidatos++;
+        const c = { id: String(raw.id), titulo: raw.title || "" };
+        if (aplicar) {
+            const mant = (raw.labels || []).filter(l => !extras.includes(l.name)).map(l => String(l.id));
+            await d.pipefyFetch(`mutation($id: ID!, $l: [ID]) { updateCard(input: { id: $id, label_ids: $l }) { card { id } } }`, { id: c.id, l: mant });
+            await registrar(c, "etiqueta_rm", "etiqueta", extras.join(", "), null, "card com duas etiquetas de funil: é Indústria");
+            await d.createComment(c.id, `🤖 Auditor: o card tinha RD: Indústria e ${extras.join(", ")}; é tratado como Indústria, então tirei a etiqueta de funil extra. As demais ficaram.`);
+            r.corrigidos++;
+        }
+        feito(c, `${aplicar ? "tirou" : "tiraria"} a etiqueta de funil extra (${extras.join(", ")}): o card é Indústria`);
+    }
+    return r;
+}const MAX_CEP_POR_RODADA = 25;   // vendas antigas que só precisam do CEP (consulta barata ao CNPJ)
 
 // Quando o card foi vendido: "Data de fechamento" (dd/mm/aaaa) ou, sem ela, a primeira vez que entrou na fase vendida (lido ao vivo do Pipefy).
 async function dataDoVendido(raw, d) {
@@ -458,7 +524,7 @@ async function verificarVendidos(cards, d, opts = {}) {
         const cepVazio = !campoDoCard(raw, "cep").trim() && cnpj.length === 14;
         // fora da janela do Portal (legado) ou fora do funil: só o CEP vazio é preenchido (10/12/2026: antes o legado ficava sem CEP, ex. MACOL); nada mais é tocado
         // 14/12/2026: 12A vendido / fora do funil também recebe o Representante quando está VAZIO (cobertura do município); "Sem representante" é resposta e não se mexe.
-        const repVazio = foraDoPortal && janela && cnpj.length === 14 && !String(base.representante || "").trim();
+        const repVazio = vendido12a && janela && cnpj.length === 14 && !String(base.representante || "").trim();
         // REGRA FIXA (André, 15/12/2026): TODA ação do auditor fica dentro da janela do Portal. Card fora dela (legado) permanece como está, mesmo com dado faltando: não recebe CEP nem nada.
         if (!janela) { if (lac0.length) r.antigos++; continue; }
         if (foraDoPortal) { if (cepVazio || repVazio) fila.push({ raw, cnpj, base, soCep: true, cepVazio, repVazio }); continue; }
@@ -763,6 +829,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
     // TRAVA GERAL (André, 15/12/2026): nenhuma gravação (campo, responsável, comentário, etiqueta) em card fora da janela do Portal, qualquer que seja o passo.
     // Card em "Perdidos" também é intocável (André, 15/12/2026): quem está lá já é o fim, qualquer que seja a data de criação.
     const idsForaDaJanela = new Set(cards.filter(raw => !dentroDaJanelaPortal(raw) || /^perdidos/i.test(String(raw.current_phase && raw.current_phase.name || ""))).map(raw => String(raw.id)));
+    const cardsInd = cards.filter(raw => !ehNaoIndustria(raw));   // passos de PCI/segmento/revenda/classe só olham card Indústria
     const barrar = id => { if (idsForaDaJanela.has(String(id))) throw new Error(`card ${id} fora da janela do Portal: o auditor não grava`); };
     for (const nome of ["updateCardField", "updateCardAssignees", "createComment"]) { const orig = d[nome]; if (typeof orig === "function") d[nome] = (id, ...resto) => { barrar(id); return orig(id, ...resto); }; }
     { const origFetch = d.pipefyFetch; d.pipefyFetch = (q, v, ...resto) => { if (/^\s*mutation/.test(String(q)) && v) barrar(v.id || v.card || v.cardId); return origFetch(q, v, ...resto); }; }
@@ -777,8 +844,8 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
     d.contextoMotor = async () => (_ctxMotor = _ctxMotor || await d.motor.carregarContexto());
     d.papeis = new Map();
     try {
-        const rows = await sequelize.query(`SELECT DISTINCT ON (regexp_replace(n.cnpj, '\\D', '', 'g')) regexp_replace(n.cnpj, '\\D', '', 'g') AS cnpj, u.role, n.revenda, n."createdAt" AS em FROM "Negociacoes" n JOIN "Users" u ON u.id = n.user_id ORDER BY regexp_replace(n.cnpj, '\\D', '', 'g'), n."createdAt" DESC`, { type: QueryTypes.SELECT });
-        d.papeis = new Map(rows.map(r => [r.cnpj, { papel: r.role, revenda: r.revenda, em: r.em }]));
+        const rows = await sequelize.query(`SELECT DISTINCT ON (regexp_replace(n.cnpj, '\\D', '', 'g')) regexp_replace(n.cnpj, '\\D', '', 'g') AS cnpj, u.role, n.revenda, n.representante AS rep, n."createdAt" AS em FROM "Negociacoes" n JOIN "Users" u ON u.id = n.user_id ORDER BY regexp_replace(n.cnpj, '\\D', '', 'g'), n."createdAt" DESC`, { type: QueryTypes.SELECT });
+        d.papeis = new Map(rows.map(r => [r.cnpj, { papel: r.role, revenda: r.revenda, rep: r.rep, em: r.em }]));
     } catch (e) { /* sem o papel da negociação a origem cai em "boxer", e o motor ainda protege pela blindagem */ }
 
     let inseridas = new Set();
@@ -795,6 +862,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
     let n = 0;
     for (let raw of cards) {
         let c = estadoDoCard(raw, membros);
+        const naoInd = ehNaoIndustria(raw);
         if (!FASES_ABERTAS.has(c.fase) && !(inseridas.has(c.id) && deveRemoverEtiquetaInserida(c, true))) continue;
         res.examinados++;
         if (n >= LIMITE_POR_RODADA) {
@@ -898,6 +966,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
                     precisaCampos = (ehDeRevenda && (!c.segmento || !c.estado)) || !c.cep;
                 }
             }
+            if (naoInd) { if (!revendaNova) precisaResp = false; precisaCampos = !c.cep || !c.estado || !c.cidade; }   // RD: Revenda/BMAX: só roteamento de revenda e dados básicos (sem PCI/segmento)
             if (!precisaResp && !precisaCampos) { if (comentarios.length && aplicar) await d.createComment(c.id, "🤖 Auditor: " + comentarios.join(" ")); continue; }
             if (precisaResp) {
                 const v = revendaNova
@@ -948,8 +1017,8 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
                         else if (ps.ceps.length > 1) duvida(c, "cep", `há ${ps.ceps.length} CEPs diferentes nas notas/comentários (${ps.ceps.join(", ")}); defina qual é o do cliente`);
                     }
                     if (mc) { try { d._cacheMotor = d._cacheMotor || { cache: { cep: new Map(), cnpj: new Map() } }; const ri = await d.motor.consultarCep(mc[1] + mc[2], d._cacheMotor); if (ri && ri.existe) cepInfo = { cidade: ri.cidade || ri.localidade || null }; } catch (e) { cepInfo = null; } }
-                    const campos = planejarCampos({ c, analise, opcoes: d._opcoes, cepInfo, soCep: !ehDeRevenda, cepTexto });
-                    for (const x of campos) {
+                    const campos = planejarCampos({ c, analise, opcoes: d._opcoes, cepInfo, soCep: !(ehDeRevenda || naoInd), cepTexto });
+                    for (const x of campos.filter(x => !naoInd || !["segmento_de_produto", "perfil_pci", "revenda_loja"].includes(x.campo))) {
                         n++;
                         if (aplicar) { await d.updateCardField(c.id, x.campo, x.para); await registrar(c, "campo", x.campo, x.de, x.para, "completado pelo Motor a partir da máquina/CNPJ"); comentarios.push(`${x.rotulo} preenchido: ${x.para} (${x.origem || "identificado pelo Motor a partir da máquina de interesse/CNPJ"}).`); }
                         feito(c, `${aplicar ? "preencheu" : "preencheria"} ${x.rotulo}: ${x.para}`);
@@ -963,9 +1032,9 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
         }
     }
     // 5) Cards VENDIDOS a partir de 03/12/2026: corrige o que tem certeza e alerta o resto. O legado não é tocado.
-    try { res.acessoriosAbertos = await verificarAcessoriosAbertos(cards, d, { aplicar, registrar, feito }); }
+    try { res.acessoriosAbertos = await verificarAcessoriosAbertos(cardsInd, d, { aplicar, registrar, feito }); }
     catch (e) { res.erros.push({ card: "-", erro: "consumível em PCI de máquina (abertos): " + String(e.message || e).slice(0, 160) }); }
-    try { res.revendaRep = await verificarRevendaRepAbertos(cards, d, { aplicar, registrar, feito, duvida }); }
+    try { res.revendaRep = await verificarRevendaRepAbertos(cardsInd, d, { aplicar, registrar, feito, duvida }); }
     catch (e) { res.erros.push({ card: "-", erro: "coerência revenda/representante dos abertos: " + String(e.message || e).slice(0, 160) }); }
     try { res.vendidos = await verificarVendidos(cards, d, { aplicar, registrar, feito }); for (const x of res.vendidos.alertas) res.duvidas.push(x); }
     catch (e) { res.erros.push({ card: "-", erro: "conferência dos vendidos: " + String(e.message || e).slice(0, 160) }); }
@@ -989,7 +1058,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
     } catch (e) { res.erros.push({ card: "-", erro: "espelho dos dois CEPs: " + String(e.message || e).slice(0, 160) }); }
     // 5a2) Segmento "Não se aplica" com PCI vazio em card aberto: "Sem PCI"
     try {
-        const alvosP = cards.map(raw => ({ raw, p: planejarSemPciPorSegmento(raw) })).filter(x => x.p).slice(0, MAX_SEM_PCI_POR_RODADA);
+        const alvosP = cardsInd.map(raw => ({ raw, p: planejarSemPciPorSegmento(raw) })).filter(x => x.p).slice(0, MAX_SEM_PCI_POR_RODADA);
         for (const { raw, p } of alvosP) {
             const c = { id: String(raw.id), titulo: raw.title || "" };
             if (aplicar) {
@@ -1002,6 +1071,11 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             feito(c, `${aplicar ? "preencheu" : "preencheria"} PCI "Sem PCI" (segmento "Não se aplica" com PCI vazio)`);
         }
     } catch (e) { res.erros.push({ card: "-", erro: 'Sem PCI pelo segmento "Não se aplica": ' + String(e.message || e).slice(0, 160) }); }
+    // 5c) RD: BMAX: representante da negociação do Portal ou do Motor; funil duplo vira Indústria (André, 15/12/2026)
+    try { res.repBmax = await verificarRepresentanteBmax(cards, d, { aplicar, registrar, feito, duvida }); }
+    catch (e) { res.erros.push({ card: "-", erro: "representante dos cards RD: BMAX: " + String(e.message || e).slice(0, 160) }); }
+    try { res.funilDuplo = await limparFunilDuplo(cards, d, { aplicar, registrar, feito }); }
+    catch (e) { res.erros.push({ card: "-", erro: "funil duplo: " + String(e.message || e).slice(0, 160) }); }
     // 5b) Mesmo CNPJ com 2+ cards ABERTOS de venda (Indústria/BMAX): alerta, nunca mexe (caso Companhia Brasileira, 14/12/2026). Lead de revenda fica de fora.
     try { for (const g of planejarDuplicidadeCnpj(cards)) res.duvidas.push(g); }
     catch (e) { res.erros.push({ card: "-", erro: "conferência de CNPJ duplicado: " + String(e.message || e).slice(0, 160) }); }
@@ -1010,7 +1084,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
         const nomeNorm = t => semAcento(String(t || "")).replace(/[^a-z0-9]/g, "");
         const doCard = new Set(cards.map(r => String(campoDoCard(r, "cnpj")).replace(/\D/g, "")).filter(Boolean));
         const nomesCard = new Set(cards.map(r => nomeNorm(r.title)).filter(Boolean));   // card migrado sem CNPJ preenchido: casa pelo nome
-        const negs = await sequelize.query(`SELECT regexp_replace(n.cnpj, '\D', '', 'g') AS cnpj, n.nome, n.revenda, n."createdAt" AS em FROM "Negociacoes" n WHERE n."createdAt" >= now() - interval '60 days' AND COALESCE(n.status, 'Ativa') = 'Ativa' ORDER BY n."createdAt" DESC`, { type: QueryTypes.SELECT });
+        const negs = await sequelize.query(`SELECT regexp_replace(n.cnpj, '\D', '', 'g') AS cnpj, n.nome, n.revenda, n.representante AS rep, n."createdAt" AS em FROM "Negociacoes" n WHERE n."createdAt" >= now() - interval '60 days' AND COALESCE(n.status, 'Ativa') = 'Ativa' ORDER BY n."createdAt" DESC`, { type: QueryTypes.SELECT });
         const vistos = new Set();
         for (const g of negs) {
             if (!g.cnpj || vistos.has(g.cnpj) || doCard.has(g.cnpj) || nomesCard.has(nomeNorm(g.nome))) continue;
@@ -1028,5 +1102,5 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
 module.exports = {
     segmentoPelaAnalise, planejarSemPciPorSegmento, planejarEspelhoCep, planejarDuplicidadeCnpj, planejarRevendaRep, verificarAcessoriosAbertos, rodizioInicio, girar, porqueNaoPreencheu, maquinaDosTextos,
     rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
-    ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
+    ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, tipoFunil, ehNaoIndustria, verificarRepresentanteBmax, limparFunilDuplo, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
 };

@@ -761,7 +761,8 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
     const linhas = await sequelize.query(`SELECT card FROM bmax_pipefy_cache_cards WHERE pipe = :p`, { replacements: { p: PIPE_NOME }, type: QueryTypes.SELECT });
     const cards = linhas.map(r => (typeof r.card === "string" ? JSON.parse(r.card) : r.card));
     // TRAVA GERAL (André, 15/12/2026): nenhuma gravação (campo, responsável, comentário, etiqueta) em card fora da janela do Portal, qualquer que seja o passo.
-    const idsForaDaJanela = new Set(cards.filter(raw => !dentroDaJanelaPortal(raw)).map(raw => String(raw.id)));
+    // Card em "Perdidos" também é intocável (André, 15/12/2026): quem está lá já é o fim, qualquer que seja a data de criação.
+    const idsForaDaJanela = new Set(cards.filter(raw => !dentroDaJanelaPortal(raw) || /^perdidos/i.test(String(raw.current_phase && raw.current_phase.name || ""))).map(raw => String(raw.id)));
     const barrar = id => { if (idsForaDaJanela.has(String(id))) throw new Error(`card ${id} fora da janela do Portal: o auditor não grava`); };
     for (const nome of ["updateCardField", "updateCardAssignees", "createComment"]) { const orig = d[nome]; if (typeof orig === "function") d[nome] = (id, ...resto) => { barrar(id); return orig(id, ...resto); }; }
     { const origFetch = d.pipefyFetch; d.pipefyFetch = (q, v, ...resto) => { if (/^\s*mutation/.test(String(q)) && v) barrar(v.id || v.card || v.cardId); return origFetch(q, v, ...resto); }; }

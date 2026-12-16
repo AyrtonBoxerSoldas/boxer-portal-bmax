@@ -74,9 +74,9 @@ const PIPEFY_TABELA_EMPRESAS = mapa?.empresas?.id || null;
 const PIPEFY_CAMPO_CONTATO_NOME = mapa?.contatos?.campos?.["Nome"] || null;
 const PIPEFY_CAMPO_CONTATO_EMAIL = mapa?.contatos?.campos?.["E-mail"] || null;
 // Usado por getContatoPrincipalPipefy (pipefyLeads.service.js, equivalente a
-// getContatoPrincipal do lado RD) — só existe na database Contatos
-// Comercial; "Contatos (RD)" (usada pelo CRM BOXER SOLDAS) não tem esse
-// campo no mapa, então pra esse pipe o telefone sempre vem null (só o nome).
+// getContatoPrincipal do lado RD) — campo de telefone da database Contatos
+// Comercial (pipes que não divergem pra "Contatos (RD)" — ver
+// tabelaContatoDoPipe/PIPEFY_CAMPO_CONTATO_RD_TELEFONE abaixo).
 const PIPEFY_CAMPO_CONTATO_TELEFONE = mapa?.contatos?.campos?.["Telefone"] || null;
 
 // Campos do database de Empresas (mesmo padrão do Contatos acima) — nome e
@@ -98,6 +98,9 @@ const PIPEFY_CAMPO_EMPRESA_CNPJ = mapa?.empresas?.campos?.["CNPJ"] || null;
 const PIPEFY_TABELA_CONTATOS_RD = mapa?.contatosRD?.id || null;
 const PIPEFY_CAMPO_CONTATO_RD_NOME = mapa?.contatosRD?.campos?.["Nome"] || null;
 const PIPEFY_CAMPO_CONTATO_RD_EMAIL = mapa?.contatosRD?.campos?.["E-mail"] || null;
+// Achado real (16/12/2026): a tabela "Contatos (RD)" tem sim campo de
+// telefone ("Telefones", id "telefones") — só não estava no mapa antes.
+const PIPEFY_CAMPO_CONTATO_RD_TELEFONE = mapa?.contatosRD?.campos?.["Telefone"] || null;
 const PIPEFY_TABELA_EMPRESAS_RD = mapa?.empresasRD?.id || null;
 const PIPEFY_CAMPO_EMPRESA_RD_NOME = mapa?.empresasRD?.campos?.["Nome"] || null;
 const PIPEFY_CAMPO_EMPRESA_RD_CNPJ = mapa?.empresasRD?.campos?.["CNPJ"] || null;
@@ -113,7 +116,7 @@ function tabelaEmpresaDoPipe(nomePipe) {
 
 function tabelaContatoDoPipe(nomePipe) {
     return nomePipe === "CRM BOXER SOLDAS"
-        ? { id: PIPEFY_TABELA_CONTATOS_RD, campoNome: PIPEFY_CAMPO_CONTATO_RD_NOME, campoEmail: PIPEFY_CAMPO_CONTATO_RD_EMAIL, campoTelefone: null }
+        ? { id: PIPEFY_TABELA_CONTATOS_RD, campoNome: PIPEFY_CAMPO_CONTATO_RD_NOME, campoEmail: PIPEFY_CAMPO_CONTATO_RD_EMAIL, campoTelefone: PIPEFY_CAMPO_CONTATO_RD_TELEFONE }
         : { id: PIPEFY_TABELA_CONTATOS, campoNome: PIPEFY_CAMPO_CONTATO_NOME, campoEmail: PIPEFY_CAMPO_CONTATO_EMAIL, campoTelefone: PIPEFY_CAMPO_CONTATO_TELEFONE };
 }
 

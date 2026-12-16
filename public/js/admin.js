@@ -1776,13 +1776,23 @@ function renderVendedoresBmax() {
             <td>${v.fallback ? "Sim" : "—"}</td>
             <td>${badge}</td>
             <td style="white-space:nowrap">
-                <button class="btn btn-sm" onclick='openVendedorModal(${JSON.stringify(v)})'>Editar</button>
+                <button class="btn btn-sm" onclick="abrirVendedorModalPorId(${v.id})">Editar</button>
                 <button class="btn btn-sm ${v.ativo ? "btn-danger" : "primary"}" onclick="toggleVendedorBmax(${v.id},${!v.ativo})">${v.ativo ? "Desativar" : "Ativar"}</button>
             </td>
         </tr>`;
     }
     html += "</tbody></table>";
     wrap.innerHTML = html;
+}
+
+// Varredura de segurança (2026-12-11, item A1): antes o botão "Editar" serializava
+// o vendedor inteiro com JSON.stringify dentro de um onclick='' — um apóstrofo em
+// nome/cor quebrava o atributo e dava pra injetar script. Busca por id, mesmo
+// padrão já usado em editarRevBmax/openRepBmaxModal.
+function abrirVendedorModalPorId(id) {
+    const v = ADMIN_VENDEDORES.find(x => String(x.id) === String(id));
+    if (!v) return toast("Vendedor não encontrado — recarregue a lista", "error");
+    openVendedorModal(v);
 }
 
 function openVendedorModal(v) {

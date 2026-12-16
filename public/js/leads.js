@@ -8,7 +8,7 @@ let activeAlertFilter = null;
 function showLoadError(msg) {
   const grid = $("grid");
   grid.innerHTML = `<div style="grid-column:1/-1;padding:20px;border-radius:12px;background:rgba(227,6,19,.08);border:1px solid rgba(227,6,19,.3);color:#e30613;font-weight:700;font-size:13px;text-align:center;">
-    ${msg}<br><button onclick="retryLoad()" style="margin-top:10px;padding:8px 20px;border-radius:10px;border:none;background:#e30613;color:#fff;font-weight:800;cursor:pointer;font-size:13px;">Tentar Novamente</button>
+    ${esc(msg)}<br><button onclick="retryLoad()" style="margin-top:10px;padding:8px 20px;border-radius:10px;border:none;background:#e30613;color:#fff;font-weight:800;cursor:pointer;font-size:13px;">Tentar Novamente</button>
   </div>`;
 }
 

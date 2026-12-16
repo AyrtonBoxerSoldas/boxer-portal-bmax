@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const { UniqueConstraintError } = require("sequelize");
 const db = require("../database");
@@ -8,11 +9,14 @@ const { geocodeCep } = require("../services/geocode.service");
 const { User, Revenda, RevendaFilial, Representante, sequelize } = db;
 const { syncRevendasToRD } = require("../services/rd.leads.service");
 
+// crypto.randomInt (não Math.random — varredura de segurança, 2026-12-11,
+// item M3): Math.random não é criptograficamente seguro, e isso aqui gera a
+// senha inicial de logins de revenda/representante e do Motor.
 function generateRandomPassword(length = 16) {
     const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%";
     let password = "";
     for (let i = 0; i < length; i++) {
-        password += chars.charAt(Math.floor(Math.random() * chars.length));
+        password += chars.charAt(crypto.randomInt(chars.length));
     }
     return password;
 }
@@ -631,5 +635,6 @@ module.exports = {
     listFiliais,
     createFilial,
     updateFilial,
-    deleteFilial
+    deleteFilial,
+    generateRandomPassword
 };

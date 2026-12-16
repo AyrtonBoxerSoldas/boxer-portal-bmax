@@ -2,7 +2,12 @@ const { logger } = require("../logger");
 
 const REQUIRED = [
     "JWT_SECRET",
-    "SUPABASE_ANON_KEY_SISTEMAS"
+    "SUPABASE_ANON_KEY_SISTEMAS",
+    // Sem isso, exigeCron (src/middlewares/cronAuth.js) falha fechado (503) em
+    // toda rota /api/cron/* — melhor travar a inicialização em produção do
+    // que descobrir depois que os robôs pararam de rodar (varredura de
+    // segurança, 2026-12-11, item A2).
+    "CRON_SECRET"
 ];
 
 const REQUIRED_DB = [

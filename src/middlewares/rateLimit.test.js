@@ -107,4 +107,66 @@ describe("createRateLimiter (Postgres-backed)", () => {
         expect(RateLimitHit.count).toHaveBeenCalledWith({ where: { bucket: "outro-bucket", ip_address: "1.2.3.4" } });
         expect(next).toHaveBeenCalled();
     });
+
+    // Varredura de segurança (2026-12-11, item M2)
+    it("failClosed: true responde 503 (não deixa passar) quando o banco falha", async () => {
+        RateLimitHit.destroy.mockRejectedValue(new Error("conexão perdida"));
+        const limiter = createRateLimiter({ windowMs: 60000, max: 10, message: "bloqueado", bucket: "login", failClosed: true });
+        const req = mockReq();
+        const res = mockRes();
+        const next = jest.fn();
+
+        await limiter(req, res, next);
+
+        expect(res.status).toHaveBeenCalledWith(503);
+        expect(next).not.toHaveBeenCalled();
+    });
+
+    it("key: conta por um valor derivado do req (ex.: username), não pelo IP", async () => {
+        RateLimitHit.count.mockResolvedValue(0);
+        const limiter = createRateLimiter({
+            windowMs: 60000, max: 10, message: "bloqueado", bucket: "login-conta",
+            key: (req) => req.body?.username?.trim().toLowerCase() || null
+        });
+        const req = { headers: {}, ip: "1.2.3.4", body: { username: "  Fulano@X.com " } };
+        const res = mockRes();
+        const next = jest.fn();
+
+        await limiter(req, res, next);
+
+        expect(RateLimitHit.create).toHaveBeenCalledWith({ bucket: "login-conta", ip_address: "fulano@x.com" });
+        expect(next).toHaveBeenCalled();
+    });
+
+    it("key: sem valor derivável (ex.: username ausente), deixa passar sem contar nada", async () => {
+        const limiter = createRateLimiter({
+            windowMs: 60000, max: 10, message: "bloqueado", bucket: "login-conta",
+            key: (req) => req.body?.username || null
+        });
+        const req = { headers: {}, ip: "1.2.3.4", body: {} };
+        const res = mockRes();
+        const next = jest.fn();
+
+        await limiter(req, res, next);
+
+        expect(next).toHaveBeenCalled();
+        expect(RateLimitHit.count).not.toHaveBeenCalled();
+    });
+
+    it("key: um atacante com vários IPs ainda é bloqueado pela MESMA conta (dois IPs, mesmo username)", async () => {
+        RateLimitHit.count.mockResolvedValue(10);
+        const limiter = createRateLimiter({
+            windowMs: 60000, max: 10, message: "bloqueado", bucket: "login-conta",
+            key: (req) => req.body?.username || null
+        });
+        const res1 = mockRes(); const next1 = jest.fn();
+        const res2 = mockRes(); const next2 = jest.fn();
+
+        await limiter({ headers: {}, ip: "1.1.1.1", body: { username: "vitima@x.com" } }, res1, next1);
+        await limiter({ headers: {}, ip: "2.2.2.2", body: { username: "vitima@x.com" } }, res2, next2);
+
+        expect(res1.status).toHaveBeenCalledWith(429);
+        expect(res2.status).toHaveBeenCalledWith(429);
+        expect(RateLimitHit.count).toHaveBeenCalledWith({ where: { bucket: "login-conta", ip_address: "vitima@x.com" } });
+    });
 });

@@ -684,11 +684,17 @@ async function getDealByIdPipefy(id) {
 // do contato principal, usado SOMENTE depois que o caminho já é PCI12A
 // (mesma regra de privacidade de lá — ver comentário em
 // rd.leads.service.js/caminhoVenda.service.js). No RD esse dado vem da
-// Organização; no Pipefy não existe esse conceito — lê direto o registro
-// conectado ao campo "Contato" do card, na database certa pro pipe
-// (tabelaContatoDoPipe, que já sabe que o CRM BOXER SOLDAS usa "Contatos
-// (RD)" em vez de "Contatos Comercial"). "Contatos (RD)" não tem campo de
-// telefone no mapa — pra cards desse pipe, só o nome vem preenchido.
+// Organização; no Pipefy não existe esse conceito — por padrão lê o
+// registro conectado ao campo "Contato" do card, na database certa pro
+// pipe (tabelaContatoDoPipe, que já sabe que o CRM BOXER SOLDAS usa
+// "Contatos (RD)" em vez de "Contatos Comercial").
+//
+// Achado real (16/12/2026, card "Freitas e Torres"): cards criados pelo
+// fluxo do Agente SDR (WhatsApp) nesse mesmo pipe não usam esse conector —
+// o campo "Contato" nem aparece no card. Em vez disso, nome/e-mail/telefone
+// vêm como campos de TEXTO direto no próprio card ("Nome do contato (direto)"/
+// "Telefone (direto)" no mapa). Por isso, quando o conector não resolve
+// nenhum ID, cai no fallback de ler esses campos diretos antes de desistir.
 async function getContatoPrincipalPipefy(cardId) {
     try {
         const id = await resolverCardId(cardId);
@@ -696,26 +702,35 @@ async function getContatoPrincipalPipefy(cardId) {
         if (!card) return null;
 
         const nomePipe = nomeDoPipePorId(card.pipe?.id) || "BMAX";
-        const campoContatoId = configDoPipe(nomePipe).campos["Contato"];
-        if (!campoContatoId) return null;
+        const configPipe = configDoPipe(nomePipe);
 
-        const campo = (card.fields || []).find(f => f.field.id === campoContatoId);
+        const campoContatoId = configPipe.campos["Contato"];
+        const campo = campoContatoId ? (card.fields || []).find(f => f.field.id === campoContatoId) : null;
         const idsContato = campo ? idsConectadosPorCampo(campo) : [];
-        if (!idsContato.length) return null;
 
-        const tabelaContato = tabelaContatoDoPipe(nomePipe);
-        if (!tabelaContato.id) return null;
+        if (idsContato.length) {
+            const tabelaContato = tabelaContatoDoPipe(nomePipe);
+            if (tabelaContato.id) {
+                const registro = await getTableRecord(idsContato[0]);
+                if (registro) {
+                    const porCampoRegistro = {};
+                    for (const rf of registro.record_fields || []) porCampoRegistro[rf.field.id] = rf.value;
+                    const nome = (tabelaContato.campoNome && porCampoRegistro[tabelaContato.campoNome]) || null;
+                    const telefone = (tabelaContato.campoTelefone && porCampoRegistro[tabelaContato.campoTelefone]) || null;
+                    if (nome || telefone) return { nome, telefone };
+                }
+            }
+        }
 
-        const registro = await getTableRecord(idsContato[0]);
-        if (!registro) return null;
+        const porCampoCard = {};
+        for (const f of card.fields || []) porCampoCard[f.field.id] = f.value;
+        const campoNomeDiretoId = configPipe.campos["Nome do contato (direto)"];
+        const campoTelefoneDiretoId = configPipe.campos["Telefone (direto)"];
+        const nomeDireto = (campoNomeDiretoId && porCampoCard[campoNomeDiretoId]) || null;
+        const telefoneDireto = (campoTelefoneDiretoId && porCampoCard[campoTelefoneDiretoId]) || null;
+        if (nomeDireto || telefoneDireto) return { nome: nomeDireto, telefone: telefoneDireto };
 
-        const porCampoId = {};
-        for (const rf of registro.record_fields || []) porCampoId[rf.field.id] = rf.value;
-
-        return {
-            nome: (tabelaContato.campoNome && porCampoId[tabelaContato.campoNome]) || null,
-            telefone: (tabelaContato.campoTelefone && porCampoId[tabelaContato.campoTelefone]) || null
-        };
+        return null;
     } catch (e) {
         logger.error({ message: "getContatoPrincipalPipefy: erro ao buscar contato do card", cardId, error: e.message });
         return null;

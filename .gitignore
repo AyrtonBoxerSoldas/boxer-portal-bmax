@@ -14,3 +14,8 @@ mapa_pipefy.json
 guia_bmax_pipefy.md
 pipefy-mapa-env.txt
 scripts/backups/
+
+# Metadados locais do CLI do Supabase (project-ref, pooler-url, versões) —
+# não é segredo, mas entrega o endereço do projeto (varredura de segurança,
+# 2026-12-11, item B2).
+supabase/.temp/

@@ -20,7 +20,13 @@ function authenticate(req, res, next) {
     }
 
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        // algorithms fixo (varredura de segurança, 2026-12-11, item M4): sem
+        // isso, jwt.verify aceita qualquer algoritmo que o próprio token diz
+        // que usa — inclusive "none" ou um HMAC assinado com a chave pública
+        // de um JWT_SECRET assimétrico, se algum dia mudar o esquema. Fixar
+        // HS256 (o único que este projeto usa pra assinar, em auth.controller.js)
+        // fecha esse ataque de confusão de algoritmo.
+        const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] });
         req.user = decoded;
         return next();
     } catch (err) {

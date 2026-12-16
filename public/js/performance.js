@@ -279,7 +279,7 @@ function perfDetalhe(nome) {
   let html = `<p style="font-size:12px;color:var(--muted);margin:0 0 8px">${r.lojas ? esc(r.lojas.join(", ")) : ""} ${r.classe ? "· classe " + esc(r.classe) : ""} ${r.rep ? "· rep " + esc(r.rep) : ""}</p>
   <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-bottom:10px"><span><b>${perfNum(r.leads)}</b> leads</span><span><b>${perfNum(r.vendas)}</b> vendas</span><span><b>${perfBRL(r.valor)}</b></span><span>cashback <b>${perfBRL(r.cashback_gerado)}</b></span><span>12a: <b>${r.a12_assumidos}</b> assumidos · ${r.a12_vendidos} vendidos · ${r.a12_abertos} em aberto · ${r.a12_vencidos} prazo vencido · ${r.a12_perdidos} perdidos</span></div>
   <table class="extrato-table"><thead><tr><th>Lead</th><th>Etapa</th><th>PCI</th><th style="text-align:right">Valor</th><th>Situação</th><th>Criado</th></tr></thead><tbody>`;
-  html += ds.map(d => `<tr><td>${esc(d.n)}</td><td>${esc(d.e)}</td><td>${esc(d.p || "—")}</td><td style="text-align:right">${d.v ? perfBRL(d.v) : "—"}</td><td style="color:${cor[d.s]};font-weight:700">${d.s}</td><td>${d.c ? new Date(d.c).toLocaleDateString("pt-BR") : "—"}</td></tr>`).join("") || '<tr><td colspan="6" style="color:var(--muted)">Sem leads no período.</td></tr>';
+  html += ds.map(d => `<tr><td>${esc(d.n)}</td><td>${esc(d.e)}</td><td>${esc(d.p || "—")}</td><td style="text-align:right">${d.v ? perfBRL(d.v) : "—"}</td><td style="color:${cor[d.s]};font-weight:700">${esc(d.s)}</td><td>${d.c ? new Date(d.c).toLocaleDateString("pt-BR") : "—"}</td></tr>`).join("") || '<tr><td colspan="6" style="color:var(--muted)">Sem leads no período.</td></tr>';
   perfAbrirModal(r.nome, html + "</tbody></table>");
 }
 

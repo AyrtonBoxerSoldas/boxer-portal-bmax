@@ -16,6 +16,7 @@ const adminRoutes = require("./routes/admin.routes");
 const auditRoutes = require("./routes/audit.routes");
 const termosRoutes = require("./routes/termos.routes");
 const errorMiddleware = require("./middlewares/errorMiddleware");
+const { exigeCron } = require("./middlewares/cronAuth");
 const { logger } = require("./logger");
 
 const ALLOWED_ORIGINS = [
@@ -86,7 +87,10 @@ app.get("/api/health", (req, res) => {
 // time Boxer a partir da nota do card no RD. O token tem 192 bits (impossível de adivinhar), é revogável
 // e cada abertura é contada. Redireciona para um link temporário (10 min) do Storage — o link do Portal não expira.
 const { createRateLimiter } = require("./middlewares/rateLimit");
+const { AuditLog } = require("./services/audit.service");
 const orcamentoRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60, message: "Muitas aberturas em pouco tempo. Tente novamente em alguns minutos.", bucket: "orcamento" });
+// Consulta de Lead do Motor (C2, 2026-12-11): a busca aceita CNPJ/e-mail/telefone/nome — sem limite daria pra enumerar a base.
+const consultaLeadRateLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60, message: "Muitas consultas em pouco tempo. Tente novamente em alguns minutos.", bucket: "consulta-lead" });
 app.get("/api/orcamento/:token", orcamentoRateLimit, async (req, res) => {
     try {
         const url = await require("./services/orcamento.service").resolverLink(req.params.token);
@@ -111,7 +115,19 @@ app.get("/api/orcamento/:token", orcamentoRateLimit, async (req, res) => {
 // Motor acessa. Só lê o índice pré-computado pelo cron abaixo — nunca varre
 // o RD na hora do clique (varrer os 5 funis ao vivo excede o timeout do
 // Vercel).
-app.get("/api/motor/consulta-lead", async (req, res) => {
+//
+// Segunda camada (varredura de segurança, 2026-12-11, item C2): o cadastro
+// no projeto boxer-sistemas é aberto e sem confirmação de e-mail (ver
+// relatório 02) — então "ter um token válido de /auth/v1/user" só prova que
+// a pessoa criou UMA conta no projeto, não que ela tem perfil no Motor.
+// Depois de validar o token, confirmamos que o e-mail da conta está em
+// comercial_bmax_admins com ativo=true (temAcessoMotor, via service_role);
+// sem isso, 403. Também tem rate limit (a busca aceita CNPJ/e-mail/telefone/
+// nome — sem limite, dava pra enumerar a base) e log de auditoria (quem
+// consultou e que TIPO de busca, nunca o termo completo se for
+// CNPJ/e-mail/telefone — só um hash, pra não guardar o próprio dado pessoal
+// no log de auditoria).
+app.get("/api/motor/consulta-lead", consultaLeadRateLimit, async (req, res) => {
     try {
         const token = (req.headers["authorization"] || "").replace(/^Bearer\s+/i, "");
         if (!token) {
@@ -126,9 +142,25 @@ app.get("/api/motor/consulta-lead", async (req, res) => {
         if (!authRes.ok) {
             return res.status(401).json({ error: "unauthorized" });
         }
+        const motorUser = await authRes.json().catch(() => null);
+        const email = motorUser?.email || null;
+
+        const { temAcessoMotor } = require("./services/acessoMotor.service");
+        if (!(await temAcessoMotor(email))) {
+            return res.status(403).json({ error: "forbidden" });
+        }
 
         const { buscarLead } = require("./services/rd.leads.service");
         const resultado = await buscarLead(req.query.q);
+
+        const crypto = require("crypto");
+        const termoHash = crypto.createHash("sha256").update(String(req.query.q || "")).digest("hex").slice(0, 16);
+        await AuditLog(req, {
+            action: "CONSULTA_LEAD_MOTOR",
+            entityType: "Lead",
+            metadata: { email, tipo: resultado.tipoDetectado || null, termoHash }
+        });
+
         // o Motor mostra de onde veio a consulta (Pipefy, não o RD): CNPJ é sempre ao vivo; nome/e-mail/telefone vêm do índice atualizado até 3x/dia
         const doPipefy = (process.env.CRM_PROVIDER || "pipefy") === "pipefy";
         res.json({ ...resultado, fonte: { sistema: doPipefy ? "Pipefy (CRM BOXER SOLDAS)" : "RD Station CRM", tipo: resultado.tipoDetectado === "cnpj" ? "ao_vivo" : "indice" } });
@@ -142,15 +174,7 @@ app.get("/api/motor/consulta-lead", async (req, res) => {
 // BRT, via 3 entradas de cron em vercel.json — cada uma dispara 1x/dia,
 // respeitando o limite do plano Hobby da Vercel); varre os 5 funis do RD em
 // paralelo por funil e guarda o resultado em cache.service.js (leads_cache).
-app.get("/api/cron/sync-consulta-lead", async (req, res) => {
-    const secret = req.headers["authorization"];
-    // CRON_TRIGGER_KEY é uma segunda chave só pra disparo manual (o CRON_SECRET
-    // é "Secret" no Vercel — não dá pra reler/copiar o valor já salvo).
-    const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||
-        (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
-    if (!valido) {
-        return res.status(401).json({ error: "unauthorized" });
-    }
+app.get("/api/cron/sync-consulta-lead", exigeCron, async (req, res) => {
     try {
         const { buildConsultaLeadIndex } = require("./services/rd.leads.service");
         const total = await buildConsultaLeadIndex();
@@ -166,13 +190,7 @@ app.get("/api/cron/sync-consulta-lead", async (req, res) => {
 // (bmax_saldo) — que sem isso só era atualizado quando um admin clicava
 // manualmente em "recalcular". Roda algumas vezes ao dia (várias entradas no
 // vercel.json, mesmo truque do sync-consulta-lead pro limite do plano Hobby).
-app.get("/api/cron/recalcular-comissoes", async (req, res) => {
-    const secret = req.headers["authorization"];
-    const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||
-        (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
-    if (!valido) {
-        return res.status(401).json({ error: "unauthorized" });
-    }
+app.get("/api/cron/recalcular-comissoes", exigeCron, async (req, res) => {
     try {
         const { recalcularComissoes } = require("./services/comissao.service");
         const resultado = await recalcularComissoes();
@@ -183,11 +201,7 @@ app.get("/api/cron/recalcular-comissoes", async (req, res) => {
     }
 });
 
-app.get("/api/cron/expirar-cashback", async (req, res) => {
-    const secret = req.headers["authorization"];
-    if (secret !== `Bearer ${process.env.CRON_SECRET}`) {
-        return res.status(401).json({ error: "unauthorized" });
-    }
+app.get("/api/cron/expirar-cashback", exigeCron, async (req, res) => {
     try {
         const { processarExpirados, getExpirandoEm } = require("./services/saldo.service");
         const { sendEmail } = require("./services/email.service");
@@ -246,11 +260,7 @@ app.get("/api/cron/expirar-cashback", async (req, res) => {
 // qualquer mudança de nome comparando com o último snapshot conhecido (venha de onde
 // vier: Motor, edição direta no Supabase, ou até o próprio Portal) e propaga para o
 // RD Station. Serve também de rede de segurança para representantes.
-app.get("/api/cron/sync-revenda-rep-rd", async (req, res) => {
-    const secret = req.headers["authorization"];
-    if (secret !== `Bearer ${process.env.CRON_SECRET}`) {
-        return res.status(401).json({ error: "unauthorized" });
-    }
+app.get("/api/cron/sync-revenda-rep-rd", exigeCron, async (req, res) => {
     try {
         const { sbSistemasAnon, sbSistemasService } = require("./config/supabaseSistemas");
         const { syncRevendasToRD, renomearRevendaNoRD } = require("./services/rd.leads.service");
@@ -456,11 +466,7 @@ app.get("/api/cron/sync-revenda-rep-rd", async (req, res) => {
 // vercel.json) pra aproximar as janelas de 24h/48h — no plano Hobby da
 // Vercel cada cron só roda 1x/dia, por isso são várias entradas com
 // horários diferentes, igual o padrão já usado em recalcular-comissoes.
-app.get("/api/cron/pci12-followup", async (req, res) => {
-    const secret = req.headers["authorization"];
-    if (secret !== `Bearer ${process.env.CRON_SECRET}`) {
-        return res.status(401).json({ error: "unauthorized" });
-    }
+app.get("/api/cron/pci12-followup", exigeCron, async (req, res) => {
     try {
         const { getDealById, getCustomField, updateLead, getAliasMaps } = require("./services/rd.leads.service");
         const { getRevendaEmailByName, getRepresentativeEmailByName } = require("./services/user.service");
@@ -591,12 +597,7 @@ app.get("/api/cron/pci12-followup", async (req, res) => {
 // Mover a etapa preserva win, data de fechamento e valor (testado no RD). Ao entrar em
 // Venda Efetivada o lead passa a ser considerado pelo cálculo de cashback (se visível).
 // ?dry=1 só lista, sem escrever.
-app.get("/api/cron/status-x-etapa", async (req, res) => {
-    const secret = req.headers["authorization"];
-    const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||
-        (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
-    if (!valido) return res.status(401).json({ error: "unauthorized" });
-
+app.get("/api/cron/status-x-etapa", exigeCron, async (req, res) => {
     try {
         const { fetchAllDealsAllPipelines, updateLead } = require("./services/rd.leads.service");
         const C = require("./config/constants");
@@ -641,11 +642,7 @@ app.get("/api/cron/status-x-etapa", async (req, res) => {
 });
 
 // Termo BPartner Diamante: encerra termos sem a compra das duas máquinas após 30 dias e avisa o admin 5 dias antes.
-app.get("/api/cron/termos-prazos", async (req, res) => {
-    const secret = req.headers["authorization"];
-    const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||
-        (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
-    if (!valido) return res.status(401).json({ error: "unauthorized" });
+app.get("/api/cron/termos-prazos", exigeCron, async (req, res) => {
     try {
         const T = require("./services/termos.service");
         if (!(await T.flagAtiva())) return res.json({ ok: true, desligado: true });
@@ -659,11 +656,7 @@ app.get("/api/cron/termos-prazos", async (req, res) => {
 // Fase 2 do cashback automático (05/11/2026): fechamento de venda por NF do ZEN. HOJE SÓ SIMULA — lista o que
 // fecharia (valor da NF, etapa de destino, win=true, cashback estimado) sem escrever em nada. Ligar de verdade
 // só depois da validação do André.
-app.get("/api/cron/cashback-nf", async (req, res) => {
-    const secret = req.headers["authorization"];
-    const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||
-        (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
-    if (!valido) return res.status(401).json({ error: "unauthorized" });
+app.get("/api/cron/cashback-nf", exigeCron, async (req, res) => {
     if (req.query.aplicar) return res.status(400).json({ error: "Fechamento automático ainda em simulação — não liberado." });
     try {
         res.json({ ok: true, ...(await require("./services/cashbackNf.service").simular()) });
@@ -680,12 +673,7 @@ app.get("/api/cron/cashback-nf", async (req, res) => {
 // ele sai do painel e deixa de bloquear nova negociação com o mesmo CNPJ (a trava de
 // duplicidade ignora a etapa Prazo Vencido). ?dry=1 só lista, sem escrever nada.
 const PRAZO_PCI12A_DIAS = 60;
-app.get("/api/cron/pci12a-prazo", async (req, res) => {
-    const secret = req.headers["authorization"];
-    const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||
-        (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
-    if (!valido) return res.status(401).json({ error: "unauthorized" });
-
+app.get("/api/cron/pci12a-prazo", exigeCron, async (req, res) => {
     try {
         const { getLeads, getCustomField, updateLead, getDealById, buscarDataAssumidoNoRD } = require("./services/rd.leads.service");
         const { buscarPrazos12a, registrarAssumido, marcarArquivado12a, buscarDataAssumidoNaAuditoria } = require("./services/pci12Tracking.service");
@@ -754,11 +742,7 @@ app.get("/api/cron/pci12a-prazo", async (req, res) => {
 
 // PCI X (produto não BMax, venda da revenda do próprio estoque): registra o início do prazo de 30 dias, avisa a revenda por e-mail
 // (dias 15, 25, 30 e depois a cada 7 dias) e encerra o controle quando o card fica final. NÃO move etapa: vencido, o card só fica vermelho-claro.
-app.get("/api/cron/pcix-prazo", async (req, res) => {
-    const secret = req.headers["authorization"];
-    const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||
-        (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
-    if (!valido) return res.status(401).json({ error: "unauthorized" });
+app.get("/api/cron/pcix-prazo", exigeCron, async (req, res) => {
     try {
         const { getLeads, getCustomField, getAliasMaps } = require("./services/rd.leads.service");
         const { getRevendaEmailByName, getRepresentativeEmailByName } = require("./services/user.service");
@@ -817,10 +801,7 @@ app.get("/api/cron/pcix-prazo", async (req, res) => {
 
 // Negociações Blindadas: reserva de 60 dias desde o cadastro. Avisa a revenda quando faltam 15 e 7 dias e, vencido o prazo sem venda, move o card para
 // "Perdidos | Sem Perfil" (o cliente deixa de estar blindado). ?dry=1 só simula.
-app.get("/api/cron/blindadas-prazo", async (req, res) => {
-    const secret = req.headers["authorization"];
-    const valido = secret === `Bearer ${process.env.CRON_SECRET}` || (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
-    if (!valido) return res.status(401).json({ error: "unauthorized" });
+app.get("/api/cron/blindadas-prazo", exigeCron, async (req, res) => {
     try {
         const { fetchDealsBmaxInterno, getCustomField, updateLead, createNote } = require("./services/rd.leads.service");
         const { getRevendaEmailByName } = require("./services/user.service");
@@ -874,11 +855,7 @@ app.get("/api/cron/blindadas-prazo", async (req, res) => {
 });
 
 // Vigia diário dos robôs: avisa por e-mail se algum não teve sucesso dentro do prazo
-app.get("/api/cron/vigia-robos", async (req, res) => {
-    const secret = req.headers["authorization"];
-    const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||
-        (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
-    if (!valido) return res.status(401).json({ error: "unauthorized" });
+app.get("/api/cron/vigia-robos", exigeCron, async (req, res) => {
     try {
         res.json({ ...(await require("./services/roboMonitor.service").vigiar()) });
     } catch (err) {
@@ -889,11 +866,7 @@ app.get("/api/cron/vigia-robos", async (req, res) => {
 
 // Auditor diário (25/11/2026): confere dinheiro, cards, prazos, cadastro e robôs, e avisa o André por e-mail (EMAIL_AUDITOR) SÓ quando há
 // achado. Corrige sozinho só o que tem certeza (etiqueta RD: Indústria e responsável; AUDITOR_CORRECOES=ligado, padrão = simulação). ?dry=1 = simulação (não grava, não envia e-mail e não entra no monitor dos robôs); ?rodada=manha|tarde.
-app.get("/api/cron/auditor", async (req, res) => {
-    const secret = req.headers["authorization"];
-    const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||
-        (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
-    if (!valido) return res.status(401).json({ error: "unauthorized" });
+app.get("/api/cron/auditor", exigeCron, async (req, res) => {
     try {
         const rodada = ["manha", "tarde"].includes(req.query.rodada) ? req.query.rodada : "manual";
         res.json(await require("./services/agenteUnico.service").rodar({ escopo: "completo", rodada, dryRun: req.query.dry === "1" }));
@@ -904,11 +877,7 @@ app.get("/api/cron/auditor", async (req, res) => {
 });
 
 // AGENTE ÚNICO (15/12/2026): entrada manual única. ?escopo=rapido (cards novos em Lead, o que o Agente PCI faz) | completo (rodada do auditor). ?dry=1 simula o completo.
-app.get("/api/cron/agente", async (req, res) => {
-    const secret = req.headers["authorization"];
-    const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||
-        (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
-    if (!valido) return res.status(401).json({ error: "unauthorized" });
+app.get("/api/cron/agente", exigeCron, async (req, res) => {
     try {
         const escopo = ["rapido", "prazo"].includes(req.query.escopo) ? req.query.escopo : "completo";
         res.json(await require("./services/agenteUnico.service").rodar({ escopo, regra: req.query.regra || null, rodada: "manual", dryRun: req.query.dry === "1" }));
@@ -918,11 +887,7 @@ app.get("/api/cron/agente", async (req, res) => {
     }
 });
 // Robô cheques-zen (27/11/2026): varre os pedidos novos do ZEN, acha os que citam código de cheque de cashback e guarda (cheque, pedido, itens). Só lê o ZEN; incremental.
-app.get("/api/cron/cheques-zen", async (req, res) => {
-    const secret = req.headers["authorization"];
-    const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||
-        (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
-    if (!valido) return res.status(401).json({ error: "unauthorized" });
+app.get("/api/cron/cheques-zen", exigeCron, async (req, res) => {
     try {
         const { sequelize } = require("./database");
         res.json(await require("./services/chequeUso.service").sincronizar({ sequelize, zen: require("./services/zenNf.service") }));
@@ -933,11 +898,7 @@ app.get("/api/cron/cheques-zen", async (req, res) => {
 });
 
 // Avisos aos REPRESENTANTES (leads blindados do dia anterior). O resumo da equipe virou seção do relatório único do agente (auditor, manhã); este cron mantém o nome por causa da agenda do despachante.
-app.get("/api/cron/agente-pci-resumo", async (req, res) => {
-    const secret = req.headers["authorization"];
-    const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||
-        (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
-    if (!valido) return res.status(401).json({ error: "unauthorized" });
+app.get("/api/cron/agente-pci-resumo", exigeCron, async (req, res) => {
     try {
         const { sequelize } = require("./database");
         res.json({ representantes: await require("./services/agentePciResumo.service").avisarRepresentantes({ sequelize, enviarEmail: require("./services/email.service").sendEmail }) });
@@ -949,11 +910,7 @@ app.get("/api/cron/agente-pci-resumo", async (req, res) => {
 
 // Despachante dos robôs (27/11/2026): roda a cada 10 min e dispara qualquer robô cuja rodada já passou sem sucesso (rede de segurança contra cron perdido da Vercel).
 // Só grava em bmax_robo_execucoes quando de fato acionou algo (ver despachante.service.js).
-app.get("/api/cron/despachante", async (req, res) => {
-    const secret = req.headers["authorization"];
-    const valido = secret === `Bearer ${process.env.CRON_SECRET}` ||
-        (process.env.CRON_TRIGGER_KEY && secret === `Bearer ${process.env.CRON_TRIGGER_KEY}`);
-    if (!valido) return res.status(401).json({ error: "unauthorized" });
+app.get("/api/cron/despachante", exigeCron, async (req, res) => {
     try {
         const r = await require("./services/despachante.service").despachar();
         // Agente PCI (etapa 2): roda a cada ciclo do despachante (10 min) conforme a chave AGENTE_PCI_MODO (padrão: desligado)

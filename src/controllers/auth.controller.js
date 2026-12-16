@@ -20,6 +20,14 @@ async function login(req, res) {
             if (candidatos.length === 1) user = candidatos[0];
         }
 
+        // Mensagem genérica nos 3 casos (varredura de segurança, 2026-12-11,
+        // item M1): "Usuário inválido"/"Senha inválida"/"Tipo de acesso
+        // inválido" eram 3 respostas diferentes, então davam pra enumerar
+        // quais usuários existem e qual é o role de cada um — justamente o
+        // que o forgot-password já evita de propósito (ver comentário lá).
+        // O motivo real continua só no AuditLog (reason), nunca na resposta.
+        const CREDENCIAIS_INVALIDAS = { error: "Usuário ou senha inválidos" };
+
         if (!user) {
             await AuditLog(req, {
                 action: "LOGIN_FAILED",
@@ -30,7 +38,7 @@ async function login(req, res) {
                 },
                 status: "failed"
             });
-            return res.status(401).json({ error: "Usuário inválido" });
+            return res.status(401).json(CREDENCIAIS_INVALIDAS);
         }
 
         const validPassword = await bcrypt.compare(password, user.password);
@@ -46,7 +54,7 @@ async function login(req, res) {
                 },
                 status: "failed"
             });
-            return res.status(401).json({ error: "Senha inválida" });
+            return res.status(401).json(CREDENCIAIS_INVALIDAS);
         }
 
         if (user.role !== role) {
@@ -61,9 +69,7 @@ async function login(req, res) {
                 },
                 status: "failed"
             });
-            return res.status(401).json({
-                error: "Tipo de acesso inválido"
-            });
+            return res.status(401).json(CREDENCIAIS_INVALIDAS);
         }
         await AuditLog(req, {
             action: "LOGIN_SUCCESS",

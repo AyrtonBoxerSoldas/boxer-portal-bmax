@@ -1345,6 +1345,117 @@ describe("pipefyLeads.service — getContatoPrincipalPipefy (Fase 6, 19/11/2026)
 
         await expect(getContatoPrincipalPipefy("9005")).resolves.toBeNull();
     });
+
+    // Achado real (16/12/2026, card "Freitas e Torres"): cards criados pelo
+    // fluxo do Agente SDR (WhatsApp) no CRM BOXER SOLDAS não usam o conector
+    // "Contato" — o campo nem aparece no card. Nome/telefone vêm como campos
+    // de texto direto ("Nome do contato (direto)"/"Telefone (direto)" no mapa).
+    const MAPA_CONTATO_DIRETO = {
+        ...MAPA_TESTE,
+        pipes: {
+            ...MAPA_TESTE.pipes,
+            "CRM BOXER SOLDAS": {
+                ...MAPA_TESTE.pipes["CRM BOXER SOLDAS"],
+                campos: {
+                    ...CAMPOS_CRM_BOXER_SOLDAS,
+                    "Nome do contato (direto)": "nome_do_contato",
+                    "Telefone (direto)": "telefone"
+                }
+            }
+        }
+    };
+
+    it("campo 'Contato' (conector) nem existe no card — cai no fallback de campos diretos de texto", async () => {
+        process.env.PIPEFY_MAPA_JSON = JSON.stringify(MAPA_CONTATO_DIRETO);
+        const card = cardBase({
+            id: "9006",
+            pipe: { id: "307242360", name: "CRM BOXER SOLDAS" },
+            fields: [
+                { field: { id: "nome_do_contato" }, name: "Nome do contato", value: "Sandro Torres" },
+                { field: { id: "telefone" }, name: "Telefone", value: "+5511983695685" }
+            ]
+        });
+        const getCard = jest.fn().mockResolvedValue(card);
+        const getTableRecord = jest.fn();
+        jest.doMock("./pipefy.service", () => ({ getCard, getTableRecord }));
+        const { getContatoPrincipalPipefy } = require("./pipefyLeads.service");
+
+        const contato = await getContatoPrincipalPipefy("9006");
+
+        expect(getTableRecord).not.toHaveBeenCalled();
+        expect(contato).toEqual({ nome: "Sandro Torres", telefone: "+5511983695685" });
+    });
+
+    it("campo 'Contato' existe mas sem nenhum ID conectado — cai no fallback de campos diretos de texto", async () => {
+        process.env.PIPEFY_MAPA_JSON = JSON.stringify(MAPA_CONTATO_DIRETO);
+        const card = cardBase({
+            id: "9007",
+            pipe: { id: "307242360", name: "CRM BOXER SOLDAS" },
+            fields: [
+                { field: { id: "contatos" }, name: "Contatos", value: "", array_value: null, connectedRepoItems: null },
+                { field: { id: "nome_do_contato" }, name: "Nome do contato", value: "Sandro Torres" },
+                { field: { id: "telefone" }, name: "Telefone", value: "+5511983695685" }
+            ]
+        });
+        const getCard = jest.fn().mockResolvedValue(card);
+        const getTableRecord = jest.fn();
+        jest.doMock("./pipefy.service", () => ({ getCard, getTableRecord }));
+        const { getContatoPrincipalPipefy } = require("./pipefyLeads.service");
+
+        const contato = await getContatoPrincipalPipefy("9007");
+
+        expect(getTableRecord).not.toHaveBeenCalled();
+        expect(contato).toEqual({ nome: "Sandro Torres", telefone: "+5511983695685" });
+    });
+
+    it("sem conector resolvido e sem campos diretos preenchidos, devolve null (nenhuma fonte de contato)", async () => {
+        process.env.PIPEFY_MAPA_JSON = JSON.stringify(MAPA_CONTATO_DIRETO);
+        const card = cardBase({
+            id: "9008",
+            pipe: { id: "307242360", name: "CRM BOXER SOLDAS" },
+            fields: []
+        });
+        const getCard = jest.fn().mockResolvedValue(card);
+        const getTableRecord = jest.fn();
+        jest.doMock("./pipefy.service", () => ({ getCard, getTableRecord }));
+        const { getContatoPrincipalPipefy } = require("./pipefyLeads.service");
+
+        const contato = await getContatoPrincipalPipefy("9008");
+
+        expect(getTableRecord).not.toHaveBeenCalled();
+        expect(contato).toBeNull();
+    });
+
+    it("conector resolve com sucesso — não cai no fallback de campos diretos, mesmo que existam no card", async () => {
+        process.env.PIPEFY_MAPA_JSON = JSON.stringify(MAPA_CONTATO_DIRETO);
+        const card = cardBase({
+            id: "9009",
+            pipe: { id: "307242360", name: "CRM BOXER SOLDAS" },
+            fields: [
+                {
+                    field: { id: "contatos" }, name: "Contatos", value: '["Fulano"]',
+                    array_value: ["888"],
+                    connectedRepoItems: [{ __typename: "PublicTableRecord", id: "888" }]
+                },
+                // Campos diretos presentes também — não devem ser usados,
+                // já que o conector já resolveu um contato válido.
+                { field: { id: "nome_do_contato" }, name: "Nome do contato", value: "Nao Deveria Aparecer" },
+                { field: { id: "telefone" }, name: "Telefone", value: "+5500000000000" }
+            ]
+        });
+        const getCard = jest.fn().mockResolvedValue(card);
+        const getTableRecord = jest.fn().mockResolvedValue({
+            id: "888", title: "Fulano",
+            record_fields: [{ field: { id: "nome_rd" }, value: "Fulano" }]
+        });
+        jest.doMock("./pipefy.service", () => ({ getCard, getTableRecord }));
+        const { getContatoPrincipalPipefy } = require("./pipefyLeads.service");
+
+        const contato = await getContatoPrincipalPipefy("9009");
+
+        expect(getTableRecord).toHaveBeenCalledWith("888");
+        expect(contato).toEqual({ nome: "Fulano", telefone: null });
+    });
 });
 
 describe("rd.leads.service — getContatoPrincipal despacha pro Pipefy (Fase 6, 19/11/2026)", () => {

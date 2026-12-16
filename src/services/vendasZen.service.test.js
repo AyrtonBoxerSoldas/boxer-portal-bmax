@@ -196,6 +196,10 @@ describe("valor exatamente igual (14/12/2026)", () => {
     test("valor igual ao centavo: nada a cobrar", () => {
         expect(diferencaDeCentavos(3259.85, { estado: "ok", usadas: [{ total: 3379.85, pedidoTotal: 3259.85 }] })).toBeNull();
         expect(diferencaDeCentavos(10000, { estado: "ok", usadas: [{ total: 10000 }] })).toBeNull();
+        // card com o total da NF (inclui frete) e pedido menor: o valor certo é o do pedido (caso Ambipar)
+        expect(diferencaDeCentavos(3148.70, { estado: "ok", usadas: [{ total: 3148.70, pedidoTotal: 2998.70 }] })).toEqual({ esperado: 2998.70, diff: -150 });
+        // faturamento parcial (NF menor que o pedido): não troca pelo pedido
+        expect(diferencaDeCentavos(1000, { estado: "ok", usadas: [{ total: 1000, pedidoTotal: 2000 }] })).toBeNull();
     });
     test("nota maior que o card dentro de 1% (sem pedido): cobra ajustar para o total da nota", () => {
         expect(diferencaDeCentavos(15500, { estado: "ok", usadas: [{ total: 15600 }] })).toEqual({ esperado: 15600, diff: 100 });

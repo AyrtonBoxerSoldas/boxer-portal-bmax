@@ -71,7 +71,9 @@ function outroMes(usadas, fechado) {
 function diferencaDeCentavos(valor, r) {
     if (!r || !["ok", "ok_soma"].includes(r.estado) || !(r.usadas || []).length) return null;
     const v = Number(valor) || 0;
-    const esperado = r.usadas.length === 1 ? valorDaNota(r.usadas[0], v) : r.usadas.reduce((t, n) => t + n.total, 0);
+    // nota única que cobre o pedido inteiro (não é faturamento parcial): o valor certo é SEMPRE o do pedido (sem frete), mesmo que o card esteja com o total da NF (caso Ambipar, 16/12/2026)
+    const unica = r.usadas.length === 1 ? r.usadas[0] : null;
+    const esperado = unica ? (unica.pedidoTotal != null && unica.total >= unica.pedidoTotal - 0.05 ? unica.pedidoTotal : valorDaNota(unica, v)) : r.usadas.reduce((t, n) => t + n.total, 0);
     const diff = Math.round((esperado - v) * 100) / 100;
     return Math.abs(diff) > 0.005 ? { esperado: Math.round(esperado * 100) / 100, diff } : null;
 }

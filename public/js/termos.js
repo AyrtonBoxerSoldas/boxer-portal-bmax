@@ -54,7 +54,7 @@ async function carregarTermosAdmin() {
           </div>
           <p style="color:var(--muted);font-size:13px;margin-bottom:10px">Enquanto desligado, só você (admin) enxerga a tela; revendas e representantes não veem nenhum termo.</p>
           ${lista.length ? `<table class="extrato-table"><thead><tr><th>Grupo</th><th>Programa</th><th>Situação</th><th>Testemunha</th><th>Criado</th><th>Prazo compra</th><th></th></tr></thead><tbody>
-            ${lista.map(t => `<tr><td>${esc(t.grupo)}</td><td>${esc(TERMO_PROGRAMA[t.programa] || t.programa)}</td><td>${tBadge(t.status)}</td><td>${esc(t.representante_nome || "—")}</td><td>${tDataBr(t.criado_em)}</td><td>${esc(t.compra_prazo_ate || "—")}</td><td><button class="btn" onclick="abrirTermoAdmin('${t.id}')">Abrir</button></td></tr>`).join("")}</tbody></table>` : '<p style="color:var(--muted)">Nenhum termo emitido ainda.</p>'}`;
+            ${lista.map(t => `<tr><td>${esc(t.grupo)}</td><td>${esc(TERMO_PROGRAMA[t.programa] || t.programa)}</td><td>${tBadge(t.status)}</td><td>${esc(t.representante_nome || "—")}</td><td>${tDataBr(t.criado_em)}</td><td>${esc(t.compra_prazo_ate || "—")}</td><td><button class="btn" onclick="abrirTermoAdmin('${esc(t.id)}')">Abrir</button></td></tr>`).join("")}</tbody></table>` : '<p style="color:var(--muted)">Nenhum termo emitido ainda.</p>'}`;
     } catch (e) { box.innerHTML = `<p style="color:#e30613">${esc(e.message)}</p>`; }
 }
 
@@ -84,7 +84,7 @@ async function conferirEmissaoTermo() {
           ${el.erros.map(x => `<div style="background:#fee2e2;color:#991b1b;padding:8px 10px;border-radius:8px;margin-bottom:6px;font-size:13px">${esc(x)}</div>`).join("")}
           ${el.avisos.map(x => `<div style="background:#fef3c7;color:#92400e;padding:8px 10px;border-radius:8px;margin-bottom:6px;font-size:13px">${esc(x)}</div>`).join("")}
           <p style="font-size:13px;margin:8px 0 4px"><b>Lojas que entram no termo</b> (marque as que valem):</p>
-          <div style="max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px">${p.lojas.map(l => `<label style="display:block;font-size:13px;padding:2px 0"><input type="checkbox" class="emLoja" value="${l.id}" checked> ${esc(l.nome_rd || l.nome)} — CNPJ ${esc(l.cnpj || "sem CNPJ")} — ${esc(l.cidade || "")}/${esc(l.estado || "")} — ${esc(l.classe || "sem classe")}</label>`).join("")}</div>
+          <div style="max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px">${p.lojas.map(l => `<label style="display:block;font-size:13px;padding:2px 0"><input type="checkbox" class="emLoja" value="${esc(l.id)}" checked> ${esc(l.nome_rd || l.nome)} — CNPJ ${esc(l.cnpj || "sem CNPJ")} — ${esc(l.cidade || "")}/${esc(l.estado || "")} — ${esc(l.classe || "sem classe")}</label>`).join("")}</div>
           <div class="field"><label>Testemunha (representante)</label><input id="emRep" placeholder="${esc(p.representantes.join(" / ") || "nome do representante no RD")}" value="${p.representantes.length === 1 ? esc(p.representantes[0]) : ""}"></div>
           <div class="form-actions"><button class="btn primary" ${el.ok ? "" : "disabled"} onclick="emitirTermo()">Emitir termo</button></div>`;
     } catch (e) { box.innerHTML = `<div style="color:#e30613">${esc(e.message)}</div>`; }
@@ -122,8 +122,8 @@ async function abrirTermoAdmin(id) {
             <label style="display:block"><input type="checkbox" id="ckCap"> Capacitação do demonstrador concluída</label>
             <label style="display:block"><input type="checkbox" id="ckFunc"> Funcionário dedicado às demonstrações Laser</label>
             ${jaDiamante ? '<label style="display:block"><input type="checkbox" id="ckCompra"> Compra das duas máquinas já realizada</label>' : ""}</div>` : ""}
-          <div class="form-actions"><button class="btn" onclick="simularAprovacao('${t.id}')">Simular atualização do cadastro</button><button class="btn primary" onclick="aprovarTermoBoxer('${t.id}')">Aprovar (Boxer)</button></div><div id="simResultado"></div>`;
-        else if (t.status === "aguardando_compra") acoes = `<div class="field"><label>NFs da compra das duas máquinas (prazo até ${esc(t.compra_prazo_ate)})</label><input id="compraNotas" placeholder="Ex.: NF 150001 e NF 150002"></div><div class="form-actions"><button class="btn primary" onclick="confirmarCompraTermo('${t.id}')">Confirmar compra e ativar Diamante</button></div>`;
+          <div class="form-actions"><button class="btn" onclick="simularAprovacao('${esc(t.id)}')">Simular atualização do cadastro</button><button class="btn primary" onclick="aprovarTermoBoxer('${esc(t.id)}')">Aprovar (Boxer)</button></div><div id="simResultado"></div>`;
+        else if (t.status === "aguardando_compra") acoes = `<div class="field"><label>NFs da compra das duas máquinas (prazo até ${esc(t.compra_prazo_ate)})</label><input id="compraNotas" placeholder="Ex.: NF 150001 e NF 150002"></div><div class="form-actions"><button class="btn primary" onclick="confirmarCompraTermo('${esc(t.id)}')">Confirmar compra e ativar Diamante</button></div>`;
         const podeCancelar = ["aguardando_revenda", "aguardando_representante", "aguardando_boxer", "aguardando_compra"].includes(t.status);
         abrirModalTermo(`<h3>${esc(t.grupo)} — BPartner ${esc(TERMO_PROGRAMA[t.programa])}</h3>
           <p>${tBadge(t.status)} <span style="color:var(--muted);font-size:12px">emitido por ${esc(t.emitido_por || "—")} em ${tDataBr(t.criado_em)} — testemunha: ${esc(t.representante_nome || "—")}</span></p>
@@ -132,7 +132,7 @@ async function abrirTermoAdmin(id) {
           ${acoes}
           <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">Texto do termo (hash ${esc((t.hash_sha256 || "").slice(0, 16))}…)</summary><pre style="white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;background:#f7fafc;padding:10px;border-radius:8px">${esc(t.texto_renderizado)}</pre></details>
           <details style="margin-top:6px"><summary style="cursor:pointer;font-weight:700">Histórico (auditoria)</summary><ul style="font-size:12px;padding-left:18px">${(d.auditoria || []).map(a => `<li>${tDataBr(a.criado_em)} — <b>${esc(a.evento)}</b> (${esc(a.ator_email || a.ator_tipo || "sistema")})</li>`).join("")}</ul></details>
-          <div class="form-actions" style="margin-top:12px">${t.comprovante_path ? `<button class="btn" onclick="abrirComprovanteTermo('${t.id}')">Baixar comprovante (PDF)</button>` : ""}${podeCancelar ? `<button class="btn" style="color:#e30613" onclick="cancelarTermoAdmin('${t.id}')">Cancelar termo</button>` : ""}<button class="btn" onclick="fecharModalTermo()">Fechar</button></div>`);
+          <div class="form-actions" style="margin-top:12px">${t.comprovante_path ? `<button class="btn" onclick="abrirComprovanteTermo('${esc(t.id)}')">Baixar comprovante (PDF)</button>` : ""}${podeCancelar ? `<button class="btn" style="color:#e30613" onclick="cancelarTermoAdmin('${esc(t.id)}')">Cancelar termo</button>` : ""}<button class="btn" onclick="fecharModalTermo()">Fechar</button></div>`);
     } catch (e) { toast(e.message, "error"); }
 }
 
@@ -179,7 +179,7 @@ async function verificarTermosPendentes() {
     try {
         const l = await tApi("/minhas");
         if (!l.length) return;
-        b.innerHTML = `<b>Você tem ${l.length} termo(s) de adesão BPartner aguardando ${session.role === "revenda" ? "a sua confirmação" : "a sua testemunha"}.</b> <button class="btn primary" style="margin-left:8px" onclick="abrirTermoUsuario('${l[0].id}')">Abrir termo</button>`;
+        b.innerHTML = `<b>Você tem ${l.length} termo(s) de adesão BPartner aguardando ${session.role === "revenda" ? "a sua confirmação" : "a sua testemunha"}.</b> <button class="btn primary" style="margin-left:8px" onclick="abrirTermoUsuario('${esc(l[0].id)}')">Abrir termo</button>`;
         b.classList.remove("hidden");
     } catch (_) { /* recurso opcional: não atrapalha o painel */ }
 }
@@ -197,8 +197,8 @@ async function abrirTermoUsuario(id) {
             <p style="margin-top:10px"><b>Declaração:</b> ${esc("Declaro ter acompanhado esta adesão e conferido os dados das lojas relacionadas.")}</p>
             <div class="field"><label>Seu nome</label><input id="tsNome" value="${esc(t.representante_nome || "")}"></div>
             <label style="display:block;margin:8px 0"><input type="checkbox" id="tsAceite"> Confirmo a declaração acima como testemunha</label>
-            <button class="btn primary" onclick="enviarTestemunha('${t.id}')">Testemunhar</button>`;
-        else corpo = `${texto}${tabelaLojasTermo(d.lojas)}<h4 style="margin-top:10px">Aprovações</h4>${blocoAprovacoes(d.aprovacoes)}${t.comprovante_path ? `<button class="btn" onclick="abrirComprovanteTermo('${t.id}')">Baixar comprovante (PDF)</button>` : ""}`;
+            <button class="btn primary" onclick="enviarTestemunha('${esc(t.id)}')">Testemunhar</button>`;
+        else corpo = `${texto}${tabelaLojasTermo(d.lojas)}<h4 style="margin-top:10px">Aprovações</h4>${blocoAprovacoes(d.aprovacoes)}${t.comprovante_path ? `<button class="btn" onclick="abrirComprovanteTermo('${esc(t.id)}')">Baixar comprovante (PDF)</button>` : ""}`;
         const ehForm = d.papel === "revenda" && t.status === "aguardando_revenda";
         $("termoCorpo").innerHTML = cab + (ehForm ? texto : "") + corpo;
         if (ehForm) prepararFormularioRevenda();
@@ -209,7 +209,7 @@ function cartaoLoja(l, idx, nova) {
     const rot = nova ? `Loja adicional ${idx + 1}` : (l.cad_nome || "Loja");
     const dica = !nova && l.cad_endereco ? `<div style="font-size:12px;color:var(--muted);margin-bottom:6px">Endereço hoje no cadastro: ${esc(l.cad_endereco)}</div>` : "";
     const uf = sel => `<select class="lj-uf">${UFS_TERMO.map(u => `<option ${u === sel ? "selected" : ""}>${u}</option>`).join("")}</select>`;
-    return `<div class="lj-card" data-id="${nova ? "" : l.id}" data-nova="${nova ? 1 : 0}" style="border:1.5px solid var(--line);border-radius:12px;padding:14px;margin:12px 0;background:#fff">
+    return `<div class="lj-card" data-id="${nova ? "" : esc(l.id)}" data-nova="${nova ? 1 : 0}" style="border:1.5px solid var(--line);border-radius:12px;padding:14px;margin:12px 0;background:#fff">
       <div style="display:flex;justify-content:space-between;align-items:center"><b>${esc(rot)}</b>${nova ? '<button class="btn" type="button" onclick="this.closest(\'.lj-card\').remove()">Remover</button>' : ""}</div>${dica}
       <div class="form-grid">
         <div class="field"><label>Razão social *</label><input class="lj-razao" value="${esc(nova ? "" : (l.cad_nome || ""))}"></div>
@@ -237,7 +237,7 @@ function formularioRevenda(d) {
       <div class="field"><label>Observação (opcional)</label><textarea id="sgObs" rows="2" style="width:100%"></textarea></div>
       <label style="display:block;margin:10px 0"><input type="checkbox" id="sgAceite"> Li o termo acima, declaro representar o grupo e todas as lojas relacionadas e aceito.</label>
       <div id="sgErros" style="color:#e30613;font-size:13px;margin-bottom:8px"></div>
-      <button class="btn primary" onclick="enviarTermoRevenda('${d.termo.id}')">Confirmar termo</button>`;
+      <button class="btn primary" onclick="enviarTermoRevenda('${esc(d.termo.id)}')">Confirmar termo</button>`;
 }
 
 function adicionarLojaTermo() {

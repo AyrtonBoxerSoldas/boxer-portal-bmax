@@ -130,7 +130,7 @@ function renderExtrato() {
 
         html += `<tr class="${cls}">
             <td>${data}</td>
-            <td><span class="tipo-badge ${t.tipo}">${t.tipo}</span></td>
+            <td><span class="tipo-badge ${esc(t.tipo)}">${esc(t.tipo)}</span></td>
             <td>${descricaoMovimentacao(t)}${expira}</td>
             <td style="text-align:right;font-weight:600">${sinal} R$ ${fmtBRL(t.valor)}</td>
             <td style="text-align:right;color:#718096">R$ ${fmtBRL(t.saldo_apos)}</td>
@@ -175,16 +175,20 @@ function renderSaques() {
             ${isRep ? `<td>${esc(s.revenda || "")}</td>` : ""}
             <td style="font-weight:600">R$ ${fmtBRL(s.valor)}</td>
             <td>${tipoLabel}</td>
-            <td><span class="status-badge ${statusCls}">${s.status}</span></td>
+            <td><span class="status-badge ${statusCls}">${esc(s.status)}</span></td>
             <td>${s.codigo_cheque ? `<code>${esc(s.codigo_cheque)}</code>` : "-"}</td>`;
 
         if (isRep && s.status === "pendente") {
             html += `<td>
-                <button class="btn btn-sm btn-approve" onclick="aprovarSaque('${s.id}')">Aprovar</button>
-                <button class="btn btn-sm btn-reject" onclick="recusarSaque('${s.id}')">Recusar</button>
+                <button class="btn btn-sm btn-approve" onclick="aprovarSaque('${esc(s.id)}')">Aprovar</button>
+                <button class="btn btn-sm btn-reject" onclick="recusarSaque('${esc(s.id)}')">Recusar</button>
             </td>`;
         } else if (s.status === "aprovado" && s.codigo_cheque) {
-            html += `<td><button class="btn btn-sm" onclick='gerarChequePDF(${JSON.stringify(s).replace(/'/g,"&#39;")})'>Cheque PDF</button></td>`;
+            // Escapa & antes de ' (varredura de segurança, 2026-12-11, item A1): sem isso, um
+            // "&" literal em algum campo (ex.: nome de revenda "J & J") podia virar, junto com
+            // texto vizinho, uma entidade HTML válida que o navegador decodifica ANTES do JS
+            // ler o atributo onclick — corrompendo o JSON embutido silenciosamente.
+            html += `<td><button class="btn btn-sm" onclick='gerarChequePDF(${JSON.stringify(s).replace(/&/g,"&amp;").replace(/'/g,"&#39;")})'>Cheque PDF</button></td>`;
         } else {
             html += `<td>-</td>`;
         }

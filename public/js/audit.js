@@ -17,7 +17,7 @@ async function loadAuditUsers() {
         const sel = $("adminLogUserFilter");
         if (sel) {
             sel.innerHTML = '<option value="">Todos os usuarios</option>' +
-                AUDIT_USERS.map(u => `<option value="${u.user_id}">${esc(u.username)} (${esc(u.role)})</option>`).join("");
+                AUDIT_USERS.map(u => `<option value="${esc(u.user_id)}">${esc(u.username)} (${esc(u.role)})</option>`).join("");
         }
     } catch (e) { console.error(e); toast("Erro ao carregar usuarios de auditoria", "error"); }
 }

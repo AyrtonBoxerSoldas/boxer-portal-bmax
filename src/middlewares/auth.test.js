@@ -78,6 +78,24 @@ describe("authenticate", () => {
         expect(next).toHaveBeenCalled();
         expect(req.user).toMatchObject({ id: 1, username: "andre", role: "adm" });
     });
+
+    // Varredura de segurança (2026-12-11, item M4): jwt.verify sem
+    // `algorithms` fixo aceita qualquer algoritmo que o próprio token diz
+    // que usa, inclusive "none" (sem assinatura nenhuma) — isso derrubava a
+    // verificação da assinatura por completo.
+    it("rejeita um token assinado com alg:none, mesmo sem erro de assinatura", () => {
+        const header = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
+        const payload = Buffer.from(JSON.stringify({ id: 1, username: "andre", role: "adm" })).toString("base64url");
+        const tokenSemAssinatura = `${header}.${payload}.`;
+        const req = { headers: { authorization: `Bearer ${tokenSemAssinatura}` } };
+        const res = mockRes();
+        const next = jest.fn();
+
+        authenticate(req, res, next);
+
+        expect(res.status).toHaveBeenCalledWith(401);
+        expect(next).not.toHaveBeenCalled();
+    });
 });
 
 describe("authorize", () => {

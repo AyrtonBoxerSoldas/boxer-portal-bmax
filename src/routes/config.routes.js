@@ -82,12 +82,17 @@ router.get("/", async (req, res) => {
         fetchRepresentantesBmax(),
         fetchResponsaveis()
     ]);
+    // Este endpoint é público (chamado antes do login, pra popular o formulário de
+    // Nova Negociação — ver public/js/app.js:populateConfigSelects). Varredura de
+    // segurança (2026-12-11, item B1): o front-end só usa `nome` de cada revenda;
+    // cidade/estado/classe/id/nome_rd (dado de negócio sobre clientes da Boxer) não
+    // tinham motivo nenhum pra sair daqui — nunca eram lidos no cliente.
     res.json({
         representantes: repsBmax,
         responsaveis,
         pcis: PCIS,
         caminhos: CAMINHOS,
-        revendas
+        revendas: revendas.map(r => ({ nome: r.nome }))
     });
 });
 

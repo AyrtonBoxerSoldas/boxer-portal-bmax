@@ -1,13 +1,16 @@
 const express = require("express");
 const { login } = require("../controllers/auth.controller");
-const { loginRateLimit, forgotPasswordRateLimit } = require("../middlewares/rateLimit");
+const { loginRateLimit, loginPorContaRateLimit, forgotPasswordRateLimit } = require("../middlewares/rateLimit");
 const { sendEmail } = require("../services/email.service");
 const { User } = require("../database");
 const { logger } = require("../logger");
 
 const router = express.Router();
 
-router.post("/login", loginRateLimit, login);
+// Dupla camada (M2): por IP (loginRateLimit) e por conta (loginPorContaRateLimit)
+// — sem a segunda, um atacante com vários IPs testa senhas sem limite contra
+// um único usuário.
+router.post("/login", loginRateLimit, loginPorContaRateLimit, login);
 
 router.post("/forgot-password", forgotPasswordRateLimit, async (req, res) => {
     try {

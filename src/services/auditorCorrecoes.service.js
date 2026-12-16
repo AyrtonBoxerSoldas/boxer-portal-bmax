@@ -861,6 +861,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
 
     let n = 0;
     for (let raw of cards) {
+        if (!dentroDaJanelaPortal(raw)) continue;   // fora da janela do Portal: o laço nem olha (sem gastar cota nem gerar erro da trava)
         let c = estadoDoCard(raw, membros);
         const naoInd = ehNaoIndustria(raw);
         if (!FASES_ABERTAS.has(c.fase) && !(inseridas.has(c.id) && deveRemoverEtiquetaInserida(c, true))) continue;

@@ -7,7 +7,9 @@ metadata:
 
 # Auditor diário do Portal BMax (publicado em 25/11/2026)
 
-**Regra do André:** o auditor NUNCA corrige nada. Só sinaliza a divergência; depois o André e eu corrigimos juntos. Não há correção automática de saldo nem de card.
+**ATENÇÃO (17/12/2026): este arquivo é o histórico de 25/11.** Desde 03/12 o agente CORRIGE no Pipefy só o que as regras permitem (campos vazios, CEP, etiqueta, responsável, representante, PCI/segmento…), dentro da janela e fora de Perdidos; nunca corrige Valor total, classe preenchida, saldo ou cashback. Regras e estado atual: `project_bmax_agente_unico_estado_2026_12_17.md`.
+
+**Regra original (25/11):** o auditor NUNCA corrige nada. Só sinaliza a divergência. Não há correção automática de saldo nem de cashback.
 
 ## Como funciona
 - Roda 2x/dia por cron: `/api/cron/auditor?rodada=manha` às 09:00 UTC (06h Brasília) e `?rodada=tarde` às 16:00 UTC (13h Brasília), no `vercel.json`. Autenticado por `CRON_SECRET` ou `CRON_TRIGGER_KEY`. `?dry=1` simula sem gravar nem enviar.

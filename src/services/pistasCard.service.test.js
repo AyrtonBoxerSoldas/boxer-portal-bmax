@@ -18,6 +18,12 @@ describe("extrairPistas", () => {
         expect(extrairPistas("sem nada").quantidade).toBeNull();
         expect(extrairPistas("preço 1500 reais").quantidade).toBeNull();
     });
+    test("processo de solda citado sem modelo (17/12/2026, achado real card 1490303625)", () => {
+        expect(extrairPistas("Solda lataria... Indicada linha MIG da Boxer.").processos).toEqual(["MIG"]);
+        expect(extrairPistas("corte Plasma e solda TIG").processos).toEqual(["Plasma", "TIG"]);
+        expect(extrairPistas("quer uma multiprocesso ou multi-processo").processos).toEqual(["Multiprocesso"]);
+        expect(extrairPistas("sem processo nenhum citado").processos).toEqual([]);
+    });
 });
 
 describe("textoDosComentarios", () => {

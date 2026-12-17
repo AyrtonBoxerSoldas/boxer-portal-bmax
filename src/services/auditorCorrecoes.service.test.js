@@ -155,7 +155,13 @@ describe("caminho dos comentários (regra 'Boxer vende' de 03/12/2026)", () => {
 
 describe("CEP vazio (03/12/2026)", () => {
     const opcoes = { segmento: [], estado: [] };
-    it("CEP digitado no campo Cidade vai para o CEP e a cidade vem do CEP", () => {
+        it("Indústria com CEP mas sem Estado/Cidade: completa pelo CEP/CNPJ (card Flavio Alves, BA)", () => {
+        const opc = { segmento: [], estado: ["Bahia (BA)", "São Paulo (SP)"] };
+        const r = C.planejarCampos({ c: { cep: "48970000", cidade: "", estado: "" }, analise: { geo: { uf: "BA", cidade: "SENHOR DO BONFIM", cep: "48970000" } }, opcoes: opc, soCep: true });
+        expect(r.map(x => [x.campo, x.para])).toEqual([["estado", "Bahia (BA)"], ["cidade", "Senhor Do Bonfim"]]);
+        expect(C.planejarCampos({ c: { cep: "48970000", cidade: "Senhor do Bonfim", estado: "Bahia (BA)" }, analise: { geo: { uf: "BA", cidade: "Senhor do Bonfim" } }, opcoes: opc, soCep: true })).toEqual([]);
+    });
+it("CEP digitado no campo Cidade vai para o CEP e a cidade vem do CEP", () => {
         const r = C.planejarCampos({ c: { cep: "", cidade: "CEP 18730-000", segmento: "x", estado: "y" }, analise: null, opcoes, cepInfo: { cidade: "Itaí" }, soCep: true });
         expect(r).toEqual([expect.objectContaining({ campo: "cep", para: "18730000" }), expect.objectContaining({ campo: "cidade", para: "Itaí" })]);
     });

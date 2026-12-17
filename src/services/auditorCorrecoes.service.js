@@ -173,7 +173,14 @@ function planejarCampos({ c, analise, opcoes, cepInfo = null, soCep = false, cep
             if (/^\s*cep\b/i.test(c.cidade || "") && analise.geo.cidade) out.push({ campo: "cidade", rotulo: "Cidade", de: c.cidade, para: String(analise.geo.cidade).toLowerCase().replace(/(^|\s)(\S)/g, (x, a, b) => a + b.toUpperCase()), origem: "o campo tinha um CEP inválido em vez da cidade; cidade do cadastro do CNPJ" });
         }
     }
-    if (soCep) return out;
+    // Estado e Cidade vazios (CEP já preenchido ou recém-achado): vêm do CEP/CNPJ (André, 17/12/2026). Sem Estado a conta da classe de preço assumia SP.
+    const geoEstadoCidade = () => {
+        const g = (analise && analise.geo) || {}; const sai = [];
+        if (!c.estado && g.uf) { const o = (opcoes.estado || []).find(x => x.endsWith(`(${g.uf})`)); if (o) sai.push({ campo: "estado", rotulo: "Estado", de: null, para: o, origem: "UF do CEP/CNPJ" }); }
+        if (!c.cidade && g.cidade && !out.some(x => x.campo === "cidade")) { const cid = String(g.cidade); sai.push({ campo: "cidade", rotulo: "Cidade", de: null, para: cid === cid.toUpperCase() ? cid.toLowerCase().replace(/(^|\s)(\S)/g, (x, a2, b2) => a2 + b2.toUpperCase()) : cid, origem: "cidade do CEP/CNPJ" }); }
+        return sai;
+    };
+    if (soCep) { for (const x of geoEstadoCidade()) out.push(x); return out; }
     if (!c.segmento && r.segmentoSugerido && analise.produto && !analise.produto.fraca && analise.produto.confianca === "alta") {   // Segmento só com CERTEZA (confiança alta do Motor)
         const o = (opcoes.segmento || []).find(x => semAcento(x) === semAcento(r.segmentoSugerido));
         if (o) out.push({ campo: "segmento_de_produto", rotulo: "Segmento de produto", de: null, para: o });
@@ -183,6 +190,7 @@ function planejarCampos({ c, analise, opcoes, cepInfo = null, soCep = false, cep
         const o = (opcoes.estado || []).find(x => x.endsWith(`(${uf})`));
         if (o) out.push({ campo: "estado", rotulo: "Estado", de: null, para: o });
     }
+    for (const x of geoEstadoCidade()) if (x.campo === "cidade") out.push(x);
     return out;
 }
 
@@ -956,7 +964,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             const _neg = d.papeis.get(String(campoDoCard(raw, "cnpj")).replace(/\D/g, ""));
             const recente = !!(_neg && _neg.em && Date.now() - new Date(_neg.em) <= 60 * 86400000 && Math.abs(new Date(raw.created_at) - new Date(_neg.em)) <= 3 * 86400000);
             const ehDeRevenda = c.etiquetas.includes("RD: BMAX") || /^PCI1[3-6]$/.test(A.pciKey(c.pci)) || recente;
-            let precisaCampos = (ehDeRevenda && (!c.segmento || !c.estado)) || !c.cep;
+            let precisaCampos = (ehDeRevenda && (!c.segmento || !c.estado)) || !c.cep || !c.estado || !c.cidade;
             // o cache do Portal pode estar defasado: antes de gravar, relê o card ao vivo e refaz a conta (evita regravar e comentar em dobro)
             if (aplicar && (precisaResp || precisaCampos)) {
                 const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { id title created_at current_phase { name } labels { id name } assignees { id name email } fields { name value field { id } } } }`, { id: c.id })).card;
@@ -964,7 +972,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
                     raw = vivo; c = estadoDoCard(vivo, membros);
                     precisaResp = pciErrado(vivo) || pciViaMotor || (revendaNova ? true : !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0] && !(/^PCI12A?$/.test(A.pciKey(c.pci)) && c.header[0] !== EMAIL_ANDRE)));
                     if (pciViaMotor && A.pciKey(c.pci)) pciViaMotor = false, precisaResp = revendaNova ? precisaResp : !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0]);
-                    precisaCampos = (ehDeRevenda && (!c.segmento || !c.estado)) || !c.cep;
+                    precisaCampos = (ehDeRevenda && (!c.segmento || !c.estado)) || !c.cep || !c.estado || !c.cidade;
                 }
             }
             if (naoInd) { if (!revendaNova) precisaResp = false; precisaCampos = !c.cep || !c.estado || !c.cidade; }   // RD: Revenda/BMAX: só roteamento de revenda e dados básicos (sem PCI/segmento)

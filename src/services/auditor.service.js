@@ -295,7 +295,7 @@ function achadosClasseXNota(linhas, tab, CN) {
         const atual = campo("classe_de_pre_o").trim();
         const n = /^classe\s*(\d)$/i.exec(atual);
         if (!n || !itens.length) continue;
-        const uf = (/\(([A-Z]{2})\)/.exec(campo("estado")) || [])[1] || null;
+        const uf = (/\(([A-Z]{2})\)/.exec(campo("estado")) || [])[1] || null; if (!uf) continue;   // sem Estado a tabela de preços assumia SP e dava classe errada (card Flavio Alves, BA, 17/12/2026): sem UF não compara
         const r = CN.classePelaNota(itens, uf, tab);
         if (!r.classe || r.classe === Number(n[1])) continue;
         const resp = ((raw.assignees || [])[0] || {}).name || campo("respons_vel").replace(/[\[\]"]/g, "");

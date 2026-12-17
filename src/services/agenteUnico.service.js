@@ -36,13 +36,13 @@ function modos(env = process.env) {
     return { origem: modoUnico(env) ? "AGENTE_MODO" : "chaves antigas (AGENTE_PCI_MODO e AUDITOR_CORRECOES)", rapido: runner.modoAtual(env), correcoes: corr.modoAtual(env) };
 }
 
-async function rodar({ escopo = "completo", rodada = "manual", dryRun = false, regra = null } = {}) {
+async function rodar({ escopo = "completo", rodada = "manual", dryRun = false, regra = null, cardId = null } = {}) {
     if (escopo === "rapido") {
         const runner = require("./motorPciRunner.service");
         if (runner.modoAtual() === "desligado") return { agente: "unico", escopo, modo: "desligado", resumo: "agente desligado (AGENTE_MODO / AGENTE_PCI_MODO)" };
         return { agente: "unico", escopo, ...(await runner.rodar()) };
     }
-    if (escopo === "completo") return { agente: "unico", escopo, ...(await require("./auditor.service").rodarAuditoria({ rodada, dryRun })) };
+    if (escopo === "completo") return { agente: "unico", escopo, ...(await require("./auditor.service").rodarAuditoria({ rodada, dryRun, cardId })) };
     if (escopo === "prazo") {
         const r = REGRAS_PRAZO[regra];
         if (!r) throw new Error(`regra de prazo inválida: ${regra} (use ${Object.keys(REGRAS_PRAZO).join(", ")})`);

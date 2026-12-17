@@ -73,8 +73,24 @@ async function classificarMaquina(texto, opts = {}) {
         const r = rs[0];
         return { tipo: rs.some(x => x.tipo === "consumivel") ? "consumivel" : "acessorio", fonte: r.fonte, item: lista.join(", "), modelo: r.modelo || null };
     }
-    if (rs.every(r => r.tipo === "equipamento")) return { tipo: "equipamento", fonte: rs[0].fonte, item: lista.join(", ") };
+    if (rs.every(r => r.tipo === "equipamento")) {
+        const modelos = new Set(rs.map(r => r.modelo).filter(Boolean));
+        return { tipo: "equipamento", fonte: rs[0].fonte, item: lista.join(", "), modelo: modelos.size === 1 ? [...modelos][0] : null };
+    }
     return { tipo: null, fonte: null, item: lista.join(", ") };
 }
 
-module.exports = { classificarMaquina, carregar, casa, tokens, separar, tipoDaCategoria, _limparCache: () => { _cache = null; } };
+// MODELO EXATO (André, 17/12/2026, "produto provável"): acha, num texto livre (ex.: um código de modelo citado na Aplicação/Notas/conversa), um
+// EQUIPAMENTO único da Tabela de Preços Boxer. Só considera itens tipo "equipamento" — peças de reposição/acessórios que citam o mesmo modelo no
+// nome (ex.: "Placa de controle principal ALUTIG200ACDC", "Pedal controle remoto ALUTIG170 e 200ACDC") não contam, senão o modelo vira ambíguo à
+// toa (achado real: card 1490090485, "ALUTIG 200 AC/DC", 17/12/2026). Bate em mais de uma máquina diferente = ambíguo, não adivinha (devolve null).
+async function encontrarModeloExato(texto, opts = {}) {
+    if (!texto) return null;
+    const itens = opts.itens || await carregar();
+    const achados = itens.filter(p => p.tipo === "equipamento" && casa(texto, p));
+    if (!achados.length) return null;
+    const modelos = new Set(achados.map(a => a.modelo));
+    return modelos.size === 1 ? achados[0].modelo : null;
+}
+
+module.exports = { classificarMaquina, encontrarModeloExato, carregar, casa, tokens, separar, tipoDaCategoria, _limparCache: () => { _cache = null; } };

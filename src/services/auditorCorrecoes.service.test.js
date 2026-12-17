@@ -423,3 +423,73 @@ describe("segmentoPelaAnalise (14/12/2026)", () => {
         expect(C.segmentoPelaAnalise(null, ["Máquinas"])).toBeNull();
     });
 });
+
+describe("produtoProvavelPelaAnalise (17/12/2026)", () => {
+    const Catalogo = require("./catalogoProdutos.service");
+    const OPCOES = ["Máquinas", "Laser", "Robo", "Não se aplica"];
+    const an = (seg, confianca, { fraca = false, catalogoModelo = null, tipoProduto = "x" } = {}) => ({
+        resultado: { segmentoSugerido: seg },
+        produto: seg ? { produto: tipoProduto, confianca, fraca } : null,
+        catalogo: catalogoModelo ? { modelo: catalogoModelo } : null,
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    test("confiança alta e modelo exato batendo no texto: devolve o modelo da Tabela de Preços", async () => {
+        jest.spyOn(Catalogo, "encontrarModeloExato").mockImplementation(async t => (t === "ALUTIG350" ? "ALUTIG 350 AC/DC" : null));
+        const r = await C.produtoProvavelPelaAnalise(an("Máquinas", "alta"), ["ALUTIG350"], OPCOES);
+        expect(r).toBe("ALUTIG 350 AC/DC");
+    });
+
+    test("confiança alta sem modelo no texto, mas resolvido na Máquina de interesse (catálogo): devolve esse modelo", async () => {
+        jest.spyOn(Catalogo, "encontrarModeloExato").mockResolvedValue(null);
+        const r = await C.produtoProvavelPelaAnalise(an("Laser", "alta", { catalogoModelo: "Laser LQ1550" }), [], OPCOES);
+        expect(r).toBe("Laser LQ1550");
+    });
+
+    test("confiança alta mas nenhum modelo exato identificável: cai pro segmento", async () => {
+        jest.spyOn(Catalogo, "encontrarModeloExato").mockResolvedValue(null);
+        const r = await C.produtoProvavelPelaAnalise(an("Robo", "alta"), ["XYZ"], OPCOES);
+        expect(r).toBe("Robo");
+    });
+
+    test("confiança média ou fraca: nem tenta achar modelo exato, vai direto pro segmento", async () => {
+        const spy = jest.spyOn(Catalogo, "encontrarModeloExato").mockResolvedValue("NÃO DEVERIA SER USADO");
+        expect(await C.produtoProvavelPelaAnalise(an("Máquinas", "media"), ["ALUTIG350"], OPCOES)).toBe("Máquinas");
+        expect(await C.produtoProvavelPelaAnalise(an("Máquinas", "alta", { fraca: true }), ["ALUTIG350"], OPCOES)).toBe("Máquinas");
+        expect(spy).not.toHaveBeenCalled();
+    });
+
+    test("sem produto nenhum identificado pelo Motor: null", async () => {
+        expect(await C.produtoProvavelPelaAnalise(an(null, null), [], OPCOES)).toBeNull();
+        expect(await C.produtoProvavelPelaAnalise(null, [], OPCOES)).toBeNull();
+    });
+
+    test("segmento sugerido não bate com nenhuma opção do Pipefy: null (não força um valor fora da lista)", async () => {
+        jest.spyOn(Catalogo, "encontrarModeloExato").mockResolvedValue(null);
+        const r = await C.produtoProvavelPelaAnalise(an("Laser", "media"), [], ["Máquinas"]);
+        expect(r).toBeNull();
+    });
+
+    describe("processo de solda sem modelo exato (17/12/2026, achado real card 1490303625)", () => {
+        test("confiança alta, tipo máquina, sem modelo mas um único processo citado: segmento + processo", async () => {
+            jest.spyOn(Catalogo, "encontrarModeloExato").mockResolvedValue(null);
+            const r = await C.produtoProvavelPelaAnalise(an("Máquinas", "alta", { tipoProduto: "maquina" }), [], OPCOES, ["MIG"]);
+            expect(r).toBe("Máquinas (MIG)");
+        });
+        test("mais de um processo citado (ambíguo): não adivinha, cai pro segmento puro", async () => {
+            jest.spyOn(Catalogo, "encontrarModeloExato").mockResolvedValue(null);
+            const r = await C.produtoProvavelPelaAnalise(an("Máquinas", "alta", { tipoProduto: "maquina" }), [], OPCOES, ["MIG", "TIG"]);
+            expect(r).toBe("Máquinas");
+        });
+        test("tipo laser/robô não ganha o processo (subdivisão só existe pra máquina)", async () => {
+            jest.spyOn(Catalogo, "encontrarModeloExato").mockResolvedValue(null);
+            const r = await C.produtoProvavelPelaAnalise(an("Laser", "alta", { tipoProduto: "laser" }), [], OPCOES, ["MIG"]);
+            expect(r).toBe("Laser");
+        });
+        test("modelo exato encontrado tem prioridade sobre o processo", async () => {
+            jest.spyOn(Catalogo, "encontrarModeloExato").mockImplementation(async t => (t === "ALUTIG200" ? "ALUTIG 200 AC/DC" : null));
+            const r = await C.produtoProvavelPelaAnalise(an("Máquinas", "alta", { tipoProduto: "maquina" }), ["ALUTIG200"], OPCOES, ["MIG"]);
+            expect(r).toBe("ALUTIG 200 AC/DC");
+        });
+    });
+});

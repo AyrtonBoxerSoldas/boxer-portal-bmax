@@ -644,7 +644,14 @@ async function verificarVendidos(cards, d, opts = {}) {
             const aSeg = await obterAn();
             const nomeSeg = segmentoPelaAnalise(aSeg, (await opcoesRevendaRep(d).catch(() => ({}))).segmento);
             if (nomeSeg) planos.push({ campo: "segmento_de_produto", rotulo: "Segmento de produto", lacuna: null, para: nomeSeg, origem: "produto identificado pela máquina de interesse (Motor PCI)" });
-        }        // CLASSE DE PREÇO VAZIA (André, 10/12/2026): sai do preço da nota do ZEN ligada ao card (classePrecoNota.service.js); sem nota ou preço fora da tabela, diz o motivo
+        }
+        // PRODUTO PROVÁVEL (André, 17/12/2026): campo "Produtos" vazio — modelo exato com confiança alta, senão o segmento (ver produtoProvavelPelaAnalise)
+        if (!acess && !campoDoCard(raw, "produtos").trim()) {
+            const aProd = await obterAn();
+            const valorProd = aProd && await produtoProvavelPelaAnalise(aProd, pistas.modelos, (await opcoesRevendaRep(d).catch(() => ({}))).segmento, pistas.processos);
+            if (valorProd) planos.push({ campo: "produtos", rotulo: "Produtos", lacuna: null, para: valorProd, origem: "produto provável identificado pelo Motor PCI (modelo citado no card/conversa, ou o segmento quando o modelo exato não é conhecido)" });
+        }
+        // CLASSE DE PREÇO VAZIA (André, 10/12/2026): sai do preço da nota do ZEN ligada ao card (classePrecoNota.service.js); sem nota ou preço fora da tabela, diz o motivo
         let motivoClasse = null;
         // Só vendas fechadas a partir de 01/12/2026 (a tabela 2 atual); nota do ZEN primeiro, sem nota o Valor total do card (só a máquina listada).
         const fechouDesde = !!(dt && dt >= new Date(`${require("./classePrecoNota.service").CLASSE_DESDE}T00:00:00-03:00`));   // data de fechamento ou entrada na fase vendida
@@ -807,6 +814,27 @@ function segmentoPelaAnalise(analise, opcoesSegmento = []) {
     const k = semAcento(sug).trim();
     return (opcoesSegmento || []).find(o => semAcento(o).trim() === k) || null;
 }
+// PRODUTO PROVÁVEL (André, 17/12/2026): junto do Segmento de produto, tenta um "palpite" pro campo "Produtos" — nunca sobrescreve um valor já
+// existente (só completa vazio, no call site). Com confiança ALTA do Motor (e não "fraca"), tenta achar o modelo EXATO citado no card/conversa
+// ou já resolvido na "Máquina de interesse", batendo contra a Tabela de Preços Boxer (catalogoProdutos.service.js) — ambíguo (bate em mais de um
+// modelo) não adivinha. Sem modelo exato, mas com o PROCESSO de solda citado em texto livre sem código (ex.: "indicada linha MIG da Boxer") e um
+// SÓ processo citado (mais de um = ambíguo, não adivinha), soma com o segmento: "Máquinas (MIG)" — só pra máquina, laser/robô não têm essa
+// subdivisão (André, 17/12/2026, achado real: card 1490303625, "Freitas e Torres"). Sem nada disso, ou com confiança menor que alta, cai pro
+// segmento puro (Máquinas/Laser/Robo) — a mesma certeza que já bastaria pro campo Segmento de produto.
+async function produtoProvavelPelaAnalise(analise, pistasModelos = [], opcoesSegmento = [], pistasProcessos = []) {
+    const prod = analise && analise.produto;
+    if (!prod || !prod.produto) return null;
+    const segmentoOpcao = segmentoPelaAnalise(analise, opcoesSegmento);
+    if (prod.confianca === "alta" && !prod.fraca) {
+        for (const texto of pistasModelos) {
+            const modelo = await Catalogo.encontrarModeloExato(texto);
+            if (modelo) return modelo;
+        }
+        if (analise.catalogo && analise.catalogo.modelo) return analise.catalogo.modelo;
+        if (prod.produto === "maquina" && segmentoOpcao && pistasProcessos.length === 1) return `${segmentoOpcao} (${pistasProcessos[0]})`;
+    }
+    return segmentoOpcao;
+}
 // DOIS CAMPOS DE CEP (André, 14/12/2026): "CEP" (número, campo antigo) e "CEP da empresa" (texto, com hífen). Os dois ficam sempre preenchidos: o que estiver preenchido copia para o vazio.
 // Só mexe quando exatamente um dos dois tem valor; nunca troca valor existente.
 const MAX_ESPELHO_CEP_POR_RODADA = 60;
@@ -819,7 +847,10 @@ function planejarEspelhoCep(raw) {
     if (!cep && emp.length === 8) return { campo: "cep", rotulo: "CEP", de: "", para: emp };
     return null;
 }
-async function rodar({ modo = modoAtual(), deps = {} } = {}) {
+// cardId (André, 17/12/2026): roda a rodada inteira só pra ESSE card, pra testar/conferir uma regra nova (ex.: "produto provável") sem esperar
+// o rodízio nem gastar a cota dos outros cards. Acha no cache do Portal; se ainda não estiver lá (card novo), busca ao vivo no Pipefy. Não muda
+// nada do resto do comportamento (modo, trava da janela, etc.) — só estreita a lista de cards examinados pra 1.
+async function rodar({ modo = modoAtual(), deps = {}, cardId = null } = {}) {
     const sequelize = (deps.sequelize || require("../database").sequelize);
     const P = require("./pipefy.service");
     const d = {
@@ -830,10 +861,20 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
     const aplicar = modo === "ligado";
     if (aplicar) await garantirTabela(sequelize);
 
-    // cards do pipe (cache do Portal, já atualizado pela leitura do próprio auditor) e membros
-    try { await require("./rd.leads.service").fetchAllDealsFromRD(); } catch (e) { /* segue com o que há no cache */ }
-    const linhas = await sequelize.query(`SELECT card FROM bmax_pipefy_cache_cards WHERE pipe = :p`, { replacements: { p: PIPE_NOME }, type: QueryTypes.SELECT });
-    const cards = linhas.map(r => (typeof r.card === "string" ? JSON.parse(r.card) : r.card));
+    const buscarCardAoVivo = id => d.pipefyFetch(`query($id: ID!) { card(id: $id) { id title created_at updated_at pipe { id name } current_phase { id name } fields { name value field { id } } assignees { id name email } labels { id name } } }`, { id }).then(r => r.card);
+    let cards;
+    if (cardId) {
+        // card único (André, 17/12/2026): busca SÓ esse card, direto e ao vivo — nunca recarrega o cache do pipe inteiro (fetchAllDealsFromRD),
+        // que custaria uma varredura completa de milhares de cards (e cota da API) só pra testar 1.
+        const alvo = await buscarCardAoVivo(cardId).catch(() => null);
+        if (!alvo) throw new Error(`card ${cardId} não encontrado ao vivo no Pipefy`);
+        cards = [alvo];
+    } else {
+        // cards do pipe (cache do Portal, já atualizado pela leitura do próprio auditor) e membros
+        try { await require("./rd.leads.service").fetchAllDealsFromRD(); } catch (e) { /* segue com o que há no cache */ }
+        const linhas = await sequelize.query(`SELECT card FROM bmax_pipefy_cache_cards WHERE pipe = :p`, { replacements: { p: PIPE_NOME }, type: QueryTypes.SELECT });
+        cards = linhas.map(r => (typeof r.card === "string" ? JSON.parse(r.card) : r.card));
+    }
     // TRAVA GERAL (André, 15/12/2026): nenhuma gravação (campo, responsável, comentário, etiqueta) em card fora da janela do Portal, qualquer que seja o passo.
     // Card em "Perdidos" também é intocável (André, 15/12/2026): quem está lá já é o fim, qualquer que seja a data de criação.
     const idsForaDaJanela = new Set(cards.filter(raw => !dentroDaJanelaPortal(raw) || /^perdidos/i.test(String(raw.current_phase && raw.current_phase.name || ""))).map(raw => String(raw.id)));
@@ -965,18 +1006,24 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
             const recente = !!(_neg && _neg.em && Date.now() - new Date(_neg.em) <= 60 * 86400000 && Math.abs(new Date(raw.created_at) - new Date(_neg.em)) <= 3 * 86400000);
             const ehDeRevenda = c.etiquetas.includes("RD: BMAX") || /^PCI1[3-6]$/.test(A.pciKey(c.pci)) || recente;
             let precisaCampos = (ehDeRevenda && (!c.segmento || !c.estado)) || !c.cep || !c.estado || !c.cidade;
+            // PRODUTO PROVÁVEL (André, 17/12/2026): DESACOPLADO do passo de Segmento/Estado acima — esse só vale pra card de revenda incompleto,
+            // mas "Produtos" vazio pode acontecer em QUALQUER card aberto (industrial ou não), inclusive um que já tem Segmento/Estado/CEP certos
+            // (caso real: "Simone Cristiani Passos", 1490090485 — Segmento "Máquinas" já preenchido, Produtos vazio). Só olha card industrial
+            // (naoInd é filtrado de novo mais abaixo, na aplicação, mas calcular aqui já evita trabalho à toa pra card de revenda/BMAX).
+            let precisaProduto = !naoInd && !campoDoCard(raw, "produtos").trim();
             // o cache do Portal pode estar defasado: antes de gravar, relê o card ao vivo e refaz a conta (evita regravar e comentar em dobro)
-            if (aplicar && (precisaResp || precisaCampos)) {
+            if (aplicar && (precisaResp || precisaCampos || precisaProduto)) {
                 const vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { id title created_at current_phase { name } labels { id name } assignees { id name email } fields { name value field { id } } } }`, { id: c.id })).card;
                 if (vivo) {
                     raw = vivo; c = estadoDoCard(vivo, membros);
                     precisaResp = pciErrado(vivo) || pciViaMotor || (revendaNova ? true : !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0] && !(/^PCI12A?$/.test(A.pciKey(c.pci)) && c.header[0] !== EMAIL_ANDRE)));
                     if (pciViaMotor && A.pciKey(c.pci)) pciViaMotor = false, precisaResp = revendaNova ? precisaResp : !(c.header.length === 1 && c.form.length === 1 && c.header[0] === c.form[0]);
                     precisaCampos = (ehDeRevenda && (!c.segmento || !c.estado)) || !c.cep || !c.estado || !c.cidade;
+                    precisaProduto = !naoInd && !campoDoCard(vivo, "produtos").trim();
                 }
             }
-            if (naoInd) { if (!revendaNova) precisaResp = false; precisaCampos = !c.cep || !c.estado || !c.cidade; }   // RD: Revenda/BMAX: só roteamento de revenda e dados básicos (sem PCI/segmento)
-            if (!precisaResp && !precisaCampos) { if (comentarios.length && aplicar) await d.createComment(c.id, "🤖 Auditor: " + comentarios.join(" ")); continue; }
+            if (naoInd) { if (!revendaNova) precisaResp = false; precisaCampos = !c.cep || !c.estado || !c.cidade; precisaProduto = false; }   // RD: Revenda/BMAX: só roteamento de revenda e dados básicos (sem PCI/segmento/produto)
+            if (!precisaResp && !precisaCampos && !precisaProduto) { if (comentarios.length && aplicar) await d.createComment(c.id, "🤖 Auditor: " + comentarios.join(" ")); continue; }
             if (precisaResp) {
                 const v = revendaNova
                     ? await require("./revendaLeads.service").rotearLeadRevenda(raw, c, d)
@@ -1010,10 +1057,11 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
                 }
             }
 
-            // 4) Segmento e Estado que faltam em card de revenda (o Motor identifica o produto pela máquina e a UF pelo CNPJ/CEP)
-            if (precisaCampos) {
+            // 4) Segmento e Estado que faltam em card de revenda (o Motor identifica o produto pela máquina e a UF pelo CNPJ/CEP);
+            // também entra aqui só por causa de "Produtos" vazio (precisaProduto), mesmo sem precisar de Segmento/Estado/CEP.
+            if (precisaCampos || precisaProduto) {
                 const analise = await analisarSeguro(raw, d);
-                if (!analise) { res.erros.push({ card: c.id, erro: "motor indisponível para completar Segmento/Estado" }); }
+                if (!analise) { res.erros.push({ card: c.id, erro: "motor indisponível para completar Segmento/Estado/Produto" }); }
                 else {
                     if (!d._opcoes) { const r = await d.pipefyFetch(`query($id: ID!) { pipe(id: $id) { start_form_fields { id options } } }`, { id: PIPE_ID }); const f = id => ((r.pipe.start_form_fields.find(x => x.id === id) || {}).options) || []; d._opcoes = { segmento: f("segmento_de_produto"), estado: f("estado") }; }
                     let cepInfo = null;
@@ -1027,7 +1075,14 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
                     }
                     if (mc) { try { d._cacheMotor = d._cacheMotor || { cache: { cep: new Map(), cnpj: new Map() } }; const ri = await d.motor.consultarCep(mc[1] + mc[2], d._cacheMotor); if (ri && ri.existe) cepInfo = { cidade: ri.cidade || ri.localidade || null }; } catch (e) { cepInfo = null; } }
                     const campos = planejarCampos({ c, analise, opcoes: d._opcoes, cepInfo, soCep: !(ehDeRevenda || naoInd), cepTexto });
-                    for (const x of campos.filter(x => !naoInd || !["segmento_de_produto", "perfil_pci", "revenda_loja"].includes(x.campo))) {
+                    // PRODUTO PROVÁVEL (André, 17/12/2026, desacoplado do Segmento): roda em QUALQUER card aberto industrial com "Produtos" vazio,
+                    // tenha ou não falta de Segmento/Estado/CEP (ver precisaProduto acima).
+                    if (precisaProduto) {
+                        const psProd = Pistas.extrairPistas([campoDoCard(raw, "notas"), campoDoCard(raw, "aplica_o"), campoDoCard(raw, "hist_rico_da_conversa"), campoDoCard(raw, "produto_recomendado"), Pistas.textoDosComentarios(await comentariosDe(c.id, d))]);
+                        const valorProd = await produtoProvavelPelaAnalise(analise, psProd.modelos, d._opcoes.segmento, psProd.processos);
+                        if (valorProd) campos.push({ campo: "produtos", rotulo: "Produtos", de: null, para: valorProd });
+                    }
+                    for (const x of campos.filter(x => !naoInd || !["segmento_de_produto", "perfil_pci", "revenda_loja", "produtos"].includes(x.campo))) {
                         n++;
                         if (aplicar) { await d.updateCardField(c.id, x.campo, x.para); await registrar(c, "campo", x.campo, x.de, x.para, "completado pelo Motor a partir da máquina/CNPJ"); comentarios.push(`${x.rotulo} preenchido: ${x.para} (${x.origem || "identificado pelo Motor a partir da máquina de interesse/CNPJ"}).`); }
                         feito(c, `${aplicar ? "preencheu" : "preencheria"} ${x.rotulo}: ${x.para}`);
@@ -1109,7 +1164,7 @@ async function rodar({ modo = modoAtual(), deps = {} } = {}) {
 }
 
 module.exports = {
-    segmentoPelaAnalise, planejarSemPciPorSegmento, planejarEspelhoCep, planejarDuplicidadeCnpj, planejarRevendaRep, verificarAcessoriosAbertos, rodizioInicio, girar, porqueNaoPreencheu, maquinaDosTextos,
+    segmentoPelaAnalise, produtoProvavelPelaAnalise, planejarSemPciPorSegmento, planejarEspelhoCep, planejarDuplicidadeCnpj, planejarRevendaRep, verificarAcessoriosAbertos, rodizioInicio, girar, porqueNaoPreencheu, maquinaDosTextos,
     rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
     ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, tipoFunil, ehNaoIndustria, verificarRepresentanteBmax, limparFunilDuplo, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
 };

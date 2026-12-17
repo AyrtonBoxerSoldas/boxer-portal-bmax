@@ -963,8 +963,11 @@ function montarEmail({ novos = [], pendentes = [], lembretes = [], abertosTotal 
 
 // ─── Execução ─────────────────────────────────────────────────────────────────────────────────────────────
 
+// cardId (André, 17/12/2026): modo de teste pra UM card só — roda só as correções automáticas (etiqueta/responsável/segmento/produto/PCI/...)
+// pra esse card e devolve na hora, sem rodar as outras checagens do auditor (NF do ZEN, leads sem CNPJ, etc.) nem mandar o e-mail diário.
 // dryRun: roda as checagens e devolve o resultado, sem gravar nada e sem enviar e-mail.
-async function rodarAuditoria({ rodada = "manual", dryRun = false } = {}) {
+async function rodarAuditoria({ rodada = "manual", dryRun = false, cardId = null } = {}) {
+    if (cardId) return { ok: true, cardId, correcoes: await Corr.rodar({ modo: dryRun ? "simulacao" : Corr.modoAtual(), cardId }) };
     const t0 = Date.now();
     const ctx = criarContexto({ dryRun, rodada });
     const atuais = [], checagensOk = [], tempos = [];

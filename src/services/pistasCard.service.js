@@ -20,7 +20,12 @@ function textoDosComentarios(comentarios) {
         .join("\n");
 }
 
-// { ceps: ["13015000"], cnpjs: ["11222333000181"], quantidade: 2|null, modelos: ["LQ1250"] } — tudo na ordem em que aparece, sem repetir.
+// Processo de solda citado em texto livre, sem modelo/código (ex.: "indicada linha MIG da Boxer") — usado pelo auditor como nível intermediário
+// entre o segmento genérico ("Máquinas") e o modelo exato (André, 17/12/2026, achado real: card 1490303625, "Freitas e Torres").
+const NOME_PROCESSO = { mig: "MIG", mag: "MAG", tig: "TIG", plasma: "Plasma", multiprocesso: "Multiprocesso" };
+const RE_PROCESSO = /\bmig\b|\bmag\b|\btig\b|\bplasma\b|\bmultiprocesso\b|\bmulti-processo\b/g;
+
+// { ceps: ["13015000"], cnpjs: ["11222333000181"], quantidade: 2|null, modelos: ["LQ1250"], processos: ["MIG"] } — tudo na ordem em que aparece, sem repetir.
 function extrairPistas(textos) {
     const t = (Array.isArray(textos) ? textos : [textos]).filter(Boolean).join("\n");
     const uniq = a => [...new Set(a)];
@@ -32,7 +37,8 @@ function extrairPistas(textos) {
     const q = /(?<![\d.])(\d{1,3})\s*(?:x\s*)?(m[aá]quinas?|equipamentos?|unidades?|rob[oô]s?|lasers?)\b/i.exec(t);
     const quantidade = q && Number(q[1]) > 0 ? Number(q[1]) : null;
     const modelos = uniq([...semAcento(t).matchAll(/\b(?:lq|rm)\s?-?\d{3,4}\b|\bhardmig\s?\d{3}\w*|\balutig\s?\d{3}\w*/g)].map(m => m[0].replace(/[\s-]/g, "").toUpperCase()));
-    return { ceps, cnpjs, quantidade, modelos };
+    const processos = uniq([...semAcento(t).matchAll(RE_PROCESSO)].map(m => NOME_PROCESSO[m[0].replace(/-/g, "")]));
+    return { ceps, cnpjs, quantidade, modelos, processos };
 }
 
 // ─── Cards VENDIDOS (Venda Efetiva / Entrega técnica) ───────────────────────────────────────────────────────────────────────────────────

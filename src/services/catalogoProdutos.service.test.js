@@ -25,4 +25,38 @@ describe("classificarMaquina (tabela de preços)", () => {
     test("sem catálogo cai na lista do escopo (óculos/máscara/banco de carga)", async () => {
         expect((await C.classificarMaquina("Banco de carga", { itens: [] })).tipo).toBe("acessorio");
     });
+    test("equipamento com modelo único na tabela: devolve o modelo exato (17/12/2026)", async () => {
+        const r = await C.classificarMaquina("Touch 150", { itens: [it("TOUCH150BV - s/ máscara e picareta", "equipamento")] });
+        expect(r.modelo).toBe("TOUCH150BV - s/ máscara e picareta");
+    });
+    test("equipamento com mais de um item, cada um de modelo diferente: modelo null (ambíguo)", async () => {
+        const r = await C.classificarMaquina("Touch 150, Touch 200", { itens: [it("TOUCH150BV - s/ máscara e picareta", "equipamento"), it("TOUCH200XY - s/ máscara e picareta", "equipamento")] });
+        expect(r.tipo).toBe("equipamento");
+        expect(r.modelo).toBeNull();
+    });
+});
+
+describe("encontrarModeloExato (17/12/2026, produto provável)", () => {
+    test("texto bate com um único modelo da tabela: devolve o modelo", async () => {
+        expect(await C.encontrarModeloExato("HARDMIG450", { itens })).toBe("HARDMIG450MV");
+    });
+    test("não bate com nada: null", async () => {
+        expect(await C.encontrarModeloExato("Coisa que não existe", { itens })).toBeNull();
+    });
+    test("bate com mais de um modelo diferente (ambíguo): null, não adivinha", async () => {
+        const dois = [it("ALUTIG 200 AC/DC", "equipamento"), it("ALUTIG 350 AC/DC", "equipamento")];
+        expect(await C.encontrarModeloExato("ALUTIG", { itens: dois })).toBeNull();
+    });
+    test("texto vazio: null", async () => {
+        expect(await C.encontrarModeloExato("", { itens })).toBeNull();
+        expect(await C.encontrarModeloExato(null, { itens })).toBeNull();
+    });
+    test("acessório que cita o mesmo modelo no nome não gera ambiguidade (achado real, card 1490090485, 17/12/2026)", async () => {
+        const catalogoComPecas = [
+            it("ALUTIG200ACDC Tig 200A AC/DC 110/220V Boxer", "equipamento"),
+            it("Placa de controle principal ALUTIG200ACDC", "acessorio"),
+            it("Pedal controle remoto ALUTIG170 e 200ACDC", "acessorio"),
+        ];
+        expect(await C.encontrarModeloExato("ALUTIG200", { itens: catalogoComPecas })).toBe("ALUTIG200ACDC Tig 200A AC/DC 110/220V Boxer");
+    });
 });

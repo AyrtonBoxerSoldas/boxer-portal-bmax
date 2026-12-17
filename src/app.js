@@ -866,10 +866,12 @@ app.get("/api/cron/vigia-robos", exigeCron, async (req, res) => {
 
 // Auditor diário (25/11/2026): confere dinheiro, cards, prazos, cadastro e robôs, e avisa o André por e-mail (EMAIL_AUDITOR) SÓ quando há
 // achado. Corrige sozinho só o que tem certeza (etiqueta RD: Indústria e responsável; AUDITOR_CORRECOES=ligado, padrão = simulação). ?dry=1 = simulação (não grava, não envia e-mail e não entra no monitor dos robôs); ?rodada=manha|tarde.
+// ?card=<id do card no Pipefy> (17/12/2026): roda só as correções automáticas pra ESSE card (ignora o resto da rodada e não manda e-mail) — pra
+// testar/conferir uma regra numa negociação específica sem esperar o rodízio.
 app.get("/api/cron/auditor", exigeCron, async (req, res) => {
     try {
         const rodada = ["manha", "tarde"].includes(req.query.rodada) ? req.query.rodada : "manual";
-        res.json(await require("./services/agenteUnico.service").rodar({ escopo: "completo", rodada, dryRun: req.query.dry === "1" }));
+        res.json(await require("./services/agenteUnico.service").rodar({ escopo: "completo", rodada, dryRun: req.query.dry === "1", cardId: req.query.card || null }));
     } catch (err) {
         logger.error({ message: "Erro no auditor diário", error: err.message, stack: err.stack });
         res.status(500).json({ error: err.message });

@@ -330,6 +330,33 @@ describe("CEP escrito nas notas/comentários e cards vendidos (03/12/2026)", () 
         expect(r.candidatos).toBe(0);   // grupo, lead, completa e antiga (fora da janela) ficam de fora
         expect(d.pipefyFetch).not.toHaveBeenCalled();
     });
+    describe("revisão única da venda (18/12/2026)", () => {
+        const analise = (extra = {}) => ({ origem: { origem: "boxer" }, produto: { produto: "laser", confianca: "alta", fraca: false },
+            resultado: { estado: "definido", confianca: "alta", codigo: 6, revenda: { nome: "Ultra Maquinas São Paulo 0002", km: 48.7 }, revendasNoRaio: [{ nome: "Ultra Maquinas São Paulo 0002", km: 48.7 }], representante: "Victor VLM", segmentoSugerido: "Laser", ...extra } });
+        const opcoes = { revenda: ["Sem revenda", "Ultra Maquinas São Paulo 0002"], representante: ["Victor VLM", "Weberson"], segmento: ["Máquinas", "Laser", "Robo", "Não se aplica"] };
+        test("Paulo Zortaka: 'Sem revenda' + PCI 5 → revenda do Motor e PCI 6 no mesmo pacote, representante certo fica", () => {
+            const p = C.planejarRevisaoVenda({ base: { pci: "PCI 5", revenda: "Sem revenda", representante: "Victor VLM", segmento: "Laser" }, analise: analise(), acess: false, podeGravar: false, opcoes });
+            expect(p.aplicar.map(x => x.campo + "=" + x.para)).toEqual(["revenda_loja=Ultra Maquinas São Paulo 0002", "perfil_pci=PCI 6"]);
+            expect(p.propor).toEqual([]);
+        });
+        test("placeholders: representante 'Sem representante', segmento 'Não se aplica' e PCI 'Sem PCI' são corrigidos; valor real de PCI sem mudança de revenda só propõe", () => {
+            const a = C.planejarRevisaoVenda({ base: { pci: "Sem PCI", revenda: "0", representante: "Sem representante", segmento: "Não se aplica" }, analise: analise({ revenda: null, revendasNoRaio: [] }), acess: false, podeGravar: false, opcoes });
+            expect(a.aplicar.map(x => x.campo).sort()).toEqual(["perfil_pci", "representante", "segmento_de_produto"]);
+            const b = C.planejarRevisaoVenda({ base: { pci: "PCI 5", revenda: "Ultra Maquinas São Paulo 0002", representante: "Victor VLM", segmento: "Laser" }, analise: analise(), acess: false, podeGravar: false, opcoes });
+            expect(b.aplicar).toEqual([]); expect(b.propor.map(x => x.campo)).toEqual(["perfil_pci"]);
+        });
+        test("representante real diferente: troca só em venda desde 03/12, antes é proposta; acessório, 12A e confiança média não mexem", () => {
+            require("./influenciadores")._definirCadastro(["Victor VLM", "Fulano Qualquer", "Weberson"]);   // cadastro de representantes do Portal carregado
+            const base = { pci: "PCI 6", revenda: "Ultra Maquinas São Paulo 0002", representante: "Fulano Qualquer", segmento: "Laser" };
+            expect(C.planejarRevisaoVenda({ base, analise: analise(), acess: false, podeGravar: true, opcoes }).aplicar.map(x => x.campo)).toEqual(["representante"]);
+            expect(C.planejarRevisaoVenda({ base, analise: analise(), acess: false, podeGravar: false, opcoes }).propor.map(x => x.campo)).toEqual(["representante"]);
+            expect(C.planejarRevisaoVenda({ base, analise: analise(), acess: true, podeGravar: true, opcoes })).toEqual({ aplicar: [], propor: [], avisos: [] });
+            expect(C.planejarRevisaoVenda({ base: { ...base, pci: "PCI 12A", revenda: "Sem revenda" }, analise: analise(), acess: false, podeGravar: true, opcoes }).aplicar).toEqual([]);
+            expect(C.planejarRevisaoVenda({ base: { ...base, revenda: "Sem revenda" }, analise: analise({ confianca: "media" }), acess: false, podeGravar: true, opcoes }).aplicar).toEqual([]);
+            require("./influenciadores")._definirCadastro(null);
+        });
+        test("ehPlaceholder", () => { for (const v of ["", null, "0", "Sem revenda", "Sem representante", "Não se aplica", "não informado"]) expect(C.ehPlaceholder(v)).toBe(true); for (const v of ["PCI 6", "Victor VLM", "Laser"]) expect(C.ehPlaceholder(v)).toBe(false); });
+    });
     test("modo simulação: não grava nada", async () => {
         const d = deps();
         await C.verificarVendidos([vend("Novo", { cnpj: "", perfil_pci: "PCI 5", valor_total: "1,00", data_de_fechamento: "03/12/2026", notas: "cnpj 11.222.333/0001-81" })], d, { aplicar: false });

@@ -23,6 +23,7 @@ function opcaoDoItem(item, opcoes) {
     return melhor;
 }
 const segmentoDaOpcao = o => (NAO_SE_APLICA.has(comp(o)) ? "Não se aplica" : /^laser/i.test(o) ? "Laser" : /^rob/i.test(semAcento(o)) ? "Robo" : "Máquinas");
+const CONSUMIVEL = /arame|mascara|luva|tocha|bocal|difusor|eletrodo|bico|cabo|regulador|fluxo|gas|oculos|avental|optiarc|optiflex|lente|vareta|disco|escova/;   // consumível/acessório: não é máquina de produção
 
 // Valor que o card deve ter pela(s) nota(s): pedido sem frete quando a nota única cobre o pedido todo, senão o total da(s) nota(s)
 function valorDasNotas(usadas) {
@@ -36,14 +37,14 @@ const linhaProduto = i => `${Number(i.quantidade) || 1}x ${String(i.descricao ||
 // nfs: notas do CNPJ já filtradas por V.paraConferir; itensDe(nota) -> itens da nota (síncrono, já lidos); opcoes: { maquina[], segmento[] }
 // -> { campos: [{ campo, rotulo, para, origem }], alertas: [texto], nota }
 function planejarVendaRevenda({ v, nfs, itensDe, opcoes }) {
-    const campos = [], alertas = [];
+    const campos = [], alertas = [], observacao = [];
     if (!String(v.interesse || "").trim()) campos.push({ campo: "interesse_compra_ou_revenda", rotulo: "Interesse", para: "Revenda", origem: 'venda do funil "RD: Revenda"' });
     const valor = lerValor(v.valor);
     const fechado = String(v.fechadoEm || v.criadoEm || "").slice(0, 10);
     const faltaMaq = !(v.maquinas || []).length, faltaSeg = !String(v.segmento || "").trim(), faltaVal = !valor;
     const produtosVazio = !String(v.produtos || "").trim() || /primeira\s+compra/i.test(String(v.produtos));
-    if (!(faltaMaq || faltaSeg || faltaVal || produtosVazio)) return { campos, alertas, nota: null };
-    if (!fechado) return { campos, alertas: [...alertas, "sem data de fechamento: não dá para achar a nota no ZEN"], nota: null };
+    if (!(faltaMaq || faltaSeg || faltaVal || produtosVazio)) return { campos, alertas, nota: null, observacao };
+    if (!fechado) return { campos, alertas: [...alertas, "sem data de fechamento: não dá para achar a nota no ZEN"], nota: null, observacao };
 
     let usadas = [], estado = null;
     if (valor) {
@@ -58,7 +59,7 @@ function planejarVendaRevenda({ v, nfs, itensDe, opcoes }) {
         else if (!cand.length) alertas.push("card sem Valor total e sem nota de venda do ZEN em até 30 dias do fechamento");
         else alertas.push(`card sem Valor total e ${cand.length} notas de venda na janela de 30 dias (${cand.map(n => `NF ${n.numero} R$ ${brl(n.total)}`).join("; ")}); defina qual é a venda`);
     }
-    if (!usadas.length) return { campos, alertas, nota: null };
+    if (!usadas.length) return { campos, alertas, nota: null, observacao };
 
     const nota = usadas.map(n => n.numero).join(" + ");
     const itens = usadas.flatMap(n => itensDe(n) || []).filter(i => Number(i.quantidade) > 0 || Number(i.valor_produto) > 0);
@@ -67,7 +68,11 @@ function planejarVendaRevenda({ v, nfs, itensDe, opcoes }) {
     else if (valor && Math.abs(valorDasNotas(usadas) - valor) > 0.05) alertas.push(`o valor do card (R$ ${brl(valor)}) difere do pedido/nota ${nota} (R$ ${brl(valorDasNotas(usadas))}); o agente não troca valor preenchido`);
     if (produtosVazio && itens.length) campos.push({ campo: "produtos", rotulo: "Produtos", para: itens.map(linhaProduto).join("\n"), origem });
 
-    const opts = [...new Set(itens.map(i => opcaoDoItem(i, opcoes.maquina)).filter(Boolean))];
+    let opts = [...new Set(itens.map(i => opcaoDoItem(i, opcoes.maquina)).filter(Boolean))];
+    // Itens que não são consumível/acessório e não têm opção na lista (ex.: Mini Monstro, Flama 201): Máquina "Outro" + os nomes no comentário (André, 18/12/2026)
+    const semOpcaoMaquina = itens.filter(i => !opcaoDoItem(i, opcoes.maquina) && !CONSUMIVEL.test(semAcento(i.descricao)));
+    if (semOpcaoMaquina.length && (opcoes.maquina || []).includes("Outro")) { opts = [...opts, "Outro"]; observacao.push(`Máquinas da NF ${nota} sem opção na lista (marcado "Outro"): ${[...new Set(semOpcaoMaquina.map(i => String(i.descricao).replace(/\s+/g, " ").trim()))].join("; ")}.`); }
+    else if (!opts.length && itens.length && itens.every(i => CONSUMIVEL.test(semAcento(i.descricao))) && (opcoes.maquina || []).includes("Consumíveis")) opts = ["Consumíveis"];
     if (faltaMaq && opts.length) campos.push({ campo: "m_quina_de_interesse", rotulo: "Máquina de interesse", para: opts, origem });
     if (faltaSeg && opts.length) {
         const segs = [...new Set(opts.map(segmentoDaOpcao))];
@@ -77,7 +82,7 @@ function planejarVendaRevenda({ v, nfs, itensDe, opcoes }) {
         else alertas.push(`itens da nota ${nota} de segmentos diferentes (${segs.join(", ")}): defina o Segmento`);
     }
     if ((faltaMaq || faltaSeg) && !opts.length) alertas.push(`nota ${nota}: nenhum item corresponde a uma opção de Máquina de interesse (${itens.slice(0, 4).map(i => i.descricao).join("; ")}); preencha Máquina e Segmento à mão`);
-    return { campos, alertas, nota };
+    return { campos, alertas, nota, observacao };
 }
 
 module.exports = { planejarVendaRevenda, opcaoDoItem, segmentoDaOpcao, valorDasNotas, linhaProduto, lerValor };

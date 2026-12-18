@@ -923,7 +923,11 @@ async function completarVendasRevenda(cards, d, { aplicar = false, registrar = a
                 }
                 feito(c, `${aplicar ? "preencheu" : "preencheria"} ${x.rotulo} em venda de revenda (${x.origem})`);
             }
-            if (aplicar && comentarios.length) await d.createComment(String(raw.id), "🤖 Agente: " + comentarios.join(" "));
+            if (aplicar && comentarios.length) {
+                if (plano.nota) comentarios.push(`NF do ZEN usada: ${plano.nota}.`);
+                if (plano.campos.some(x => x.campo === "m_quina_de_interesse")) comentarios.push(...(plano.observacao || []));
+                await d.createComment(String(raw.id), "🤖 Agente: " + comentarios.join(" "));
+            }
         } catch (e) { logger.warn({ message: "Agente: venda de revenda falhou em um card", cardId: raw.id, error: e.message }); }
     }
     return out;

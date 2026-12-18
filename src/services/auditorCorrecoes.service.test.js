@@ -376,7 +376,7 @@ describe("CEP escrito nas notas/comentários e cards vendidos (03/12/2026)", () 
             const det = { maquinaCard: '["Outro"]', nota: 136940, itens: ["Cabo de solda 50mm CCA", "ALUTIG320ACDC Tig 320A pulsado 380V Boxer"] };
             expect(C.planejarCorrecaoPelaNota({ checagem: "venda_produto_zen", det, vivo: vivo({ m_quina_de_interesse: '["Outro"]' }), opcoes })).toMatchObject({ campo: "m_quina_de_interesse", para: ["Alutig 320"] });
             expect(C.planejarCorrecaoPelaNota({ checagem: "venda_produto_zen", det: { ...det, itens: ["BX501W Tocha Mig-Mag Refrigerada 500Amp 5m Boxer"] }, vivo: vivo({ m_quina_de_interesse: '["Outro"]' }), opcoes })).toBeNull();
-            expect(C.planejarCorrecaoPelaNota({ checagem: "venda_produto_zen", det: { ...det, maquinaCard: '["Laser LQ1250"]' }, vivo: vivo({ m_quina_de_interesse: '["Laser LQ1250"]' }), opcoes })).toBeNull();
+            expect(C.planejarCorrecaoPelaNota({ checagem: "venda_produto_zen", det: { ...det, maquinaCard: '["Laser LQ1250"]' }, vivo: vivo({ m_quina_de_interesse: '["Laser LQ1250"]' }), opcoes })).toMatchObject({ antes: "Laser LQ1250", para: ["Alutig 320"] });   // nota de valor igual vendeu outra máquina: troca (André, 18/12)
             const VR = require("./vendasRevenda.service");
             expect(VR.maquinaOutroEhCerta('["Outro"]', [{ descricao: "BX501W Tocha Mig-Mag" }], opcoes.maquina)).toBe(true);
             expect(VR.maquinaOutroEhCerta('["Outro"]', [{ descricao: "ALUTIG320ACDC Tig" }], opcoes.maquina)).toBe(false);
@@ -590,5 +590,24 @@ describe("produtoProvavelPelaAnalise (17/12/2026)", () => {
             const r = await C.produtoProvavelPelaAnalise(an("Máquinas", "alta", { tipoProduto: "maquina" }), ["ALUTIG200"], OPCOES, ["MIG"]);
             expect(r).toBe("ALUTIG 200 AC/DC");
         });
+    });
+});
+describe("máquina pela NF em qualquer opção (18/12/2026)", () => {
+    const vivo = campos => ({ fields: Object.entries(campos).map(([k, value]) => ({ field: { id: k }, value })) });
+    const opcoes = { maquina: ["Laser LQ1550", "Migflex 160", "Consumíveis", "Banco de carga", "Outro"], segmento: ["Máquinas", "Laser", "Robo", "Não se aplica"] };
+    test("ALBERFLEX: card 'Laser LQ1550', nota de óculos (acessório) -> Consumíveis + segmento Não se aplica", () => {
+        const det = { maquinaCard: '["Laser LQ1550"]', nota: 149405, itens: ["Óculos de proteção para laser"], tipos: ["acessorio"] };
+        expect(C.planejarCorrecaoPelaNota({ checagem: "venda_produto_zen", det, vivo: vivo({ m_quina_de_interesse: '["Laser LQ1550"]', segmento_de_produto: "Laser" }), opcoes }))
+            .toMatchObject({ campo: "m_quina_de_interesse", para: ["Consumíveis"], extras: [{ campo: "segmento_de_produto", para: "Não se aplica" }] });
+    });
+    test("card que já bate com parte da nota não é trocado; Outro com item de máquina vira a opção", () => {
+        const det = { maquinaCard: '["Migflex 160"]', nota: 1, itens: ["MIGFLEX160BV - Migflex 160", "Tocha"], tipos: [null, "acessorio"] };
+        expect(C.planejarCorrecaoPelaNota({ checagem: "venda_produto_zen", det, vivo: vivo({ m_quina_de_interesse: '["Migflex 160"]' }), opcoes })).toBeNull();
+        expect(C.planejarCorrecaoPelaNota({ checagem: "venda_produto_zen", det: { ...det, maquinaCard: '["Outro"]' }, vivo: vivo({ m_quina_de_interesse: '["Outro"]', segmento_de_produto: "Máquinas" }), opcoes }))
+            .toMatchObject({ para: ["Migflex 160", "Consumíveis"] });
+    });
+    test("máquina do card sem nada em comum mas com item da nota sem opção na lista: não mexe", () => {
+        const det = { maquinaCard: '["Laser LQ1550"]', nota: 2, itens: ["Equipamento X desconhecido", "Óculos"], tipos: [null, "acessorio"] };
+        expect(C.planejarCorrecaoPelaNota({ checagem: "venda_produto_zen", det, vivo: vivo({ m_quina_de_interesse: '["Laser LQ1550"]' }), opcoes })).toBeNull();
     });
 });

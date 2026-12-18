@@ -92,4 +92,21 @@ function maquinaOutroEhCerta(maquina, itens, opcoes) {
     return !(itens || []).some(i => opcaoDoItem(i, opcoes));
 }
 
-module.exports = { maquinaOutroEhCerta, planejarVendaRevenda, opcaoDoItem, segmentoDaOpcao, valorDasNotas, linhaProduto, lerValor };
+// Classifica os ITENS da nota em opções da lista "Máquina de interesse" (qualquer opção, não só "Outro") — André, 18/12/2026.
+// descricoes: textos dos itens; tipos: (opcional) tipo de cada item pela tabela de preços Boxer ("acessorio"|"consumivel"|"equipamento"|null), na mesma ordem.
+// Item -> opção cujo nome abre a descrição; senão consumível/acessório (tabela de preços ou palavra-chave) -> "Consumíveis"; senão fica em semOpcao.
+// -> { opts: [opção...], semOpcao: [descrição...] }
+function maquinasDaNf(descricoes, tipos, opcoesMaquina) {
+    const opts = [], semOpcao = [];
+    (descricoes || []).forEach((descricao, i) => {
+        const o = opcaoDoItem({ descricao }, opcoesMaquina);
+        const acess = (tipos && (tipos[i] === "acessorio" || tipos[i] === "consumivel")) || CONSUMIVEL.test(semAcento(descricao));
+        const cons = (opcoesMaquina || []).find(x => comp(x) === "consumiveis");
+        if (o) { if (!opts.includes(o)) opts.push(o); }
+        else if (acess) { if (cons && !opts.includes(cons)) opts.push(cons); }   // consumível sem a opção "Consumíveis" na lista: ignora (não é divergência)
+        else semOpcao.push(descricao);
+    });
+    return { opts, semOpcao };
+}
+
+module.exports = { maquinasDaNf, maquinaOutroEhCerta, planejarVendaRevenda, opcaoDoItem, segmentoDaOpcao, valorDasNotas, linhaProduto, lerValor };

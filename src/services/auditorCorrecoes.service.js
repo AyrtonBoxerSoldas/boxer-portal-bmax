@@ -1079,13 +1079,22 @@ function planejarCorrecaoPelaNota({ checagem, det, vivo, opcoes = {} }) {
         return { campo: "classe_de_pre_o", rotulo: "Classe de preço", antes: atual("classe_de_pre_o"), para: `Classe ${n}`, motivo: `preço da nota do ZEN (${det.origem || "tabela Boxer"})` };
     }
     if (checagem === "venda_produto_zen") {
-        let arr = []; try { arr = JSON.parse(det.maquinaCard); } catch (e) { arr = [String(det.maquinaCard || "")]; }
-        if (!(Array.isArray(arr) && arr.length === 1 && /^outro$/i.test(String(arr[0]).trim()))) return null;
-        let vivoArr = []; try { vivoArr = JSON.parse(atual("m_quina_de_interesse") || "[]"); } catch (e) { vivoArr = []; }
-        if (!(vivoArr.length === 1 && /^outro$/i.test(String(vivoArr[0]).trim()))) return null;
-        const opts = [...new Set((det.itens || []).map(descricao => VR.opcaoDoItem({ descricao }, opcoes.maquina)).filter(Boolean))];
-        if (!opts.length) return null;
-        return { campo: "m_quina_de_interesse", rotulo: "Máquina de interesse", antes: "Outro", para: opts, motivo: `os itens da NF ${det.nota} do ZEN têm opção na lista: ${opts.join(", ")}` };
+        // Classifica os itens da NF em QUALQUER opção da lista Máquina de interesse (André, 18/12/2026). Troca quando o card está "Outro"/vazio, ou quando a máquina do card
+        // não tem nada a ver com a nota (nenhuma opção em comum, ex.: card "Laser LQ1550" e nota de óculos de proteção). Não mexe se o card já bate com parte da nota.
+        const lista = v => { try { const x = JSON.parse(v); return (Array.isArray(x) ? x : [x]).map(t => String(t).trim()).filter(Boolean); } catch (e) { return String(v || "").trim() ? [String(v).trim()] : []; } };
+        const doAlerta = lista(det.maquinaCard), vivoArr = lista(atual("m_quina_de_interesse"));
+        if (JSON.stringify(doAlerta) !== JSON.stringify(vivoArr)) return null;   // mudou depois do alerta
+        const m = VR.maquinasDaNf(det.itens, det.tipos, opcoes.maquina);
+        if (!m.opts.length) return null;
+        const cmp = t => String(t).toLowerCase().replace(/[^a-z0-9]/g, "");
+        const outroOuVazio = !vivoArr.length || vivoArr.every(o => cmp(o) === "outro");
+        const semNadaEmComum = vivoArr.length > 0 && vivoArr.every(o => !m.opts.some(x => cmp(x) === cmp(o)));
+        if (!(outroOuVazio || (semNadaEmComum && !m.semOpcao.length))) return null;
+        const para = [...m.opts]; if (outroOuVazio && m.semOpcao.length && (opcoes.maquina || []).includes("Outro")) para.push("Outro");
+        const segs = [...new Set(m.opts.map(VR.segmentoDaOpcao))];
+        const segAlvo = segs.length === 1 ? (opcoes.segmento || []).find(o => cmp(o) === cmp(segs[0])) : null;
+        const extras = segAlvo && cmp(atual("segmento_de_produto")) !== cmp(segAlvo) ? [{ campo: "segmento_de_produto", rotulo: "Segmento de produto", para: segAlvo }] : [];
+        return { campo: "m_quina_de_interesse", rotulo: "Máquina de interesse", antes: vivoArr.join(", ") || "(vazio)", para, extras, motivo: `os itens da NF ${det.nota} do ZEN são ${m.opts.join(", ")}` };
     }
     return null;
 }
@@ -1104,13 +1113,15 @@ async function corrigirPelaNotaDoZen(cards, d, { aplicar = false, registrar = as
         try {
             if (!opcoes) opcoes = await opcoesRevendaRep(d).catch(() => ({}));
             const vivo = aplicar ? (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id })).card : raw;
+            if (l.checagem === "venda_produto_zen" && Array.isArray(det.itens) && !det.tipos) { det.tipos = []; for (const t of det.itens) { try { det.tipos.push((await Catalogo.classificarMaquina(t)).tipo); } catch (e) { det.tipos.push(null); } } }
             const p = vivo && planejarCorrecaoPelaNota({ checagem: l.checagem, det, vivo, opcoes });
             if (!p) continue;
             const c = { id, titulo: raw.title || "" };
             if (aplicar) {
                 await d.updateCardField(id, p.campo, p.para);
                 await registrar(c, "campo", p.campo, p.antes || null, Array.isArray(p.para) ? p.para.join(", ") : p.para, "pela nota do ZEN: " + p.motivo);
-                await d.createComment(id, `🤖 Agente: ${p.rotulo} corrigido de "${p.antes}" para "${Array.isArray(p.para) ? p.para.join(", ") : p.para}" (${p.motivo}). A comissão é recalculada pelo Portal.`);
+                for (const x of p.extras || []) { await d.updateCardField(id, x.campo, x.para); await registrar(c, "campo", x.campo, null, x.para, "pela nota do ZEN: " + p.motivo); }
+                await d.createComment(id, `🤖 Agente: ${p.extras && p.extras.length ? p.extras.map(x => x.rotulo + " \"" + x.para + "\"").join(" e ") + " também ajustado. " : ""}${p.rotulo} corrigido de "${p.antes}" para "${Array.isArray(p.para) ? p.para.join(", ") : p.para}" (${p.motivo}). A comissão é recalculada pelo Portal.`);
                 out.corrigidos++;
             }
             out[p.campo === "valor_total" ? "valor" : p.campo === "classe_de_pre_o" ? "classe" : "maquina"]++;

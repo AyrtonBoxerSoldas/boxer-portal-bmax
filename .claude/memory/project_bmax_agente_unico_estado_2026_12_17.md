@@ -41,3 +41,5 @@ Pipefy 7.823 cards (6.350 Perdidos, 758 Venda Efetiva, ~715 em andamento). Rodad
 
 **Why:** o André precisa que qualquer pessoa conduza o agente sem reconstruir o contexto, e que o erro de janela de 15/12 não se repita.
 **How to apply:** ao mudar o agente, ler este arquivo, `MANUAL_OPERACAO_AGENTE.md` e `project_bmax_pendencias_atuais.md`; ao concluir algo, registrar aqui só o que muda regra ou estado.
+
+- **Classe de preço usa SÓ a tabela Boxer (André, 18/12/2026):** "nunca é preço da tabela revenda quando falamos do Portal BMax" (tabela de preços 2, página tabela-de-precos-2027-v2.html?t=2). classePrecoNota.service.js ignora o segmento Revenda (SEGMENTOS = ["Boxer"]). Regras de borda do André: preço abaixo da Classe 1 → Classe 1; entre duas classes → a mais próxima; acima da Classe 6 → Classe 6 (aplicadas à mão em 18/12 nas vendas da janela; o agente ainda não as aplica sozinho).

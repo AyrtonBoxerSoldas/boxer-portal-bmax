@@ -12,7 +12,8 @@ const { sbSistemasService } = require("../config/supabaseSistemas");
 
 const TOLERANCIA = 0.0015;
 const GRUPOS = new Set(["Máquinas", "Laser", "Robô"]);
-const SEGMENTOS = ["Boxer", "Revenda"];
+// Portal BMax usa SEMPRE a tabela Boxer (André, 18/12/2026: "nunca é preço da tabela revenda"); o segmento Revenda da tabela 2 não entra na conta
+const SEGMENTOS = ["Boxer"];
 let _tab = null;
 
 async function carregarTabela(forcar = false) {

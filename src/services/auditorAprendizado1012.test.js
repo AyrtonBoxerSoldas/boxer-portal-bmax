@@ -104,11 +104,10 @@ describe("Classe de preço pela nota do ZEN (tabela 2)", () => {
         const v = preco(53382.99, "SP", 0.9969);
         expect(classePelaNota([{ produto_codigo: "LQ1550", quantidade: 2, valor_produto: 2 * v }], "SP", tab).classe).toBe(3);
     });
-    test("preço que bate com Boxer C2 e Revenda C1 ao mesmo tempo: não preenche", () => {
+    test("só vale a tabela Boxer (Portal BMax, André 18/12): preço que seria Revenda C1 é lido como Boxer C2, sem ambiguidade", () => {
         const v = preco(11750.44, "SP", 0.85714);
         const r = classePelaNota([{ produto_codigo: "HC82", quantidade: 1, valor_produto: v }], "SP", tab);
-        expect(r.classe).toBeNull();
-        expect(r.motivo).toMatch(/mais de uma classe/);
+        expect(r.classe).toBe(2);
     });
     test("desconto especial abaixo da Classe 1 e nota sem máquina: não preenche e explica", () => {
         const v = preco(11750.44, "SP", 0.75);

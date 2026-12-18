@@ -39,7 +39,7 @@ function cnpjValido(raw) {
     return d.endsWith(String(d1) + String(d2));
 }
 
-async function listarLeadsSemCnpj(sequelize, { agora = new Date() } = {}) {
+async function listarLeadsSemCnpj(sequelize, { agora = new Date(), comentarios = (id) => require("./pipefy.service").getCardComments(id) } = {}) {
     const { QueryTypes } = require("sequelize");
     const rows = await sequelize.query("SELECT card_id::text AS id, card FROM bmax_pipefy_cache_cards WHERE pipe = 'CRM BOXER SOLDAS' AND card->'current_phase'->>'name' IN ('Lead', 'Em contato') ORDER BY (card->>'created_at') DESC", { type: QueryTypes.SELECT });
     const campo = (card, id) => { const x = (card.fields || []).find(y => y.field && y.field.id === id); return x && x.value != null ? String(x.value).replace(/^\[\s*"?|"?\s*\]$/g, "").replace(/\\"/g, '"').trim() : ""; };
@@ -52,6 +52,17 @@ async function listarLeadsSemCnpj(sequelize, { agora = new Date() } = {}) {
         out.push({ id, titulo: card.title || id, link: link(id), problema, cnpj: bruto, criadoEm: card.created_at, dias: Math.floor((agora.getTime() - new Date(card.created_at).getTime()) / 86400000),
             responsavel: campo(card, "respons_vel"), etiquetas: (card.labels || []).map(l => l.name).join(", "), contato: [campo(card, "nome_do_contato"), campo(card, "telefone"), campo(card, "e_mail")].filter(Boolean).join(" · "),
             origem: [campo(card, "origem"), campo(card, "campanha"), campo(card, "fonte")].filter(Boolean).join(" / "), aplicacao: campo(card, "aplica_o") });
+    }
+    // Procura o CNPJ também nas notas e nos comentários (18/12/2026): a lista só diz "sem CNPJ" quando de fato não há CNPJ em lugar nenhum do card
+    const Pistas = require("./pistasCard.service");
+    for (const l of out) {
+        try {
+            const cm = await comentarios(l.id);
+            const ps = Pistas.extrairPistas([l.aplicacao, Pistas.textoDosComentarios(cm)]);
+            if (ps.cnpjs.length === 1) l.problema += ` (mas há um CNPJ válido nos comentários/notas: ${ps.cnpjs[0]}; o agente preenche na próxima rodada se o card estiver na janela)`;
+            else if (ps.cnpjs.length > 1) l.problema += ` (há ${ps.cnpjs.length} CNPJs válidos nos comentários/notas: ${ps.cnpjs.join(", ")}; a equipe escolhe o certo)`;
+            else l.problema += " (procurei nos campos, notas e comentários e não achei nenhum)";
+        } catch (_) { /* sem ler os comentários, fica o motivo simples */ }
     }
     return out;
 }

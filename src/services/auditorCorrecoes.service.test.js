@@ -283,6 +283,22 @@ describe("CEP escrito nas notas/comentários e cards vendidos (03/12/2026)", () 
         expect(d.updateCardField).not.toHaveBeenCalled();
         expect(r.alertas[0].motivo).toMatch(/Classe de preço/);
     });
+    test("CNPJ pelo texto do card (lead Felipe Cesario): um CNPJ válido grava; dois = dúvida; nenhum = nada; CNPJ já completo nunca é trocado", () => {
+        const P = require("./pistasCard.service");
+        const lead = { fase: "Em contato", etiquetas: ["RD: Indústria"], header: ["carlos@boxer"], form: [] };
+        expect(C.cnpjPodeSerPorTexto(lead, "")).toBe(true);
+        expect(C.cnpjPodeSerPorTexto(lead, "1234")).toBe(true);                    // incompleto
+        expect(C.cnpjPodeSerPorTexto(lead, "11222333000181")).toBe(false);          // já tem
+        expect(C.planejarCnpjPorTexto(P.extrairPistas(["CNPJ: 49854139000191"]))).toEqual({ acao: "gravar", cnpj: "49854139000191" });
+        expect(C.planejarCnpjPorTexto(P.extrairPistas(["CNPJ: 49854139000191 e 28.925.264/0002-56"])).acao).toBe("duvida");
+        expect(C.planejarCnpjPorTexto(P.extrairPistas(["CNPJ 12.345.678/0001-00 (inválido)", "sem nada"]))).toBeNull();
+        expect(C.planejarCnpjPorTexto(P.extrairPistas(["sem cnpj nenhum"]))).toBeNull();
+    });
+    test("CNPJ pelo texto: nunca em card da Cristina nem em lead 'RD: Revenda' fora de Lead/Em contato", () => {
+        expect(C.cnpjPodeSerPorTexto({ fase: "Lead", etiquetas: [], header: ["vendas.3@boxersoldas.com.br"], form: [] }, "")).toBe(false);
+        expect(C.cnpjPodeSerPorTexto({ fase: "Negociação", etiquetas: ["RD: Revenda"], header: [], form: [] }, "")).toBe(false);
+        expect(C.cnpjPodeSerPorTexto({ fase: "Lead", etiquetas: ["RD: Revenda"], header: [], form: [] }, "")).toBe(true);
+    });
     test("modo simulação: não grava nada", async () => {
         const d = deps();
         await C.verificarVendidos([vend("Novo", { cnpj: "", perfil_pci: "PCI 5", valor_total: "1,00", data_de_fechamento: "03/12/2026", notas: "cnpj 11.222.333/0001-81" })], d, { aplicar: false });

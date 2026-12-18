@@ -194,6 +194,20 @@ function planejarCampos({ c, analise, opcoes, cepInfo = null, soCep = false, cep
     return out;
 }
 
+// CNPJ pelo texto do card (18/12/2026): só em card de funil que o agente trabalha. Cristina e "RD: Revenda" fora de Lead/Em contato nunca; CNPJ já com 14 dígitos nunca é trocado.
+function cnpjPodeSerPorTexto(c, cnpjDoCampo) {
+    if (String(cnpjDoCampo || "").replace(/\D/g, "").length === 14) return false;
+    if ([...(c.header || []), ...(c.form || [])].some(e => String(e).toLowerCase() === EMAIL_CRISTINA)) return false;
+    if ((c.etiquetas || []).includes("RD: Revenda") && !["Lead", "Em contato"].includes(c.fase)) return false;
+    return true;
+}
+function planejarCnpjPorTexto(pistas) {
+    const l = (pistas && pistas.cnpjs) || [];
+    if (l.length === 1) return { acao: "gravar", cnpj: l[0] };
+    if (l.length > 1) return { acao: "duvida", motivo: `há ${l.length} CNPJs válidos nas notas/comentários (${l.join(", ")}); defina qual é o do cliente` };
+    return null;
+}
+
 function emailDoResponsavel(nome) { return require("./motorPciRunner.service").emailDoResponsavel(nome); }
 
 // Análise do Motor PCI para o card (lê CNPJ/CEP; não grava nada). Mesmo preparo do Agente PCI: papel da negociação e blindagem.
@@ -945,6 +959,33 @@ async function rodar({ modo = modoAtual(), deps = {}, cardId = null } = {}) {
             }
             if (!FASES_ABERTAS.has(c.fase)) continue;
 
+            // 1b) CNPJ VAZIO/INCOMPLETO (André, 18/12/2026): se as notas, a aplicação, o histórico ou os comentários trazem UM único CNPJ válido (dígito verificador certo),
+            // grava no campo. Mais de um = dúvida (não adivinha). Card com a Cristina e lead "RD: Revenda" fora de Lead/Em contato nunca são mexidos. Com o CNPJ, o resto
+            // (CEP, cidade, estado, PCI) segue o fluxo normal já nesta rodada.
+            if (cnpjPodeSerPorTexto(c, campoDoCard(raw, "cnpj"))) {
+                const psC = Pistas.extrairPistas([campoDoCard(raw, "notas"), campoDoCard(raw, "aplica_o"), campoDoCard(raw, "hist_rico_da_conversa"), Pistas.textoDosComentarios(await comentariosDe(c.id, d))]);
+                const pcn = planejarCnpjPorTexto(psC);
+                if (pcn && pcn.acao === "duvida") duvida(c, "cnpj", pcn.motivo);
+                else if (pcn && pcn.acao === "gravar") {
+                    const cnpjNovo = pcn.cnpj;
+                    let gravouCnpj = !aplicar;
+                    if (aplicar) {
+                        const vivoC = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id: c.id })).card;
+                        if (vivoC && String(campoDoCard(vivoC, "cnpj")).replace(/\D/g, "").length !== 14) {   // o cache pode estar defasado: só grava se continua vazio/incompleto
+                            await d.updateCardField(c.id, "cnpj", cnpjNovo);
+                            await registrar(c, "campo", "cnpj", campoDoCard(raw, "cnpj") || null, cnpjNovo, "único CNPJ válido escrito nas notas/comentários do card");
+                            comentarios.push(`CNPJ preenchido: ${cnpjNovo} (único CNPJ válido escrito nas notas/comentários deste card).`);
+                            gravouCnpj = true;
+                        }
+                    }
+                    if (gravouCnpj) {
+                        n++; feito(c, `${aplicar ? "preencheu" : "preencheria"} o CNPJ ${cnpjNovo} (único CNPJ válido nas notas/comentários)`);
+                        raw = { ...raw, fields: [...(raw.fields || []).filter(f => !(f.field && f.field.id === "cnpj")), { name: "CNPJ", value: cnpjNovo, field: { id: "cnpj" } }] };
+                        c = estadoDoCard(raw, membros);
+                    }
+                }
+            }
+
             // 2) etiqueta: acrescentar RD: Indústria (ou RD: Revenda, para quem quer ser revendedor)
             let pe = planejarEtiqueta(c);
             // card sem etiqueta e sem PCI: o Motor lê máquina de interesse + CNPJ/CEP; com confiança alta ele define o PCI e, com ele, a etiqueta da Indústria
@@ -1166,5 +1207,5 @@ async function rodar({ modo = modoAtual(), deps = {}, cardId = null } = {}) {
 module.exports = {
     segmentoPelaAnalise, produtoProvavelPelaAnalise, planejarSemPciPorSegmento, planejarEspelhoCep, planejarDuplicidadeCnpj, planejarRevendaRep, verificarAcessoriosAbertos, rodizioInicio, girar, porqueNaoPreencheu, maquinaDosTextos,
     rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
-    ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, tipoFunil, ehNaoIndustria, verificarRepresentanteBmax, limparFunilDuplo, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
+    cnpjPodeSerPorTexto, planejarCnpjPorTexto, ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, tipoFunil, ehNaoIndustria, verificarRepresentanteBmax, limparFunilDuplo, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
 };

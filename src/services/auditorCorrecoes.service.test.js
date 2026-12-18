@@ -321,6 +321,15 @@ describe("CEP escrito nas notas/comentários e cards vendidos (03/12/2026)", () 
         const sim = await C.comentarNfLigadas(cards, { createComment: jest.fn() }, { aplicar: false, registrar: jest.fn(), sequelize });
         expect(sim.comentadas).toBe(0);
     });
+    test("Estado/Cidade em venda fechada: só venda da janela com campo vazio; CNPJ do próprio grupo (Tekweld) é pulado", async () => {
+        const mk = (id, extra, fase = "Venda Efetiva") => ({ id, title: "V" + id, created_at: "2026-11-30T10:00:00Z", current_phase: { name: fase }, fields: Object.entries({ cep: "13015000", cnpj: "11222333000181", ...extra }).map(([k, value]) => ({ field: { id: k }, value })) });
+        const cards = [mk("grupo", { cnpj: "13881630000164" }), mk("lead", {}, "Lead"), mk("completa", { estado: "São Paulo (SP)", cidade: "Campinas" }), mk("antiga", {}, "Venda Efetiva")];
+        cards[3].created_at = "2025-01-01T00:00:00Z";
+        const d = { pipefyFetch: jest.fn(async () => ({ pipe: { start_form_fields: [] } })) };
+        const r = await C.completarEstadoCidadeVendas(cards, d, { aplicar: false });
+        expect(r.candidatos).toBe(0);   // grupo, lead, completa e antiga (fora da janela) ficam de fora
+        expect(d.pipefyFetch).not.toHaveBeenCalled();
+    });
     test("modo simulação: não grava nada", async () => {
         const d = deps();
         await C.verificarVendidos([vend("Novo", { cnpj: "", perfil_pci: "PCI 5", valor_total: "1,00", data_de_fechamento: "03/12/2026", notas: "cnpj 11.222.333/0001-81" })], d, { aplicar: false });

@@ -861,6 +861,44 @@ function planejarEspelhoCep(raw) {
     if (!cep && emp.length === 8) return { campo: "cep", rotulo: "CEP", de: "", para: emp };
     return null;
 }
+// ESTADO E CIDADE EM VENDA FECHADA (André, 18/12/2026, caso Flavio Alves): a correção de 17/12 só valia para card aberto; venda da janela com Estado/Cidade vazios
+// também recebe os dois pelo CEP/CNPJ (só campo vazio, nunca troca). Qualquer funil, nunca Perdidos (só fase de venda), fora da janela nada.
+const MAX_GEO_VENDAS_POR_RODADA = 12;
+async function completarEstadoCidadeVendas(cards, d, { aplicar = false, registrar = async () => {}, feito = () => {} } = {}) {
+    const out = { candidatos: 0, tratados: 0, corrigidos: 0 };
+    const alvos = cards.filter(raw => ehFaseVendida(raw.current_phase && raw.current_phase.name) && dentroDaJanelaPortal(raw)
+        && (!campoDoCard(raw, "estado").trim() || !campoDoCard(raw, "cidade").trim())
+        && !require("./vendasZen.service").ehCnpjDoGrupo(campoDoCard(raw, "cnpj"), [])   // CNPJ do próprio grupo (Tekweld) no card: a cidade viria do endereço da empresa, não do cliente
+        && (String(campoDoCard(raw, "cep")).replace(/\D/g, "").length >= 7 || String(campoDoCard(raw, "cnpj")).replace(/\D/g, "").length === 14));
+    out.candidatos = alvos.length;
+    if (!alvos.length) return out;
+    if (!d._opcoes) { const r = await d.pipefyFetch(`query($id: ID!) { pipe(id: $id) { start_form_fields { id options } } }`, { id: PIPE_ID }); const f = id => ((r.pipe.start_form_fields.find(x => x.id === id) || {}).options) || []; d._opcoes = { segmento: f("segmento_de_produto"), estado: f("estado") }; }
+    for (const raw of alvos.slice(0, MAX_GEO_VENDAS_POR_RODADA)) {
+        const c = estadoDoCard(raw, new Map());
+        try {
+            const analise = await analisarSeguro(raw, d);
+            out.tratados++;
+            if (!analise) continue;
+            const campos = planejarCampos({ c, analise, opcoes: d._opcoes, soCep: true }).filter(x => x.campo === "estado" || x.campo === "cidade");
+            if (!campos.length) continue;
+            let vivo = null;
+            if (aplicar) vivo = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id: String(raw.id) })).card;
+            const comentarios = [];
+            for (const x of campos) {
+                if (aplicar) {
+                    if (vivo && campoDoCard(vivo, x.campo).trim()) continue;   // o cache pode estar defasado
+                    await d.updateCardField(String(raw.id), x.campo, x.para);
+                    await registrar(c, "campo", x.campo, null, x.para, `${x.origem} (venda fechada da janela)`);
+                    comentarios.push(`${x.rotulo} preenchido: ${x.para} (${x.origem}).`);
+                    out.corrigidos++;
+                }
+                feito(c, `${aplicar ? "preencheu" : "preencheria"} ${x.rotulo} da venda: ${x.para} (${x.origem})`);
+            }
+            if (aplicar && comentarios.length) await d.createComment(String(raw.id), "🤖 Agente: " + comentarios.join(" "));
+        } catch (e) { logger.warn({ message: "Agente: Estado/Cidade da venda falhou em um card", cardId: raw.id, error: e.message }); }
+    }
+    return out;
+}
 // NF NO CARD (André, 18/12/2026): em todo card de venda que o agente ligou a uma nota do ZEN, deixa UM comentário com o número da NF (data e valor). Repete só se a
 // nota ligada mudar (o registro em bmax_auditoria_correcoes, tipo "comentario_nf", guarda o número já comentado). Só venda da janela; nunca Perdidos; teto por rodada.
 const MAX_COMENTARIOS_NF_POR_RODADA = 25;
@@ -1245,6 +1283,8 @@ async function rodar({ modo = modoAtual(), deps = {}, cardId = null } = {}) {
     catch (e) { res.erros.push({ card: "-", erro: "coerência revenda/representante dos abertos: " + String(e.message || e).slice(0, 160) }); }
     try { res.vendidos = await verificarVendidos(cards, d, { aplicar, registrar, feito }); for (const x of res.vendidos.alertas) res.duvidas.push(x); }
     catch (e) { res.erros.push({ card: "-", erro: "conferência dos vendidos: " + String(e.message || e).slice(0, 160) }); }
+    try { res.geoVendas = await completarEstadoCidadeVendas(cards, d, { aplicar, registrar, feito }); }
+    catch (e) { res.erros.push({ card: "-", erro: "Estado/Cidade das vendas: " + String(e.message || e).slice(0, 160) }); }
     try { res.nfComentadas = await comentarNfLigadas(cards, d, { aplicar, registrar, feito, sequelize }); }
     catch (e) { res.erros.push({ card: "-", erro: "comentário da NF ligada: " + String(e.message || e).slice(0, 160) }); }
     try { res.vendasRevenda = await completarVendasRevenda(cards, d, { aplicar, registrar, feito, duvida }); }
@@ -1313,5 +1353,5 @@ async function rodar({ modo = modoAtual(), deps = {}, cardId = null } = {}) {
 module.exports = {
     segmentoPelaAnalise, produtoProvavelPelaAnalise, planejarSemPciPorSegmento, planejarEspelhoCep, planejarDuplicidadeCnpj, planejarRevendaRep, verificarAcessoriosAbertos, rodizioInicio, girar, porqueNaoPreencheu, maquinaDosTextos,
     rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
-    completarVendasRevenda, comentarNfLigadas, textoComentarioNf, cnpjPodeSerPorTexto, planejarCnpjPorTexto, ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, tipoFunil, ehNaoIndustria, verificarRepresentanteBmax, limparFunilDuplo, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
+    completarEstadoCidadeVendas, completarVendasRevenda, comentarNfLigadas, textoComentarioNf, cnpjPodeSerPorTexto, planejarCnpjPorTexto, ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, tipoFunil, ehNaoIndustria, verificarRepresentanteBmax, limparFunilDuplo, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
 };

@@ -861,6 +861,73 @@ function planejarEspelhoCep(raw) {
     if (!cep && emp.length === 8) return { campo: "cep", rotulo: "CEP", de: "", para: emp };
     return null;
 }
+// VENDAS DE REVENDA (André, 18/12/2026): "RD: Revenda" sem "RD: Indústria" em Venda Efetiva, dentro da janela. Interesse = Revenda e, achando a nota do ZEN pelo CNPJ,
+// Máquina de interesse, Produtos, Segmento e Valor total a partir dos itens (vendasRevenda.service.js). Só campo vazio; divergência vira alerta. Sem comissão/classe/PCI.
+const MAX_VENDAS_REVENDA_POR_RODADA = 8;
+async function completarVendasRevenda(cards, d, { aplicar = false, registrar = async () => {}, feito = () => {}, duvida = () => {} } = {}) {
+    const R = require("./vendasRevenda.service"), V = require("./vendasZen.service");
+    const out = { candidatos: 0, tratados: 0, corrigidos: 0 };
+    const alvos = cards.filter(raw => {
+        if (!ehFaseVendida(raw.current_phase && raw.current_phase.name) || !dentroDaJanelaPortal(raw)) return false;
+        const efet = require("./etiquetasEfetivas").etiquetasEfetivasDoCard(raw);
+        if (!efet.includes("RD: Revenda") || efet.includes("RD: Indústria") || efet.includes("RD: BMAX")) return false;
+        if (String(campoDoCard(raw, "cnpj")).replace(/\D/g, "").length !== 14) return false;
+        const maq = campoDoCard(raw, "m_quina_de_interesse").replace(/[\[\]"\s]/g, "");
+        return !campoDoCard(raw, "interesse_compra_ou_revenda").trim() || !maq || !campoDoCard(raw, "segmento_de_produto").trim() || !campoDoCard(raw, "valor_total").trim()
+            || !campoDoCard(raw, "produtos").trim() || /primeira\s+compra/i.test(campoDoCard(raw, "produtos"));
+    }).sort((a, b) => String(b.id).localeCompare(String(a.id)));
+    out.candidatos = alvos.length;
+    const zen = d.zen || require("./zenNf.service");
+    const zenOk = typeof zen.configurado === "function" ? zen.configurado() : true;
+    const opc = await opcoesRevendaRep(d).catch(() => ({}));
+    for (const raw of alvos.slice(0, MAX_VENDAS_REVENDA_POR_RODADA)) {
+        const c = estadoDoCard(raw, new Map());
+        const cnpj = String(campoDoCard(raw, "cnpj")).replace(/\D/g, "");
+        try {
+            let nfs = [];
+            const itensPorNota = new Map();
+            const precisaNota = !campoDoCard(raw, "m_quina_de_interesse").replace(/[\[\]"\s]/g, "") || !campoDoCard(raw, "segmento_de_produto").trim() || !campoDoCard(raw, "valor_total").trim() || !campoDoCard(raw, "produtos").trim() || /primeira\s+compra/i.test(campoDoCard(raw, "produtos"));
+            if (precisaNota && zenOk) {
+                const todas = await zen.notasDoCnpj(cnpj);
+                nfs = V.paraConferir(todas);
+                const fechado = (/(\d{2})\/(\d{2})\/(\d{4})/.exec(campoDoCard(raw, "data_de_fechamento")) || []);
+                const ref = fechado[3] ? `${fechado[3]}-${fechado[2]}-${fechado[1]}` : null;
+                for (const n of nfs) {
+                    if (ref && Math.abs(Math.round((new Date(n.data) - new Date(ref)) / 86400000)) > V.JANELA_DIAS) continue;   // só lê itens/pedido das notas da janela
+                    itensPorNota.set(String(n.id), await zen.itensDaNota(n.id));
+                    const pid = n.cab && n.cab.pedido_id;
+                    if (pid && typeof zen.pedidoDeVenda === "function") { try { const p = await zen.pedidoDeVenda(pid); if (p && Number.isFinite(Number(p.total))) n.pedidoTotal = Number(p.total); } catch (e) { /* sem o pedido vale o total da nota */ } }
+                }
+            }
+            const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(campoDoCard(raw, "data_de_fechamento"));
+            let maqs = []; try { maqs = JSON.parse(campoDoCard(raw, "m_quina_de_interesse") || "[]"); } catch (e) { maqs = [campoDoCard(raw, "m_quina_de_interesse")].filter(Boolean); }
+            const plano = R.planejarVendaRevenda({
+                v: { interesse: campoDoCard(raw, "interesse_compra_ou_revenda"), maquinas: maqs, produtos: campoDoCard(raw, "produtos"), segmento: campoDoCard(raw, "segmento_de_produto"), valor: campoDoCard(raw, "valor_total"), fechadoEm: m ? `${m[3]}-${m[2]}-${m[1]}` : null, criadoEm: String(raw.created_at || "").slice(0, 10) },
+                nfs: precisaNota && zenOk ? nfs : [], itensDe: n => itensPorNota.get(String(n.id)) || [], opcoes: { maquina: opc.maquina || [], segmento: opc.segmento || [] },
+            });
+            if (precisaNota && !zenOk) plano.alertas.push("ZEN não configurado: não deu para procurar a nota");
+            out.tratados++;
+            for (const a of plano.alertas) duvida(c, "venda_revenda", a);
+            if (!plano.campos.length) continue;
+            const vivo = aplicar ? (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id: String(raw.id) })).card : null;
+            const comentarios = [];
+            for (const x of plano.campos) {
+                if (aplicar) {
+                    const atual = vivo ? campoDoCard(vivo, x.campo).replace(/[\[\]"\s]/g, "") : "";
+                    const placeholder = x.campo === "produtos" && /primeira\s+compra/i.test(vivo ? campoDoCard(vivo, "produtos") : "");
+                    if (atual && !placeholder) continue;   // o cache pode estar defasado: alguém preencheu nesse meio tempo
+                    await d.updateCardField(String(raw.id), x.campo, x.para);
+                    await registrar(c, "campo", x.campo, placeholder ? campoDoCard(raw, "produtos") : null, Array.isArray(x.para) ? x.para.join(", ") : x.para, x.origem);
+                    comentarios.push(`${x.rotulo} preenchido: ${Array.isArray(x.para) ? x.para.join(", ") : x.para.replace(/\n/g, "; ")} (${x.origem}).`);
+                    out.corrigidos++;
+                }
+                feito(c, `${aplicar ? "preencheu" : "preencheria"} ${x.rotulo} em venda de revenda (${x.origem})`);
+            }
+            if (aplicar && comentarios.length) await d.createComment(String(raw.id), "🤖 Agente: " + comentarios.join(" "));
+        } catch (e) { logger.warn({ message: "Agente: venda de revenda falhou em um card", cardId: raw.id, error: e.message }); }
+    }
+    return out;
+}
 // cardId (André, 17/12/2026): roda a rodada inteira só pra ESSE card, pra testar/conferir uma regra nova (ex.: "produto provável") sem esperar
 // o rodízio nem gastar a cota dos outros cards. Acha no cache do Portal; se ainda não estiver lá (card novo), busca ao vivo no Pipefy. Não muda
 // nada do resto do comportamento (modo, trava da janela, etc.) — só estreita a lista de cards examinados pra 1.
@@ -1143,6 +1210,8 @@ async function rodar({ modo = modoAtual(), deps = {}, cardId = null } = {}) {
     catch (e) { res.erros.push({ card: "-", erro: "coerência revenda/representante dos abertos: " + String(e.message || e).slice(0, 160) }); }
     try { res.vendidos = await verificarVendidos(cards, d, { aplicar, registrar, feito }); for (const x of res.vendidos.alertas) res.duvidas.push(x); }
     catch (e) { res.erros.push({ card: "-", erro: "conferência dos vendidos: " + String(e.message || e).slice(0, 160) }); }
+    try { res.vendasRevenda = await completarVendasRevenda(cards, d, { aplicar, registrar, feito, duvida }); }
+    catch (e) { res.erros.push({ card: "-", erro: "vendas de revenda: " + String(e.message || e).slice(0, 160) }); }
 
     // 5a) Dois campos de CEP sempre preenchidos (cards abertos e vendidos): cada rodada trata até MAX_ESPELHO_CEP_POR_RODADA, em rodízio
     try {
@@ -1207,5 +1276,5 @@ async function rodar({ modo = modoAtual(), deps = {}, cardId = null } = {}) {
 module.exports = {
     segmentoPelaAnalise, produtoProvavelPelaAnalise, planejarSemPciPorSegmento, planejarEspelhoCep, planejarDuplicidadeCnpj, planejarRevendaRep, verificarAcessoriosAbertos, rodizioInicio, girar, porqueNaoPreencheu, maquinaDosTextos,
     rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
-    cnpjPodeSerPorTexto, planejarCnpjPorTexto, ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, tipoFunil, ehNaoIndustria, verificarRepresentanteBmax, limparFunilDuplo, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
+    completarVendasRevenda, cnpjPodeSerPorTexto, planejarCnpjPorTexto, ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, tipoFunil, ehNaoIndustria, verificarRepresentanteBmax, limparFunilDuplo, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
 };

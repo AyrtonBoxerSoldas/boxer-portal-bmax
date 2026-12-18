@@ -861,6 +861,37 @@ function planejarEspelhoCep(raw) {
     if (!cep && emp.length === 8) return { campo: "cep", rotulo: "CEP", de: "", para: emp };
     return null;
 }
+// NF NO CARD (André, 18/12/2026): em todo card de venda que o agente ligou a uma nota do ZEN, deixa UM comentário com o número da NF (data e valor). Repete só se a
+// nota ligada mudar (o registro em bmax_auditoria_correcoes, tipo "comentario_nf", guarda o número já comentado). Só venda da janela; nunca Perdidos; teto por rodada.
+const MAX_COMENTARIOS_NF_POR_RODADA = 25;
+function textoComentarioNf(notas) {
+    const f = n => `NF ${n.numero}${n.data ? ` (emitida em ${String(n.data).slice(8, 10)}/${String(n.data).slice(5, 7)}/${String(n.data).slice(0, 4)}` : " ("}, R$ ${Number(n.total).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`;
+    return `🤖 Agente: NF do ZEN ligada a esta venda: ${notas.map(f).join(" + ")}. Conferência feita pelo CNPJ; nenhum dado do card foi alterado por causa disso.`;
+}
+async function comentarNfLigadas(cards, d, { aplicar = false, registrar = async () => {}, feito = () => {}, sequelize } = {}) {
+    const out = { ligadas: 0, pendentes: 0, comentadas: 0 };
+    const naJanela = new Map(cards.filter(raw => ehFaseVendida(raw.current_phase && raw.current_phase.name) && dentroDaJanelaPortal(raw)).map(raw => [String(raw.id), raw]));
+    if (!naJanela.size) return out;
+    const vincs = await sequelize.query(`SELECT card_id::text AS card_id, nf_numeros, nf_ids FROM bmax_venda_vinculo WHERE estado IN ('ok','ok_soma') AND card_id::text IN (:ids)`, { replacements: { ids: [...naJanela.keys()] }, type: QueryTypes.SELECT });
+    out.ligadas = vincs.length;
+    const feitos = new Set((await sequelize.query(`SELECT card_id::text || '|' || depois AS k FROM bmax_auditoria_correcoes WHERE tipo = 'comentario_nf' AND desfeito_em IS NULL`, { type: QueryTypes.SELECT })).map(r => r.k));
+    const pend = vincs.filter(v => v.nf_numeros && !feitos.has(`${v.card_id}|${v.nf_numeros}`));
+    out.pendentes = pend.length;
+    for (const v of pend.slice(0, MAX_COMENTARIOS_NF_POR_RODADA)) {
+        const raw = naJanela.get(v.card_id);
+        const ids = (Array.isArray(v.nf_ids) ? v.nf_ids : String(v.nf_ids || "").replace(/[{}]/g, "").split(",")).filter(Boolean).map(Number);
+        const nfs = ids.length ? await sequelize.query(`SELECT nf_numero AS numero, data_emissao::text AS data, valor_total AS total FROM bmax_venda_nf WHERE nf_id IN (:ids) ORDER BY nf_numero`, { replacements: { ids }, type: QueryTypes.SELECT }) : [];
+        if (!nfs.length) continue;
+        const c = { id: v.card_id, titulo: raw.title };
+        if (aplicar) {
+            await d.createComment(v.card_id, textoComentarioNf(nfs));
+            await registrar(c, "comentario_nf", "nf", null, v.nf_numeros, "número da NF do ZEN ligada ao card registrado em comentário");
+            out.comentadas++;
+        }
+        feito(c, `${aplicar ? "comentou" : "comentaria"} a NF ligada: ${v.nf_numeros}`);
+    }
+    return out;
+}
 // VENDAS DE REVENDA (André, 18/12/2026): "RD: Revenda" sem "RD: Indústria" em Venda Efetiva, dentro da janela. Interesse = Revenda e, achando a nota do ZEN pelo CNPJ,
 // Máquina de interesse, Produtos, Segmento e Valor total a partir dos itens (vendasRevenda.service.js). Só campo vazio; divergência vira alerta. Sem comissão/classe/PCI.
 const MAX_VENDAS_REVENDA_POR_RODADA = 8;
@@ -1214,6 +1245,8 @@ async function rodar({ modo = modoAtual(), deps = {}, cardId = null } = {}) {
     catch (e) { res.erros.push({ card: "-", erro: "coerência revenda/representante dos abertos: " + String(e.message || e).slice(0, 160) }); }
     try { res.vendidos = await verificarVendidos(cards, d, { aplicar, registrar, feito }); for (const x of res.vendidos.alertas) res.duvidas.push(x); }
     catch (e) { res.erros.push({ card: "-", erro: "conferência dos vendidos: " + String(e.message || e).slice(0, 160) }); }
+    try { res.nfComentadas = await comentarNfLigadas(cards, d, { aplicar, registrar, feito, sequelize }); }
+    catch (e) { res.erros.push({ card: "-", erro: "comentário da NF ligada: " + String(e.message || e).slice(0, 160) }); }
     try { res.vendasRevenda = await completarVendasRevenda(cards, d, { aplicar, registrar, feito, duvida }); }
     catch (e) { res.erros.push({ card: "-", erro: "vendas de revenda: " + String(e.message || e).slice(0, 160) }); }
 
@@ -1280,5 +1313,5 @@ async function rodar({ modo = modoAtual(), deps = {}, cardId = null } = {}) {
 module.exports = {
     segmentoPelaAnalise, produtoProvavelPelaAnalise, planejarSemPciPorSegmento, planejarEspelhoCep, planejarDuplicidadeCnpj, planejarRevendaRep, verificarAcessoriosAbertos, rodizioInicio, girar, porqueNaoPreencheu, maquinaDosTextos,
     rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
-    completarVendasRevenda, cnpjPodeSerPorTexto, planejarCnpjPorTexto, ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, tipoFunil, ehNaoIndustria, verificarRepresentanteBmax, limparFunilDuplo, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
+    completarVendasRevenda, comentarNfLigadas, textoComentarioNf, cnpjPodeSerPorTexto, planejarCnpjPorTexto, ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, tipoFunil, ehNaoIndustria, verificarRepresentanteBmax, limparFunilDuplo, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
 };

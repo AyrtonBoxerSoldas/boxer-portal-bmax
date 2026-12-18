@@ -299,6 +299,28 @@ describe("CEP escrito nas notas/comentários e cards vendidos (03/12/2026)", () 
         expect(C.cnpjPodeSerPorTexto({ fase: "Negociação", etiquetas: ["RD: Revenda"], header: [], form: [] }, "")).toBe(false);
         expect(C.cnpjPodeSerPorTexto({ fase: "Lead", etiquetas: ["RD: Revenda"], header: [], form: [] }, "")).toBe(true);
     });
+    test("comentário da NF ligada: um por card e por número de nota; só venda da janela; respeita o teto", async () => {
+        const mkCard = (id, fase, extra = {}) => ({ id, title: "C" + id, created_at: "2026-11-30T10:00:00Z", current_phase: { name: fase }, fields: [{ field: { id: "data_de_fechamento" }, value: "10/12/2026" }], ...extra });
+        const cards = [mkCard("1", "Venda Efetiva"), mkCard("2", "Venda Efetiva"), mkCard("3", "Lead")];
+        const consultas = [];
+        const sequelize = { query: jest.fn(async (sql, o) => {
+            consultas.push(sql);
+            if (/FROM bmax_venda_vinculo/.test(sql)) return [{ card_id: "1", nf_numeros: "100", nf_ids: ["10"] }, { card_id: "2", nf_numeros: "200", nf_ids: ["20"] }];
+            if (/tipo = 'comentario_nf'/.test(sql)) return [{ k: "2|200" }];   // o card 2 já foi comentado com essa nota
+            if (/FROM bmax_venda_nf/.test(sql)) return [{ numero: 100, data: "2026-12-09", total: 1234.5 }];
+            return [];
+        }) };
+        const d = { createComment: jest.fn() };
+        const registrar = jest.fn();
+        const r = await C.comentarNfLigadas(cards, d, { aplicar: true, registrar, sequelize });
+        expect(r).toMatchObject({ ligadas: 2, pendentes: 1, comentadas: 1 });
+        expect(d.createComment).toHaveBeenCalledTimes(1);
+        expect(d.createComment.mock.calls[0][0]).toBe("1");
+        expect(d.createComment.mock.calls[0][1]).toMatch(/NF 100 \(emitida em 09\/12\/2026, R\$ 1\.234,50\)/);
+        expect(registrar).toHaveBeenCalledWith({ id: "1", titulo: "C1" }, "comentario_nf", "nf", null, "100", expect.any(String));
+        const sim = await C.comentarNfLigadas(cards, { createComment: jest.fn() }, { aplicar: false, registrar: jest.fn(), sequelize });
+        expect(sim.comentadas).toBe(0);
+    });
     test("modo simulação: não grava nada", async () => {
         const d = deps();
         await C.verificarVendidos([vend("Novo", { cnpj: "", perfil_pci: "PCI 5", valor_total: "1,00", data_de_fechamento: "03/12/2026", notas: "cnpj 11.222.333/0001-81" })], d, { aplicar: false });

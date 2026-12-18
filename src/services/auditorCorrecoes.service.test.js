@@ -357,6 +357,31 @@ describe("CEP escrito nas notas/comentários e cards vendidos (03/12/2026)", () 
         });
         test("ehPlaceholder", () => { for (const v of ["", null, "0", "Sem revenda", "Sem representante", "Não se aplica", "não informado"]) expect(C.ehPlaceholder(v)).toBe(true); for (const v of ["PCI 6", "Victor VLM", "Laser"]) expect(C.ehPlaceholder(v)).toBe(false); });
     });
+    describe("correção pela nota do ZEN (18/12/2026)", () => {
+        const vivo = campos => ({ fields: Object.entries(campos).map(([k, value]) => ({ field: { id: k }, value })) });
+        const opcoes = { maquina: ["Laser LQ1250", "Hardmig 325 Flex", "Alutig 320", "Outro"] };
+        test("valor: até 1% e uma nota, confere ao vivo; mais de uma nota, valor mudado ou >1% não mexe", () => {
+            const det = { esperado: 10341.59, valorCard: 10341, nota: 152986, diferenca: 0.59 };
+            expect(C.planejarCorrecaoPelaNota({ checagem: "venda_valor_exato", det, vivo: vivo({ valor_total: "10.341,00" }) })).toMatchObject({ campo: "valor_total", para: "10.341,59" });
+            expect(C.planejarCorrecaoPelaNota({ checagem: "venda_valor_exato", det, vivo: vivo({ valor_total: "10.500,00" }) })).toBeNull();
+            expect(C.planejarCorrecaoPelaNota({ checagem: "venda_valor_exato", det: { ...det, nota: "1 + 2" }, vivo: vivo({ valor_total: "10.341,00" }) })).toBeNull();
+            expect(C.planejarCorrecaoPelaNota({ checagem: "venda_valor_exato", det: { ...det, esperado: 12000 }, vivo: vivo({ valor_total: "10.341,00" }) })).toBeNull();
+        });
+        test("classe: troca pela da nota só se o card ainda está como o alerta viu", () => {
+            const det = { classeCard: "Classe 6", classeNota: 1, origem: "LQ1250 R$ 39.712,24, SP" };
+            expect(C.planejarCorrecaoPelaNota({ checagem: "classe_x_nota", det, vivo: vivo({ classe_de_pre_o: "Classe 6" }) })).toMatchObject({ campo: "classe_de_pre_o", para: "Classe 1" });
+            expect(C.planejarCorrecaoPelaNota({ checagem: "classe_x_nota", det, vivo: vivo({ classe_de_pre_o: "Classe 3" }) })).toBeNull();
+        });
+        test("máquina: 'Outro' vira a opção do item da NF; item sem opção (tocha) não muda", () => {
+            const det = { maquinaCard: '["Outro"]', nota: 136940, itens: ["Cabo de solda 50mm CCA", "ALUTIG320ACDC Tig 320A pulsado 380V Boxer"] };
+            expect(C.planejarCorrecaoPelaNota({ checagem: "venda_produto_zen", det, vivo: vivo({ m_quina_de_interesse: '["Outro"]' }), opcoes })).toMatchObject({ campo: "m_quina_de_interesse", para: ["Alutig 320"] });
+            expect(C.planejarCorrecaoPelaNota({ checagem: "venda_produto_zen", det: { ...det, itens: ["BX501W Tocha Mig-Mag Refrigerada 500Amp 5m Boxer"] }, vivo: vivo({ m_quina_de_interesse: '["Outro"]' }), opcoes })).toBeNull();
+            expect(C.planejarCorrecaoPelaNota({ checagem: "venda_produto_zen", det: { ...det, maquinaCard: '["Laser LQ1250"]' }, vivo: vivo({ m_quina_de_interesse: '["Laser LQ1250"]' }), opcoes })).toBeNull();
+            const VR = require("./vendasRevenda.service");
+            expect(VR.maquinaOutroEhCerta('["Outro"]', [{ descricao: "BX501W Tocha Mig-Mag" }], opcoes.maquina)).toBe(true);
+            expect(VR.maquinaOutroEhCerta('["Outro"]', [{ descricao: "ALUTIG320ACDC Tig" }], opcoes.maquina)).toBe(false);
+        });
+    });
     test("modo simulação: não grava nada", async () => {
         const d = deps();
         await C.verificarVendidos([vend("Novo", { cnpj: "", perfil_pci: "PCI 5", valor_total: "1,00", data_de_fechamento: "03/12/2026", notas: "cnpj 11.222.333/0001-81" })], d, { aplicar: false });

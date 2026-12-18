@@ -29,6 +29,8 @@ Só entra aqui o que AINDA NÃO foi resolvido. Ao resolver um item, apagar daqui
 
 12. **18/12: REVISÃO ÚNICA da venda (caso Paulo Zortaka 1479803418).** Regra do André: placeholder (vazio, "0", "Sem ...", "Não ...) em Revenda/Loja, Representante, PCI e Segmento é corrigido em qualquer venda da janela (inclusive antes de 03/12), com o Motor em confiança alta; PCI acompanha a revenda (se a revenda mudou, o PCI vira o do Motor no mesmo pacote); valor real diferente: PCI só vira proposta e representante só é trocado em venda desde 03/12. Valor total, classe preenchida e responsável nunca são trocados. planejarRevisaoVenda em uditorCorrecoes.service.js; 66 vendas candidatas, 15 por rodada em rodízio (~5 rodadas). Conferir Paulo Zortaka: Ultra Maquinas São Paulo 0002 + PCI 6.
 
+13. **18/12: RODADA FORÇADA + correção pela nota do ZEN (decisão do André, sim nos 4 pontos).** Até 22/12/2026 00:00 as cotas sobem (NF 25→120, vendas 15→35, revenda 8→12) e voltam sozinhas depois. Novo `corrigirPelaNotaDoZen`: Valor total (≤1%, uma NF), Classe pela nota, Máquina "Outro" pela NF; alerta de produto "Outro" certo é silenciado. Simulação: 24 valores, 5 classes. Mês da NF continua com o time. Conferir a partir de 21/12 06h: alertas venda_valor_exato (25), classe_x_nota (5) caem para ~0; desfazer pelo antes/depois em `bmax_auditoria_correcoes`.
+
 ## 2. Decisões do André em aberto
 - Destino dos **155 leads "RD: Revenda" em Negociação** (criados 03/2025 a 11/2026, André responsável, 143 com representante, nenhum no Hub). O agente não mexe neles. Recomendação: criar fase "Repassado ao representante" e mover; depois mandar ao Hub só os recentes em lotes. Os 5 da Cristina também ficam.
 - O agente deve **corrigir sozinho Valor total e representante de vendas anteriores a 03/12**? Hoje só alerta/proposta (GALMAR, SOIMA, JJCORP têm Sem revenda/Sem representante com o Motor indicando). Valor total só com aprovação (comissão já lançada exige recálculo/estorno).
@@ -40,7 +42,7 @@ Só entra aqui o que AINDA NÃO foi resolvido. Ao resolver um item, apagar daqui
 - Resumo do Agente PCI também às 13h (hoje só 06h); atribuir responsável nos cards antigos da fase Lead (hoje só sugere); como responder o cliente que falava com a IA (`id_conversa`).
 
 ## 3. Ação do time no Pipefy/ZEN (o agente só aponta)
-- **Classe de preço** dos 6 cards da planilha `Classe_de_preco_card_x_nota_ZEN_10-12-2026.xlsx` (Autolife, Biosafe, Jsp Glass, Flavio Alves, Paulo Zortaka, Amilton); o agente nunca altera classe preenchida.
+- **Classe de preço** dos 6 cards da planilha `Classe_de_preco_card_x_nota_ZEN_10-12-2026.xlsx` (Autolife, Biosafe, Jsp Glass, Flavio Alves, Paulo Zortaka, Amilton); desde 18/12 o agente troca a classe preenchida pela da nota (`corrigirPelaNotaDoZen`).
 - **Valores de card a acertar:** MACOL de maio (1479801319); Rosman (1479803474) → R$ 40.120; Truck Ceg (1479802366) R$ 18.300 x notas R$ 18.502,14; Viviane (1485028622) trocar CNPJ e explicar R$ 52.000 x pedido R$ 28.900; Jjcorp (1479801314) nota de brinde R$ 18.523,80; Agavi (1479803421) comentar "Divergência justificada: venda complementar de R$ 24.500"; os 3 do tema 27 (Ambipar, 1479806840, 1479805970) ajustar para o valor do pedido.
 - Achados contínuos de todo e-mail (planilhas anexas: cards x NF e leads sem CNPJ válido).
 - Os 3 robôs PCI 13 (Thibra, Novoletto, Unidral): Segmento de Máquinas para Robô; cards duplicados de verdade (TECNOSERVICE/TECNOSERVISE): juntar ou encerrar; "Faixa de valor" (faixa_de_valor) sobrando no Pipefy (só o admin do pipe apaga).

@@ -7,7 +7,7 @@ metadata:
 
 # Auditor diário do Portal BMax (publicado em 25/11/2026)
 
-**ATENÇÃO (17/12/2026): este arquivo é o histórico de 25/11.** Desde 03/12 o agente CORRIGE no Pipefy só o que as regras permitem (campos vazios, CEP, etiqueta, responsável, representante, PCI/segmento…), dentro da janela e fora de Perdidos; nunca corrige Valor total, classe preenchida, saldo ou cashback. Regras e estado atual: `project_bmax_agente_unico_estado_2026_12_17.md`.
+**ATENÇÃO (17/12/2026): este arquivo é o histórico de 25/11.** Desde 03/12 o agente CORRIGE no Pipefy só o que as regras permitem (campos vazios, CEP, etiqueta, responsável, representante, PCI/segmento…), dentro da janela e fora de Perdidos; saldo ou cashback nunca. (18/12/2026: Valor total até 1% do ZEN e classe diferente da nota passaram a ser corrigidos, ver estado do agente.) Regras e estado atual: `project_bmax_agente_unico_estado_2026_12_17.md`.
 
 **Regra original (25/11):** o auditor NUNCA corrige nada. Só sinaliza a divergência. Não há correção automática de saldo nem de cashback.
 

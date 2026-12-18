@@ -678,7 +678,14 @@ async function checarVendasZen(ctx) {
             const itens = [];
             for (const n of usadas) if (n.id != null) itens.push(...(itensGuardados.get(String(n.id)) || await ctx.zen.itensDaNota(n.id)));
             const p = V.produtoCompativel(c.maquina, c.segmento, itens, tabela);
+            let silenciar = false;   // "Outro" é a resposta certa quando nenhum item da nota tem opção na lista (André, 18/12/2026)
             if (p.ok === false) {
+                try {
+                    if (!ctx._opcMaq) { const pf = ctx.pipefyFetch || require("./pipefy.service").pipefyFetch; const rr = await pf(`query($id: ID!) { pipe(id: $id) { start_form_fields { id options } } }`, { id: "307242360" }); ctx._opcMaq = ((rr.pipe.start_form_fields.find(x => x.id === "m_quina_de_interesse") || {}).options) || []; }
+                    silenciar = require("./vendasRevenda.service").maquinaOutroEhCerta(c.maquina, itens, ctx._opcMaq);
+                } catch (e) { silenciar = false; }
+            }
+            if (p.ok === false && !silenciar) {
                 achados.push({
                     chave: `venda_produto_zen:${c.id}`, grupo: "cards", checagem: "venda_produto_zen", severidade: "media",
                     titulo: `"${c.nome}" (${brl(c.valor)}): card diz "${maquinaLegivel(c.maquina)}" e a nota ${r.nota} vendeu ${itens.map(i => i.descricao).filter(Boolean).slice(0, 3).join("; ").slice(0, 120) || "(itens sem descrição)"}${respTxt(c)}`,

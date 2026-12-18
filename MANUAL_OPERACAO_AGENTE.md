@@ -54,7 +54,7 @@ GitHub do repositório; Vercel (time `boxer-soldas1`); Supabase do Portal e do H
 | 26 | Valor do card inclui brinde | Ajustar para o valor das notas de venda |
 | 27 | Valor do card diferente do ZEN ao centavo | Ajustar Valor total para o valor do **pedido** (sem frete) |
 
-**Valor do card = total do pedido do ZEN, sem frete.** A nota traz frete (R$ 120 a 178 por UF), o card não. O auditor só avisa; **nunca corrige o Valor total** (mexe em comissão já lançada).
+**Valor do card = total do pedido do ZEN, sem frete.** A nota traz frete (R$ 120 a 178 por UF), o card não. Desde 18/12/2026 o agente **corrige o Valor total** quando a diferença para o ZEN é de até 1% e há uma única nota ligada (guarda o valor antigo em `bmax_auditoria_correcoes` e comenta no card; a comissão é recalculada pelo Portal). Acima de 1% ou com mais de uma nota, só avisa. Do mesmo modo, troca a Classe de preço pela da nota do ZEN (tabela Boxer) e a Máquina "Outro" pela opção do item da NF. Mês da NF diferente do fechamento continua com o time.
 
 ## 6. Regras fixas (não mudar sem decisão do André)
 

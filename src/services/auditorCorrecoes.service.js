@@ -289,7 +289,10 @@ function dentroDaJanelaPortal(raw) {
     const fechamento = isoDoCampo(campoDoCard(raw, "data_de_fechamento"));
     return !!fechamento && fechamento >= JANELA_VENDAS_ANTIGAS;
 }
-const MAX_VENDIDOS_POR_RODADA = 15;
+// RODADA FORÇADA (André, 18/12/2026): até 22/12/2026 00:00 as cotas por rodada sobem para zerar o acúmulo; depois voltam sozinhas ao normal (sem novo deploy)
+const FORCADA_ATE = Date.parse("2026-12-22T00:00:00-03:00");
+const forca = (normal, forcada) => (Date.now() < FORCADA_ATE ? forcada : normal);
+const MAX_VENDIDOS_POR_RODADA = forca(15, 35);
 // TIPO DE FUNIL (André, 15/12/2026): "Indústria" = etiqueta RD: Indústria (as demais, como Qualificado e Meta Ads, são apoio). Card só RD: Revenda ou RD: BMAX tem outro objetivo:
 // o auditor só completa CEP, cidade, estado, CNPJ, interesse, etiqueta, responsável e representante; nunca PCI, segmento, revenda/loja, classe, valor, ZEN nem aviso do Agente PCI.
 // Com duas etiquetas de funil o card é Indústria (e a etiqueta de funil extra é apagada). Sem etiqueta de funil ou só RD: SDR: regra de hoje (tratado como Indústria).
@@ -955,7 +958,7 @@ async function completarEstadoCidadeVendas(cards, d, { aplicar = false, registra
 }
 // NF NO CARD (André, 18/12/2026): em todo card de venda que o agente ligou a uma nota do ZEN, deixa UM comentário com o número da NF (data e valor). Repete só se a
 // nota ligada mudar (o registro em bmax_auditoria_correcoes, tipo "comentario_nf", guarda o número já comentado). Só venda da janela; nunca Perdidos; teto por rodada.
-const MAX_COMENTARIOS_NF_POR_RODADA = 25;
+const MAX_COMENTARIOS_NF_POR_RODADA = forca(25, 120);
 function textoComentarioNf(notas) {
     const f = n => `NF ${n.numero}${n.data ? ` (emitida em ${String(n.data).slice(8, 10)}/${String(n.data).slice(5, 7)}/${String(n.data).slice(0, 4)}` : " ("}, R$ ${Number(n.total).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`;
     return `🤖 Agente: NF do ZEN ligada a esta venda: ${notas.map(f).join(" + ")}. Conferência feita pelo CNPJ; nenhum dado do card foi alterado por causa disso.`;
@@ -986,7 +989,7 @@ async function comentarNfLigadas(cards, d, { aplicar = false, registrar = async 
 }
 // VENDAS DE REVENDA (André, 18/12/2026): "RD: Revenda" sem "RD: Indústria" em Venda Efetiva, dentro da janela. Interesse = Revenda e, achando a nota do ZEN pelo CNPJ,
 // Máquina de interesse, Produtos, Segmento e Valor total a partir dos itens (vendasRevenda.service.js). Só campo vazio; divergência vira alerta. Sem comissão/classe/PCI.
-const MAX_VENDAS_REVENDA_POR_RODADA = 8;
+const MAX_VENDAS_REVENDA_POR_RODADA = forca(8, 12);
 async function completarVendasRevenda(cards, d, { aplicar = false, registrar = async () => {}, feito = () => {}, duvida = () => {} } = {}) {
     const R = require("./vendasRevenda.service"), V = require("./vendasZen.service");
     const out = { candidatos: 0, tratados: 0, corrigidos: 0 };
@@ -1052,6 +1055,67 @@ async function completarVendasRevenda(cards, d, { aplicar = false, registrar = a
                 await d.createComment(String(raw.id), "🤖 Agente: " + comentarios.join(" "));
             }
         } catch (e) { logger.warn({ message: "Agente: venda de revenda falhou em um card", cardId: raw.id, error: e.message }); }
+    }
+    return out;
+}
+// CORREÇÃO PELA NOTA DO ZEN (André, 18/12/2026): o auditor já descobre, nas checagens 15/23/27, o que o ZEN diz; agora o agente aplica, só em venda da janela e só
+// se o campo ainda estiver como o alerta viu (confere ao vivo): (1) Valor total até 1% do ZEN, com UMA nota ligada; (2) Classe já preenchida diferente da classe do
+// preço da nota (tabela Boxer); (3) Máquina de interesse "Outro" quando os itens da nota têm opção na lista. Antes/depois ficam em bmax_auditoria_correcoes (desfazer).
+// Mês da NF continua com o time. Função pura: devolve o que gravar ou null.
+const brlValor = n => Number(n).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function planejarCorrecaoPelaNota({ checagem, det, vivo, opcoes = {} }) {
+    const VR = require("./vendasRevenda.service");
+    const atual = id => String(campoDoCard(vivo, id) || "").trim();
+    if (checagem === "venda_valor_exato") {
+        const esperado = Number(det.esperado), vc = Number(det.valorCard);
+        if (!(esperado > 0) || !(vc > 0) || Math.abs(esperado - vc) / vc > 0.01 || String(det.nota == null ? "" : det.nota).includes("+")) return null;   // só uma nota ligada
+        const live = VR.lerValor(atual("valor_total"));
+        if (live == null || Math.abs(live - vc) > 0.005) return null;   // mudou depois do alerta
+        return { campo: "valor_total", rotulo: "Valor total", antes: atual("valor_total"), para: brlValor(esperado), motivo: `igual ao ZEN (NF ${det.nota}, ${det.diferenca > 0 ? "+" : "-"}R$ ${brlValor(Math.abs(det.diferenca))})` };
+    }
+    if (checagem === "classe_x_nota") {
+        const n = Number(det.classeNota);
+        if (!(n >= 1 && n <= 7) || atual("classe_de_pre_o") !== String(det.classeCard || "").trim()) return null;
+        return { campo: "classe_de_pre_o", rotulo: "Classe de preço", antes: atual("classe_de_pre_o"), para: `Classe ${n}`, motivo: `preço da nota do ZEN (${det.origem || "tabela Boxer"})` };
+    }
+    if (checagem === "venda_produto_zen") {
+        let arr = []; try { arr = JSON.parse(det.maquinaCard); } catch (e) { arr = [String(det.maquinaCard || "")]; }
+        if (!(Array.isArray(arr) && arr.length === 1 && /^outro$/i.test(String(arr[0]).trim()))) return null;
+        let vivoArr = []; try { vivoArr = JSON.parse(atual("m_quina_de_interesse") || "[]"); } catch (e) { vivoArr = []; }
+        if (!(vivoArr.length === 1 && /^outro$/i.test(String(vivoArr[0]).trim()))) return null;
+        const opts = [...new Set((det.itens || []).map(descricao => VR.opcaoDoItem({ descricao }, opcoes.maquina)).filter(Boolean))];
+        if (!opts.length) return null;
+        return { campo: "m_quina_de_interesse", rotulo: "Máquina de interesse", antes: "Outro", para: opts, motivo: `os itens da NF ${det.nota} do ZEN têm opção na lista: ${opts.join(", ")}` };
+    }
+    return null;
+}
+const MAX_CORRECOES_NOTA_POR_RODADA = forca(60, 150);
+async function corrigirPelaNotaDoZen(cards, d, { aplicar = false, registrar = async () => {}, feito = () => {}, sequelize } = {}) {
+    const out = { candidatos: 0, corrigidos: 0, valor: 0, classe: 0, maquina: 0 };
+    const linhas = await sequelize.query(`SELECT checagem, detalhe FROM bmax_auditoria_achados WHERE resolvido_em IS NULL AND checagem IN ('venda_valor_exato','classe_x_nota','venda_produto_zen')`, { type: QueryTypes.SELECT });
+    const porId = new Map(cards.map(r => [String(r.id), r]));
+    let opcoes = null;
+    for (const l of linhas) {
+        if (out.corrigidos >= MAX_CORRECOES_NOTA_POR_RODADA) break;
+        const det = typeof l.detalhe === "string" ? JSON.parse(l.detalhe) : l.detalhe; const id = String(det.card || "");
+        const raw = porId.get(id);
+        if (!raw || !ehFaseVendida(raw.current_phase && raw.current_phase.name) || !dentroDaJanelaPortal(raw) || /^perdidos/i.test(String(raw.current_phase && raw.current_phase.name || ""))) continue;
+        out.candidatos++;
+        try {
+            if (!opcoes) opcoes = await opcoesRevendaRep(d).catch(() => ({}));
+            const vivo = aplicar ? (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id })).card : raw;
+            const p = vivo && planejarCorrecaoPelaNota({ checagem: l.checagem, det, vivo, opcoes });
+            if (!p) continue;
+            const c = { id, titulo: raw.title || "" };
+            if (aplicar) {
+                await d.updateCardField(id, p.campo, p.para);
+                await registrar(c, "campo", p.campo, p.antes || null, Array.isArray(p.para) ? p.para.join(", ") : p.para, "pela nota do ZEN: " + p.motivo);
+                await d.createComment(id, `🤖 Agente: ${p.rotulo} corrigido de "${p.antes}" para "${Array.isArray(p.para) ? p.para.join(", ") : p.para}" (${p.motivo}). A comissão é recalculada pelo Portal.`);
+                out.corrigidos++;
+            }
+            out[p.campo === "valor_total" ? "valor" : p.campo === "classe_de_pre_o" ? "classe" : "maquina"]++;
+            feito(c, `${aplicar ? "corrigiu" : "corrigiria"} ${p.rotulo} de "${p.antes}" para "${Array.isArray(p.para) ? p.para.join(", ") : p.para}": ${p.motivo}`);
+        } catch (e) { logger.warn({ message: "Agente: correção pela nota do ZEN falhou em um card", cardId: id, error: e.message }); }
     }
     return out;
 }
@@ -1339,6 +1403,8 @@ async function rodar({ modo = modoAtual(), deps = {}, cardId = null } = {}) {
     catch (e) { res.erros.push({ card: "-", erro: "conferência dos vendidos: " + String(e.message || e).slice(0, 160) }); }
     try { res.geoVendas = await completarEstadoCidadeVendas(cards, d, { aplicar, registrar, feito }); }
     catch (e) { res.erros.push({ card: "-", erro: "Estado/Cidade das vendas: " + String(e.message || e).slice(0, 160) }); }
+    try { res.correcoesNota = await corrigirPelaNotaDoZen(cards, d, { aplicar, registrar, feito, sequelize }); }
+    catch (e) { res.erros.push({ card: "-", erro: "correção pela nota do ZEN: " + String(e.message || e).slice(0, 160) }); }
     try { res.nfComentadas = await comentarNfLigadas(cards, d, { aplicar, registrar, feito, sequelize }); }
     catch (e) { res.erros.push({ card: "-", erro: "comentário da NF ligada: " + String(e.message || e).slice(0, 160) }); }
     try { res.vendasRevenda = await completarVendasRevenda(cards, d, { aplicar, registrar, feito, duvida }); }
@@ -1407,5 +1473,5 @@ async function rodar({ modo = modoAtual(), deps = {}, cardId = null } = {}) {
 module.exports = {
     segmentoPelaAnalise, produtoProvavelPelaAnalise, planejarSemPciPorSegmento, planejarEspelhoCep, planejarDuplicidadeCnpj, planejarRevendaRep, verificarAcessoriosAbertos, rodizioInicio, girar, porqueNaoPreencheu, maquinaDosTextos,
     rodar, responsavelDosComentarios, caminhoDosComentarios, planejarCampos, ETIQUETA_REVENDA, modoAtual, planejarEtiqueta, planejarPci, planejarResponsavel, deveRemoverEtiquetaInserida, nomesDoCampoResponsavel, indexarMembros, estadoDoCard,
-    planejarRevisaoVenda, ehPlaceholder, completarEstadoCidadeVendas, completarVendasRevenda, comentarNfLigadas, textoComentarioNf, cnpjPodeSerPorTexto, planejarCnpjPorTexto, ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, tipoFunil, ehNaoIndustria, verificarRepresentanteBmax, limparFunilDuplo, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
+    planejarCorrecaoPelaNota, corrigirPelaNotaDoZen, planejarRevisaoVenda, ehPlaceholder, completarEstadoCidadeVendas, completarVendasRevenda, comentarNfLigadas, textoComentarioNf, cnpjPodeSerPorTexto, planejarCnpjPorTexto, ETIQUETA_INDUSTRIA, FASES_ABERTAS, dentroDaJanelaPortal, tipoFunil, ehNaoIndustria, verificarRepresentanteBmax, limparFunilDuplo, LIMITE_POR_RODADA, verificarVendidos, ehFaseVendida, valorDosProdutos,
 };

@@ -85,4 +85,11 @@ function planejarVendaRevenda({ v, nfs, itensDe, opcoes }) {
     return { campos, alertas, nota, observacao };
 }
 
-module.exports = { planejarVendaRevenda, opcaoDoItem, segmentoDaOpcao, valorDasNotas, linhaProduto, lerValor };
+// Card com Máquina "Outro" e nenhum item da nota com opção na lista (tocha, máscara, cabo...): "Outro" é a resposta certa, não é divergência de produto (18/12/2026)
+function maquinaOutroEhCerta(maquina, itens, opcoes) {
+    let arr; try { arr = JSON.parse(maquina); } catch (e) { arr = [String(maquina || "")]; }
+    if (!(Array.isArray(arr) && arr.length === 1 && comp(arr[0]) === "outro")) return false;
+    return !(itens || []).some(i => opcaoDoItem(i, opcoes));
+}
+
+module.exports = { maquinaOutroEhCerta, planejarVendaRevenda, opcaoDoItem, segmentoDaOpcao, valorDasNotas, linhaProduto, lerValor };

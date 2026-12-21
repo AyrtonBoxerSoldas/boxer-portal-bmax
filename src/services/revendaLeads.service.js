@@ -40,6 +40,26 @@ async function hubRepresentanteId(erp) {
     }
 }
 
+// 21/12/2026, pedido do André: "sempre que aparecer cliente no Pipefy
+// revenda, confrontar com o ZEN pra ver se já existe antes de enviar ao
+// Hub" -- hub_clientes já é sincronizado do ZEN (sync-zen-clientes no Hub),
+// então consultar ali é equivalente e muito mais barato que bater direto no
+// ZEN aqui. Cache simples por CNPJ (mesma rodada do auditor não repete).
+const _cacheClienteAtivo = new Map();
+async function clienteJaAtivo(cnpj) {
+    if (!cnpj) return null;
+    if (_cacheClienteAtivo.has(cnpj)) return _cacheClienteAtivo.get(cnpj);
+    try {
+        const rows = await sbSistemasService(`/hub_clientes?cnpj=eq.${cnpj}&status_cadastro=eq.ativo&select=id`, "GET", null, { "Accept-Profile": "comercial" });
+        const id = Array.isArray(rows) && rows[0] ? rows[0].id : null;
+        _cacheClienteAtivo.set(cnpj, id);
+        return id;
+    } catch (e) {
+        logger.warn({ message: "revendaLeads: erro ao confrontar CNPJ com hub_clientes", cnpj, error: e.message });
+        return null;
+    }
+}
+
 // Grava/atualiza o lead na tabela hub_leads_revenda (upsert por card_id).
 // Roda em background — falha não derruba a rodada do auditor.
 
@@ -49,6 +69,12 @@ function contatoParaHub(c = {}) {
     const o = {};
     if (c.nome && String(c.nome).trim()) o.contato_nome = String(c.nome).trim();
     const tel = String(c.telefone || "").trim(); if (tel) o.contato_telefone = tel;
+    // 21/12/2026, pedido do André: o card do Pipefy sempre tem o campo
+    // "e_mail" (já usado em motorPciDados.service.js/agentePciResumo.service.js),
+    // mas nunca chegava até o Hub -- hub_leads_revenda.contato_email (coluna
+    // nova) grava os dois quando existirem; a tela mostra telefone e e-mail
+    // juntos quando ambos vierem preenchidos.
+    const email = String(c.email || "").trim(); if (email) o.contato_email = email;
     if (c.em) o.contato_em = c.em;
     return o;
 }
@@ -56,12 +82,16 @@ function contatoDoCard(cardRaw) {
     const f = id => { const x = ((cardRaw.fields || []).find(y => y.field && y.field.id === id) || {}).value; return x == null ? "" : String(x).replace(/^\[\s*"?|"?\s*\]$/g, "").trim(); };
     const m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(f("data_de_cria_o_rd"));
     const em = m ? new Date(Date.UTC(+m[3], +m[2] - 1, +m[1], 12)).toISOString() : (cardRaw.created_at || null);
-    return { nome: f("nome_do_contato"), telefone: f("telefone"), em };
+    return { nome: f("nome_do_contato"), telefone: f("telefone"), email: f("e_mail"), em };
 }
 
 async function upsertLead({ cardId, titulo, cidade, estado, ibge, comercial, erpRepresentante, cnpj, modeloLoja, contato = {} }) {
     try {
         const representante_id = erpRepresentante ? await hubRepresentanteId(erpRepresentante) : null;
+        // 21/12/2026: CNPJ já cliente ativo entra direto fechado (status
+        // 'vendido' + cliente_id), em vez de 'aguardando' -- nunca manda
+        // representante atrás de quem já é revenda Boxer.
+        const clienteId = cnpj ? await clienteJaAtivo(cnpj) : null;
         const payload = {
             card_id: String(cardId),
             titulo: titulo || null,
@@ -75,13 +105,15 @@ async function upsertLead({ cardId, titulo, cidade, estado, ibge, comercial, erp
             modelo_loja: modeloLoja || null,
             origem_marketing: true,
             ativo: true, ...contatoParaHub(contato),
+            ...(clienteId ? { status: "vendido", cliente_id: clienteId, vendido_em: new Date().toISOString() } : {}),
         };
         const schema = { "Accept-Profile": "comercial", "Content-Profile": "comercial" };
         await sbSistemasService(`/hub_leads_revenda?card_id=eq.${encodeURIComponent(cardId)}&select=id`, "GET", null, schema)
         .then(async rows => {
             if (Array.isArray(rows) && rows.length > 0) {
                 await sbSistemasService(`/hub_leads_revenda?card_id=eq.${encodeURIComponent(cardId)}`, "PATCH",
-                    { representante_id, ibge: payload.ibge, comercial: payload.comercial, cidade: payload.cidade, estado: payload.estado, ...contatoParaHub(contato) }, schema);
+                    { representante_id, ibge: payload.ibge, comercial: payload.comercial, cidade: payload.cidade, estado: payload.estado, ...contatoParaHub(contato),
+                      ...(clienteId ? { status: "vendido", cliente_id: clienteId, vendido_em: new Date().toISOString() } : {}) }, schema);
             } else {
                 await sbSistemasService(`/hub_leads_revenda`, "POST", payload, schema);
             }

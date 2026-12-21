@@ -4,8 +4,25 @@ const { logger } = require("../logger");
 
 // Andamento da negociação do lead que a revenda atende (PCI12a e, depois, PCI X) + motivo de perda.
 // Cada registro vai pro histórico do Portal (bmax_lead_andamento) E vira uma ANOTAÇÃO no card (RD/Pipefy via createNote).
-const STATUS = ["Pendente", "Sem retorno", "Em contato", "Proposta enviada", "Em negociação", "Aguardando pagamento", "Aguardando decisão do cliente"];
+const STATUS = ["Pendente", "Sem retorno", "Em contato", "Proposta enviada", "Em negociação", "Aguardando pagamento", "Aguardando decisão do cliente", "Vendido - aguardando estoque"];
 const MOTIVOS_PERDA = ["Já comprou a máquina", "Preço acima do esperado", "Sem contato com o cliente", "Optou por outra marca", "Desistiu da compra", "Prazo de entrega", "Falta de crédito/financiamento", "Outro"];
+
+// "Vendido - aguardando estoque" (André/comercial, 21/12/2026, caso real "João - Compras Detroit Brasil"): a revenda já
+// fechou a venda com o cliente final, mas falta a máquina chegar no estoque para a Boxer faturar para a revenda — o
+// botão "Marcar como Vendido" (que exige valor final) só faz sentido depois disso. Sem esse status, o robô dos 60 dias
+// (pci12a-prazo, app.js) via o card como "sem resposta" e arquivava como SEM RETORNO, devolvendo o card ao vendedor
+// Boxer da região como se fosse um lead frio. Marcar este status dá mais PRAZO_EXTRA_AGUARDANDO_ESTOQUE_DIAS corridos
+// a partir de QUANDO foi marcado (não do assumido_em original) — não pausa para sempre: se vencer de novo sem a venda
+// fechar de fato, arquiva normalmente (decisão do André: dar um fôlego, não tirar o card do radar indefinidamente).
+const STATUS_AGUARDANDO_ESTOQUE = "Vendido - aguardando estoque";
+const PRAZO_EXTRA_AGUARDANDO_ESTOQUE_DIAS = 60;
+
+// true enquanto o card ainda está dentro do fôlego extra do status acima (o robô dos 60 dias deve pular o arquivamento).
+function aindaNoPrazoDeEstoque(ultimoAndamento, agora = new Date()) {
+    if (!ultimoAndamento || ultimoAndamento.tipo !== "status" || ultimoAndamento.status !== STATUS_AGUARDANDO_ESTOQUE) return false;
+    const dias = (agora.getTime() - new Date(ultimoAndamento.criado_em).getTime()) / 86400000;
+    return dias < PRAZO_EXTRA_AGUARDANDO_ESTOQUE_DIAS;
+}
 
 const semAcento = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, ""); // nota do RD corrompe acento
 const limpa = (s, max = 1000) => String(s || "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -67,4 +84,4 @@ async function relatorioPerdas({ de, ate } = {}) {
     return { porRevendaMotivo };
 }
 
-module.exports = { STATUS, MOTIVOS_PERDA, garantirTabela, registrar, ultimosPorDeal, historico, relatorioPerdas, validar };
+module.exports = { STATUS, MOTIVOS_PERDA, STATUS_AGUARDANDO_ESTOQUE, PRAZO_EXTRA_AGUARDANDO_ESTOQUE_DIAS, aindaNoPrazoDeEstoque, garantirTabela, registrar, ultimosPorDeal, historico, relatorioPerdas, validar };

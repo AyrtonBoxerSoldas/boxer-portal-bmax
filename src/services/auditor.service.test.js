@@ -149,6 +149,23 @@ describe("checagens de cards (com contexto falso)", () => {
         expect(r[0].detalhe).toMatchObject({ revenda: "Luitex", total: 2, maisAntigoDias: 40 });
     });
 
+    test("PCI12a aguardando estoque: agrupa por revenda quem marcou o status, ignora quem não marcou ou já tem desfecho (21/12/2026)", async () => {
+        const { checarPci12aAguardandoEstoque } = require("./auditor.service");
+        const c = (o) => card({ pci: "PCI 12a", etapaId: "x", ...o });
+        const cards = [c({ id: "1", rdId: "rd1" }), c({ id: "2" }), c({ id: "3", rdId: "rd3" }), c({ id: "4" })];
+        const db = {
+            prazos12a: async () => new Map([["4", { resultado: "venda" }]]),
+            andamentos: async () => new Map([
+                ["rd1", { tipo: "status", status: "Vendido - aguardando estoque", criado_em: new Date(Date.now() - 15 * 86400000) }],
+                ["rd3", { tipo: "status", status: "Em contato" }],
+            ]),
+        };
+        const r = await checarPci12aAguardandoEstoque(ctxCom(cards, db));
+        expect(r).toHaveLength(1);
+        expect(r[0].detalhe).toMatchObject({ revenda: "Luitex", total: 1, maisAntigoDias: 15 });
+        expect(r[0].detalhe.cards[0].id).toBe("1");
+    });
+
     test("PCI12 com responsável errado: acusa aberto, ignora vendido e o que está com André", async () => {
         const { checarPci12Responsavel } = require("./auditor.service");
         const r = await checarPci12Responsavel(ctxCom([

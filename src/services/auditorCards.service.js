@@ -94,6 +94,14 @@ function semRespostaDaRevenda(ultimoAndamento) {
     return ultimoAndamento.tipo === "status" && STATUS_SEM_RESPOSTA.includes(ultimoAndamento.status);
 }
 
+// PCI12a em aberto com venda já fechada, só esperando o estoque pra Boxer faturar pra revenda (21/12/2026, caso real
+// "João - Compras Detroit Brasil"): o robô dos 60 dias dá mais fôlego (negociacaoStatus.aindaNoPrazoDeEstoque), mas o
+// André acompanha manualmente aqui, no relatório diário, quanto tempo cada um está parado nesse status.
+function aguardandoEstoque(ultimoAndamento) {
+    if (!ultimoAndamento) return false;
+    return ultimoAndamento.tipo === "status" && ultimoAndamento.status === require("./negociacaoStatus.service").STATUS_AGUARDANDO_ESTOQUE;
+}
+
 // cards: [{ id, nome, revenda, representante, dias }] já filtrados (PCI12a, em aberto, sem resposta). Agrupa por revenda, com a contagem por
 // representante, para a cobrança (quem cobrar e de quem).
 function agruparSemResposta(cards) {
@@ -124,5 +132,5 @@ function pci12ResponsavelErrado({ pci, responsavel }) {
 module.exports = {
     pci12ResponsavelErrado, ehAndre,
     pciKey, classeKey, produtoKey, preenchido, ehSemPci, produtoDaMaquina, PRODUTO_POR_PCI, ROTULO_PRODUTO, ROTULO_CAMPO, mostrarValor,
-    pciIncompativelComProduto, camposFaltandoNaVenda, diffCampos, semRespostaDaRevenda, agruparSemResposta,
+    pciIncompativelComProduto, camposFaltandoNaVenda, diffCampos, semRespostaDaRevenda, agruparSemResposta, aguardandoEstoque,
 };

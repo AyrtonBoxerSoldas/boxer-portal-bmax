@@ -1,4 +1,12 @@
 const { logger } = require("../logger");
+const crypto = require("crypto");
+
+// Reação ao 429 (limite excedido) do Resend (23/12/2026, levantamento de outro Claude sobre risco de estourar limite
+// de e-mail): antes, qualquer erro (inclusive 429) era tratado igual — logava e desistia, sem tentar de novo. Agora
+// só o 429 ganha retry com espera crescente (respeita o header Retry-After quando o Resend manda), no máximo
+// MAX_TENTATIVAS_429 tentativas; os demais erros continuam sem retry, como já era.
+const MAX_TENTATIVAS_429 = 3;
+const espera = ms => new Promise(r => setTimeout(r, ms));
 
 // opcoes.anexos = [{ filename, content }] com content em Buffer ou base64 (a Resend manda como anexo).
 // opcoes.cc = string ou array de e-mails em cópia.
@@ -9,35 +17,52 @@ async function sendEmail(to, subject, html, opcoes = {}) {
         return false;
     }
 
-    try {
-        const res = await fetch("https://api.resend.com/emails", {
-            method: "POST",
-            headers: {
-                "Authorization": `Bearer ${apiKey}`,
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-                from: "Portal BMax <noreply@boxersoldas.com.br>",
-                to,
-                subject,
-                html,
-                ...(opcoes.cc && (Array.isArray(opcoes.cc) ? opcoes.cc.length : true) ? { cc: opcoes.cc } : {}),
-                ...(opcoes.anexos && opcoes.anexos.length ? { attachments: opcoes.anexos.map(x => ({ filename: x.filename, content: Buffer.isBuffer(x.content) ? x.content.toString("base64") : x.content })) } : {})
-            })
-        });
+    const body = JSON.stringify({
+        from: "Portal BMax <noreply@boxersoldas.com.br>",
+        to,
+        subject,
+        html,
+        ...(opcoes.cc && (Array.isArray(opcoes.cc) ? opcoes.cc.length : true) ? { cc: opcoes.cc } : {}),
+        ...(opcoes.anexos && opcoes.anexos.length ? { attachments: opcoes.anexos.map(x => ({ filename: x.filename, content: Buffer.isBuffer(x.content) ? x.content.toString("base64") : x.content })) } : {})
+    });
+    // Mesma chave em todas as tentativas desta chamada: se um retry (nosso, ou da própria função serverless depois
+    // de um timeout) repetir a requisição, o Resend reconhece que é o mesmo envio e não duplica o e-mail.
+    const idempotencyKey = crypto.randomUUID();
 
-        if (!res.ok) {
+    for (let tentativa = 1; tentativa <= MAX_TENTATIVAS_429; tentativa++) {
+        try {
+            const res = await fetch("https://api.resend.com/emails", {
+                method: "POST",
+                headers: {
+                    "Authorization": `Bearer ${apiKey}`,
+                    "Content-Type": "application/json",
+                    "Idempotency-Key": idempotencyKey
+                },
+                body
+            });
+
+            if (res.ok) {
+                logger.info({ message: "Email enviado", to, subject });
+                return true;
+            }
+
+            if (res.status === 429 && tentativa < MAX_TENTATIVAS_429) {
+                const retryAfter = Number(res.headers.get("retry-after"));
+                const esperaMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 500 * 2 ** (tentativa - 1);
+                logger.warn({ message: "Resend respondeu 429 (limite excedido) — tentando de novo", to, tentativa, esperaMs });
+                await espera(esperaMs);
+                continue;
+            }
+
             const error = await res.text();
-            logger.error({ message: "Resend error", error, to });
+            logger.error({ message: "Resend error", error, to, status: res.status });
+            return false;
+        } catch (err) {
+            logger.error({ message: "Erro ao enviar email", to, error: err.message });
             return false;
         }
-
-        logger.info({ message: "Email enviado", to, subject });
-        return true;
-    } catch (err) {
-        logger.error({ message: "Erro ao enviar email", to, error: err.message });
-        return false;
     }
+    return false;
 }
 
 async function sendAccessCredentials(email, username, password, role) {

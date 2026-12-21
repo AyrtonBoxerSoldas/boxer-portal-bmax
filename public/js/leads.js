@@ -1,4 +1,4 @@
-const ANDAMENTO_STATUS = ["Pendente","Sem retorno","Em contato","Proposta enviada","Em negociação","Aguardando pagamento","Aguardando decisão do cliente"];
+const ANDAMENTO_STATUS = ["Pendente","Sem retorno","Em contato","Proposta enviada","Em negociação","Aguardando pagamento","Aguardando decisão do cliente","Vendido - aguardando estoque"];
 const MOTIVOS_PERDA = ["Já comprou a máquina","Preço acima do esperado","Sem contato com o cliente","Optou por outra marca","Desistiu da compra","Prazo de entrega","Falta de crédito/financiamento","Outro"];
 let API_LEADS = [];
 let LEADS_SEM_REVENDA = [];

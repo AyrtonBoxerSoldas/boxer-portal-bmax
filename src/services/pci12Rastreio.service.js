@@ -113,14 +113,18 @@ function registrarPerdido(dealId, { motivo, observacao, usuario, revenda } = {},
     ], deps);
 }
 
-// 60 dias sem venda nem perda: etiqueta, fechamento, motivo "SEM RETORNO", observação e comentário
-function registrarVencido(dealId, deps = null) {
+// 60 dias sem venda nem perda: etiqueta, fechamento, motivo "SEM RETORNO", observação e comentário.
+// responsavelNome (André/comercial, 17-21/12/2026): quando o cron devolveu o card ao vendedor Boxer da região,
+// o comentário avisa quem é e por quê — a revenda pode já ter contatado o cliente, mas não fechou, então vale
+// o vendedor tentar também.
+function registrarVencido(dealId, deps = null, { responsavelNome } = {}) {
+    const avisoResponsavel = responsavelNome ? ` Responsável devolvido para ${responsavelNome} — vale tentar contato também, a revenda pode já ter falado com o cliente mas não fechou.` : "";
     return executar("vencido", dealId, (d, c) => [
         ["etiqueta", () => adicionarEtiqueta(d, c, ETIQUETAS.vencido.id)],
         ["fechamento", () => d.updateCardField(c, CAMPOS.fechamento, dataIso())],
         ["motivo", () => d.updateCardField(c, CAMPOS.motivo, MOTIVO_VENCIDO)],
         ["observação", () => d.updateCardField(c, CAMPOS.obsPerda, "Prazo de " + PRAZO_DIAS + " dias da revenda (PCI 12A) venceu sem venda nem perda registrada.")],
-        ["comentário", () => d.createComment(c, "⏱ PCI 12A — prazo de " + PRAZO_DIAS + " dias da revenda venceu sem venda nem perda registrada. O card foi movido para Perdidos | Sem Perfil (motivo: " + MOTIVO_VENCIDO + ").")],
+        ["comentário", () => d.createComment(c, "⏱ PCI 12A — prazo de " + PRAZO_DIAS + " dias da revenda venceu sem venda nem perda registrada. O card foi movido para Perdidos | Sem Perfil (motivo: " + MOTIVO_VENCIDO + ")." + avisoResponsavel)],
     ], deps);
 }
 

@@ -106,6 +106,13 @@ describe("PCI12a sem resposta, por revenda e representante", () => {
         expect(A.semRespostaDaRevenda({ tipo: "status", status: "Em contato" })).toBe(false);
         expect(A.semRespostaDaRevenda({ tipo: "perda", status: null })).toBe(false);
     });
+
+    test("aguardandoEstoque: só o status 'Vendido - aguardando estoque' (21/12/2026)", () => {
+        expect(A.aguardandoEstoque(null)).toBe(false);
+        expect(A.aguardandoEstoque({ tipo: "status", status: "Vendido - aguardando estoque" })).toBe(true);
+        expect(A.aguardandoEstoque({ tipo: "status", status: "Em negociação" })).toBe(false);
+        expect(A.aguardandoEstoque({ tipo: "perda", status: null })).toBe(false);
+    });
     test("agrupa por revenda com contagem por representante e o card mais antigo, maior primeiro", () => {
         const g = A.agruparSemResposta([
             { id: "1", nome: "A", revenda: "Luitex Sumaré", representante: "Victor VLM", dias: 10 },

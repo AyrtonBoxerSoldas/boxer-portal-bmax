@@ -677,7 +677,8 @@ app.get("/api/cron/pci12a-prazo", exigeCron, async (req, res) => {
     try {
         const { getLeads, getCustomField, updateLead, getDealById, buscarDataAssumidoNoRD } = require("./services/rd.leads.service");
         const { buscarPrazos12a, registrarAssumido, marcarArquivado12a, buscarDataAssumidoNaAuditoria } = require("./services/pci12Tracking.service");
-        const { RD_STAGE_PERDIDO, RD_STAGE_PERDIDO_REVENDA, RD_STAGE_VENDA_EFETIVADA, RD_STAGE_VENDIDO, RD_STAGE_ENTREGA_TECNICA, RD_STAGE_EXCLUIDO } = require("./config/constants");
+        const { lerPlanilhaResponsavel } = require("./services/responsavel.service");
+        const { RD_STAGE_PERDIDO, RD_STAGE_PERDIDO_REVENDA, RD_STAGE_VENDA_EFETIVADA, RD_STAGE_VENDIDO, RD_STAGE_ENTREGA_TECNICA, RD_STAGE_EXCLUIDO, RD_OWNERS } = require("./config/constants");
         const dryRun = req.query.dry === "1";
         const finais = new Set([RD_STAGE_PERDIDO, RD_STAGE_PERDIDO_REVENDA, RD_STAGE_VENDA_EFETIVADA, RD_STAGE_VENDIDO, RD_STAGE_ENTREGA_TECNICA]);
 
@@ -723,7 +724,20 @@ app.get("/api/cron/pci12a-prazo", exigeCron, async (req, res) => {
                 const depois = await getDealById(dealId);
                 // no Pipefy, Perdidos | Sem Perfil aparece como EXCLUIDO (fora do painel); no RD era Prazo Vencido
                 if (![RD_STAGE_PERDIDO, RD_STAGE_EXCLUIDO].includes(depois?.deal_stage?.id)) throw new Error("O CRM não confirmou a mudança para a fase de prazo vencido");
-                try { await require("./services/pci12Rastreio.service").registrarVencido(p.deal_id); } catch (e) { logger.error({ message: "Rastreio do 12a (vencido) falhou", dealId, error: e.message }); }
+
+                // André/time comercial, 17-21/12/2026: revenda não vendeu em 60 dias (PCI12A) -> devolve o card ao
+                // vendedor Boxer da região (mesma planilha usada no 12B, responsavel.service.js), em vez de deixar
+                // parado com André. O vendedor pode tentar o contato também — a revenda pode já ter falado com o
+                // cliente, mas aparentemente não fechou. Melhor esforço: falha aqui não impede o arquivamento.
+                let responsavelNome = null;
+                try {
+                    const nomeResp = await lerPlanilhaResponsavel(d.cidade, d.estado);
+                    const idResp = nomeResp ? RD_OWNERS[nomeResp] : null;
+                    if (idResp) { await updateLead(dealId, { data: { owner_id: `${idResp}` } }); responsavelNome = nomeResp; }
+                    else logger.warn({ message: "pci12a-prazo: responsável (vendedor técnico) não encontrado para devolver o card vencido", dealId, cidade: d.cidade, estado: d.estado });
+                } catch (e) { logger.error({ message: "pci12a-prazo: falha ao devolver responsável ao vendedor técnico", dealId, error: e.message }); }
+
+                try { await require("./services/pci12Rastreio.service").registrarVencido(p.deal_id, null, { responsavelNome }); } catch (e) { logger.error({ message: "Rastreio do 12a (vencido) falhou", dealId, error: e.message }); }
                 await marcarArquivado12a(p.deal_id);
                 await require("./services/pci12Desfecho.service").registrarResultado12a(p.deal_id, "vencido", "robo");
                 resultado.arquivados++;

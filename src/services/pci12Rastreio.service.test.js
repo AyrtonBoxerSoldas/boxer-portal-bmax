@@ -50,6 +50,19 @@ describe("Rastreio do 12a no Pipefy (etiquetas, campos e comentário para relat�
         expect(c.comentarios[0]).toMatch(/prazo de 60 dias/); expect(c.etiquetas[0]).toContain(R.ETIQUETAS.vencido.id);
     });
 
+    test("prazo de 60 dias vencido, card devolvido ao vendedor técnico: comentário avisa quem é o responsável (17-21/12/2026)", async () => {
+        const { d, c } = deps();
+        await R.registrarVencido("5", d, { responsavelNome: "Carlos" });
+        expect(c.comentarios[0]).toMatch(/prazo de 60 dias/);
+        expect(c.comentarios[0]).toContain("Carlos");
+    });
+
+    test("prazo de 60 dias vencido, sem responsável encontrado: comentário não cita devolução", async () => {
+        const { d, c } = deps();
+        await R.registrarVencido("5", d);
+        expect(c.comentarios[0]).not.toMatch(/Responsável devolvido/);
+    });
+
     test("falha em um passo NÃO impede os demais e é reportada (nunca derruba a ação principal)", async () => {
         const { d, c } = deps();
         d.updateCardField = async (id, campo) => { if (campo === "data_de_fechamento") throw new Error("Acesso negado"); c.campos.push([campo]); };

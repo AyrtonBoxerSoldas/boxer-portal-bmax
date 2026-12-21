@@ -1336,8 +1336,18 @@ async function rodar({ modo = modoAtual(), deps = {}, cardId = null } = {}) {
             if (!precisaResp && !precisaCampos && !precisaProduto) { if (comentarios.length && aplicar) await d.createComment(c.id, "🤖 Auditor: " + comentarios.join(" ")); continue; }
             if (precisaResp) {
                 const v = revendaNova
-                    ? await require("./revendaLeads.service").rotearLeadRevenda(raw, c, d)
+                    ? await require("./revendaLeads.service").rotearLeadRevenda(raw, c, d, aplicar)
                     : await validarComMotor(raw, c, d);
+                // CNPJ já é cliente Boxer ativo: já foi (ou seria) resolvido inteiramente
+                // no Pipefy por rotearLeadRevenda (representante + comentário + Perdidos)
+                // -- nunca passa por planejarResponsavel (não tem "responsável a definir",
+                // o card está saindo do funil) nem é tratado como lead novo (André, 21/12/2026).
+                if (v.jaEhClientePerdido) {
+                    n++;
+                    feito(c, `${aplicar ? "identificou" : "identificaria"} que o CNPJ já é cliente Boxer ativo (atendido por ${v.jaClienteRep}) e ${aplicar ? "moveu" : "moveria"} o card para Perdidos, sem passar pelo Hub`);
+                    if (aplicar) await registrar(c, "lead_revenda_ja_cliente", "fase", c.fase, "Perdidos", `CNPJ já é cliente ativo, atendido por ${v.jaClienteRep}`);
+                    continue;
+                }
                 if (v.erro) { res.erros.push({ card: c.id, erro: "motor: " + v.erro }); }
                 if (v.pciPlano) {
                     n++;

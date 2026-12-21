@@ -780,6 +780,32 @@ async function checarPci12aSemResposta(ctx) {
     }));
 }
 
+// PCI12a em aberto com venda já fechada, só esperando o estoque pra Boxer faturar pra revenda (21/12/2026, caso real "João -
+// Compras Detroit Brasil"): o robô dos 60 dias (pci12a-prazo) dá mais 60 dias corridos de fôlego a partir de quando a revenda
+// marcou esse status, em vez de arquivar como SEM RETORNO. Esta checagem só avisa o André pra acompanhar manualmente — não
+// tem ação automática (o card não está "esquecido", só esperando logística).
+async function checarPci12aAguardandoEstoque(ctx) {
+    const cards = (await ctx.cards()).filter(c => A.pciKey(c.pci) === "PCI12A" && !ctx.desfechoDoCard(c.deal));
+    if (!cards.length) return [];
+    const ids = [...new Set(cards.flatMap(c => [c.id, c.rdId]).filter(Boolean))];
+    const [prazos, andamentos] = await Promise.all([ctx.db.prazos12a(ids), ctx.db.andamentos(ids)]);
+    const agora = Date.now(), parados = [];
+    for (const c of cards) {
+        const prazo = prazos.get(c.id) || (c.rdId && prazos.get(c.rdId));
+        if (prazo && prazo.resultado) continue;                                   // já tem desfecho no Portal
+        const ultimo = andamentos.get(c.id) || (c.rdId && andamentos.get(c.rdId)) || null;
+        if (!A.aguardandoEstoque(ultimo)) continue;
+        const desde = ultimo.criado_em ? new Date(ultimo.criado_em) : null;
+        parados.push({ id: c.id, nome: c.nome, revenda: c.revenda, representante: c.representante, responsavel: c.responsavel, dias: desde ? Math.max(0, Math.floor((agora - desde.getTime()) / 86400000)) : 0 });
+    }
+    return A.agruparSemResposta(parados).map(g => ({
+        chave: `pci12a_aguardando_estoque:${g.revenda}`, grupo: "prazos", checagem: "pci12a_aguardando_estoque", severidade: g.maisAntigoDias >= 50 ? "alta" : "media",
+        titulo: `${g.revenda}: ${g.total} card(s) PCI12a vendido(s), aguardando estoque (o mais antigo há ${g.maisAntigoDias} dias desde que marcou o status) · rep.: ${Object.entries(g.representantes).map(([r, n]) => `${r} (${n})`).join(", ")}`,
+        detalhe: { revenda: g.revenda, total: g.total, maisAntigoDias: g.maisAntigoDias, representantes: g.representantes, cards: g.cards },
+        acao: "Só acompanhamento: a venda já foi fechada com o cliente, falta a máquina chegar no estoque para a Boxer faturar para a revenda. O robô já deu mais 60 dias de fôlego a partir de quando a revenda marcou o status; se demorar muito mais que isso, vale confirmar com a revenda se ainda procede.",
+    }));
+}
+
 // Rodadas agendadas (manhã 09h UTC, tarde 16h UTC): o intervalo normal entre duas é de 6 a 18h. Mais de 20h desde a rodada anterior = uma rodada
 // não aconteceu (a Vercel pode pular cron). Só vale para rodada agendada; a manual e a simulação não entram. Some sozinho na rodada seguinte.
 const LIMITE_RODADA_PERDIDA_H = 20;
@@ -811,6 +837,7 @@ const CHECAGENS = [
     { id: "vendas_zen", grupo: "cards", cobre: ["venda_sem_nota_zen", "venda_valor_zen", "venda_produto_zen", "venda_sem_cnpj_zen", "venda_mes_zen", "venda_cnpj_grupo", "venda_brinde_no_card", "venda_valor_exato"], roda: checarVendasZen },
     { id: "mudancas_campos", grupo: "cards", cobre: ["mudanca_campos"], roda: checarMudancasCampos },
     { id: "pci12a_sem_resposta", grupo: "prazos", cobre: ["pci12a_sem_resposta"], roda: checarPci12aSemResposta },
+    { id: "pci12a_aguardando_estoque", grupo: "prazos", cobre: ["pci12a_aguardando_estoque"], roda: checarPci12aAguardandoEstoque },
     { id: "credito_fora_escopo", grupo: "dinheiro", cobre: ["credito_fora_escopo"], roda: checarCreditoForaEscopo },
     { id: "cnpj_proprio", grupo: "cards", cobre: ["cnpj_proprio"], roda: checarCnpjProprio },
     { id: "classe_x_nota", grupo: "cards", cobre: ["classe_x_nota"], roda: checarClasseXNota },
@@ -860,6 +887,7 @@ const TEMAS = [
     ["pcix_produto", "10. PCI X com produto que não cabe (BMax ou consumível)"],
     ["pcix_resumo", "11. PCI X por revenda (resumo diário)"],
     ["pci12a_sem_resposta", "12. Cobrança: PCI12a sem resposta da revenda"],
+    ["pci12a_aguardando_estoque", "12b. PCI12a vendido, aguardando estoque pra faturar (acompanhamento)"],
     ["venda_sem_nota_zen", "13. Venda do CRM sem nota no ZEN"],
     ["venda_valor_zen", "14. Nenhuma nota do ZEN com o valor do card (até 1%) a 30 dias do fechamento"],
     ["venda_produto_zen", "15. Produto do card diferente da nota do ZEN"],
@@ -1125,6 +1153,6 @@ async function rodarAuditoria({ rodada = "manual", dryRun = false, cardId = null
 
 module.exports = {
     rodarAuditoria, reconciliar, montarEmail, CHECAGENS, REAVISO_DIAS, TEMAS,
-    checarRodadaPerdida, checarPci12Responsavel, checarVendaSemDados, checarPciXProduto, checarMudancasCampos, checarPci12aSemResposta, checarVendasZen, checarChequesZen,
+    checarRodadaPerdida, checarPci12Responsavel, checarVendaSemDados, checarPciXProduto, checarMudancasCampos, checarPci12aSemResposta, checarPci12aAguardandoEstoque, checarVendasZen, checarChequesZen,
     checarCreditoForaEscopo, achadosCreditoForaEscopo, checarCnpjProprio, achadosCnpjProprio, checarRepSemCadastro, achadosClasseXNota,
 };

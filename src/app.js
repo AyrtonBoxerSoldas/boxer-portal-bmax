@@ -678,6 +678,7 @@ app.get("/api/cron/pci12a-prazo", exigeCron, async (req, res) => {
         const { getLeads, getCustomField, updateLead, getDealById, buscarDataAssumidoNoRD } = require("./services/rd.leads.service");
         const { buscarPrazos12a, registrarAssumido, marcarArquivado12a, buscarDataAssumidoNaAuditoria } = require("./services/pci12Tracking.service");
         const { lerPlanilhaResponsavel } = require("./services/responsavel.service");
+        const { ultimosPorDeal, aindaNoPrazoDeEstoque } = require("./services/negociacaoStatus.service");
         const { RD_STAGE_PERDIDO, RD_STAGE_PERDIDO_REVENDA, RD_STAGE_VENDA_EFETIVADA, RD_STAGE_VENDIDO, RD_STAGE_ENTREGA_TECNICA, RD_STAGE_EXCLUIDO, RD_OWNERS } = require("./config/constants");
         const dryRun = req.query.dry === "1";
         const finais = new Set([RD_STAGE_PERDIDO, RD_STAGE_PERDIDO_REVENDA, RD_STAGE_VENDA_EFETIVADA, RD_STAGE_VENDIDO, RD_STAGE_ENTREGA_TECNICA]);
@@ -688,7 +689,12 @@ app.get("/api/cron/pci12a-prazo", exigeCron, async (req, res) => {
             !finais.has(d.deal_stage?.id));
 
         const prazos = new Map((await buscarPrazos12a()).map(p => [p.deal_id, p]));
-        const resultado = { dryRun, em12a: em12a.length, registrados: 0, arquivados: 0, aArquivar: [], erros: 0 };
+        // André/comercial, 21/12/2026 (caso real "João - Compras Detroit Brasil"): venda já fechada com o cliente, mas
+        // falta a máquina chegar no estoque para a Boxer faturar para a revenda. Quem marcou o status "Vendido -
+        // aguardando estoque" ganha mais 60 dias corridos (a partir de quando marcou) antes do robô arquivar como
+        // vencido de novo — não pausa pra sempre, só dá fôlego pra logística.
+        const andamentos = await ultimosPorDeal(em12a.map(d => String(d.id || d._id))).catch(() => new Map());
+        const resultado = { dryRun, em12a: em12a.length, registrados: 0, arquivados: 0, aguardandoEstoque: 0, aArquivar: [], erros: 0 };
 
         // Reconciliação do desfecho (vendido/perdido/vencido) de cada 12a do controle com o card no RD — o Portal passa a ter o
         // estado gravado, mesmo quando a mudança foi feita à mão no RD.
@@ -716,6 +722,8 @@ app.get("/api/cron/pci12a-prazo", exigeCron, async (req, res) => {
             // 60 dias CORRIDOS (André, 14/10/2026: só os prazos de 24h/48h ignoram fim de semana)
             const dias = (Date.now() - new Date(p.assumido_em).getTime()) / 86_400_000;
             if (dias < PRAZO_PCI12A_DIAS) continue;
+
+            if (aindaNoPrazoDeEstoque(andamentos.get(String(dealId)))) { resultado.aguardandoEstoque++; continue; }
 
             if (dryRun) { resultado.aArquivar.push({ dealId, nome: d.name, dias: Math.floor(dias) }); continue; }
             try {

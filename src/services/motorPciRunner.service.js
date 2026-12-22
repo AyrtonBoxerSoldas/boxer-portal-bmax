@@ -136,7 +136,7 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
     if (modo === "desligado") return { modo, resumo: "agente desligado (AGENTE_PCI_MODO)" };
     const d = {
         sequelize: require("../database").sequelize, pipefyFetch: require("./pipefy.service").pipefyFetch, updateCardField: require("./pipefy.service").updateCardField,
-        createComment: require("./pipefy.service").createComment, moveCardToPhase: require("./pipefy.service").moveCardToPhase, motor: require("./motorPciDados.service"),
+        createComment: require("./pipefy.service").createComment, getCardComments: require("./pipefy.service").getCardComments, moveCardToPhase: require("./pipefy.service").moveCardToPhase, motor: require("./motorPciDados.service"),
         registrar: require("./audit.service").registrarAgente, enviarEmail: require("./email.service").sendEmail, blindagem: require("./motorPciBlindagem.service").verificar, ...deps,
     };
     // limite diário (só vale para gravação real)
@@ -178,7 +178,17 @@ async function rodar({ modo = modoAtual(), limite = LIMITE_POR_RODADA, deps = {}
             // a negociação do Portal só define a ORIGEM do card quando o card nasceu dela (criado até 3 dias da negociação); em outro card do mesmo CNPJ vale a blindagem com prazo de 60 dias
             const nasceuDaNeg = !!(neg.em && Math.abs(new Date(card.created_at) - new Date(neg.em)) <= 3 * 86400000);
             const blindagem = await d.blindagem(d.sequelize, cnpj, card.id);
-            const a = await d.motor.analisarCard(card, ctx, { negociacaoPapel: nasceuDaNeg ? (neg.papel || null) : null, negociacaoRevenda: nasceuDaNeg ? (neg.revenda || null) : null, blindagem });
+            // Lead do site/formulário: o pedido do cliente ("Máquina de interesse: Alutig 350", link da página do produto) costuma estar só nos COMENTÁRIOS (André, 21/12/2026,
+            // cards 1479773658 e 1479773653). Quando o card não traz máquina/segmento/aplicação/histórico, o Motor lê o texto dos comentários (sem os do próprio sistema).
+            let cardParaMotor = card;
+            try {
+                const lc = d.motor.lerCard(card);
+                if (typeof d.getCardComments === "function" && !lc.maquina && !lc.segmento && !lc.aplicacao && !lc.historico) {
+                    const texto = require("./pistasCard.service").textoDosComentarios(await d.getCardComments(card.id));
+                    if (texto) cardParaMotor = { ...card, fields: [...(card.fields || []).filter(f => !(f.field && f.field.id === "hist_rico_da_conversa")), { field: { id: "hist_rico_da_conversa" }, value: texto.slice(0, 6000) }] };
+                }
+            } catch (e) { cardParaMotor = card; }
+            const a = await d.motor.analisarCard(cardParaMotor, ctx, { negociacaoPapel: nasceuDaNeg ? (neg.papel || null) : null, negociacaoRevenda: nasceuDaNeg ? (neg.revenda || null) : null, blindagem });
             const plano = A.montarPlano(a, opcoes, { goLive: process.env.AGENTE_PCI_GO_LIVE || "2026-11-30", preservarPci: !!pciManual });
             if (pciManual) {
                 if (plano.acao === "gravar") {

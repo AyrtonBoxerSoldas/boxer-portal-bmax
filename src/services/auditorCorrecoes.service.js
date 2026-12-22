@@ -447,7 +447,11 @@ function planejarRevisaoVenda({ base, analise, acess, podeGravar, opcoes = {} })
     if (plPci) {
         const vazioPci = ehPlaceholder(base.pci);
         const item = { campo: "perfil_pci", rotulo: "PCI", de: base.pci || "(vazio)", para: plPci.para, motivo: `o Motor PCI definiu ${plPci.para} com confiança alta${revendaMudou ? " (a revenda mudou, então o PCI acompanha)" : ""}` };
-        (vazioPci || revendaMudou ? out.aplicar : out.propor).push(item);
+        // Revenda e Representante do card JÁ batem com o que o Motor derivou (ou ambos "Sem"): só o PCI está fora da linha, então é troca segura (André, 21/12/2026: Dione e Pollo)
+        const revBate = r.revenda ? igual(base.revenda, r.revenda.nome) : ehPlaceholder(base.revenda);
+        const repBate = r.representante ? igual(base.representante, r.representante) : ehPlaceholder(base.representante);
+        if (!vazioPci && !revendaMudou && revBate && repBate) item.motivo += "; a revenda e o representante do card já conferem com o Motor, só o PCI estava fora";
+        (vazioPci || revendaMudou || (revBate && repBate) ? out.aplicar : out.propor).push(item);
     }
     // 3) Representante
     if (r.representante) {
@@ -611,12 +615,15 @@ async function verificarVendidos(cards, d, opts = {}) {
         const pciK = A.pciKey(base.pci), semPci = A.ehSemPci(base.pci);
         const pciRealEmAcessorio = acess && !!pciK && pciK !== "PCIX";
         const precisaCoerencia = semPci && !acess;
+        // "SEM PCI" = fora do projeto BMax, não gera comissão (André, 18 e 21/12/2026): Revenda tem que ser "Sem revenda" e Representante "Sem representante" (consumível/acessório também Segmento "Não se aplica")
+        const ehSem = (v, txt) => semAcento(v).trim() === txt;
+        const semPciComRR = semPci && (!ehSem(base.revenda, "sem revenda") || !ehSem(base.representante, "sem representante") || (acess && semAcento(campoDoCard(raw, "segmento_de_produto")).trim() !== "nao se aplica"));
         const precisaRR = !acess && (!pciK || /^PCI([1-9]|1[01])$/.test(pciK)) && (ehPlaceholder(base.revenda) || ehPlaceholder(base.representante) || (!!pciK && ehPlaceholder(campoDoCard(raw, "segmento_de_produto"))) || semPci);   // revisão única (18/12/2026): placeholder = vazio, "0", "Sem ..." ou "Não ..."
         // VENDA NOVA de consumível/acessório (fechada desde o marco): o André é avisado SEMPRE, porque a equipe não deveria vender peça de reposição (09/12/2026)
         const mF = /(\d{2})\/(\d{2})\/(\d{4})/.exec(campoDoCard(raw, "data_de_fechamento"));
         const vendaAcessorioNova = acess && !!mF && new Date(`${mF[3]}-${mF[2]}-${mF[1]}T12:00:00-03:00`) >= MARCO_VENDIDOS;
-        if (!lac0.length && !cepVazio && !precisaCoerencia && !pciRealEmAcessorio && !precisaRR && !vendaAcessorioNova) continue;
-        fila.push({ raw, cnpj, base, lac0, cepVazio, cls, acess, pciK, semPci, pciRealEmAcessorio, precisaCoerencia, precisaRR, vendaAcessorioNova, janela });
+        if (!lac0.length && !cepVazio && !precisaCoerencia && !pciRealEmAcessorio && !precisaRR && !vendaAcessorioNova && !semPciComRR) continue;
+        fila.push({ raw, cnpj, base, lac0, cepVazio, cls, acess, pciK, semPci, pciRealEmAcessorio, precisaCoerencia, precisaRR, vendaAcessorioNova, janela, semPciComRR });
     }
     r.candidatos = fila.length;
     // CEP vazio: busca o CEP do cadastro do CNPJ (BrasilAPI) e grava; nunca altera um CEP existente nem outro campo
@@ -636,7 +643,7 @@ async function verificarVendidos(cards, d, opts = {}) {
     const ordem = [...girar(prio, rodizioInicio(prio.length, MAX_VENDIDOS_POR_RODADA)), ...girar(soCepFila, rodizioInicio(soCepFila.length, MAX_CEP_POR_RODADA))];
     let cepsFeitos = 0;
     for (const it of ordem) {
-        const { raw, cnpj, base, lac0, cepVazio, cls, acess, pciK, semPci, pciRealEmAcessorio, precisaCoerencia, precisaRR, vendaAcessorioNova } = it;
+        const { raw, cnpj, base, lac0, cepVazio, cls, acess, pciK, semPci, pciRealEmAcessorio, precisaCoerencia, precisaRR, vendaAcessorioNova, semPciComRR } = it;
         const c = { id: String(raw.id), titulo: raw.title || "" };
         const link = `https://app.pipefy.com/open-cards/${c.id}`;
         if (it.soCep) {   // legado/fora do funil/12A vendido: só o CEP, pelo cadastro do CNPJ
@@ -796,6 +803,30 @@ async function verificarVendidos(cards, d, opts = {}) {
                 for (const x of restantes) feito(c, `${aplicar ? "PROPÕE" : "corrigiria/propõe"} ${x.rotulo} "${x.para}" no card vendido: ${x.motivo}`);
                 r.alertas.push({ card: c.id, titulo: c.titulo, link, tipo: "revenda_rep_incoerente", motivo: `card vendido que não fecha com o Motor PCI: ${linhas.join("; ")}. Venda fechada: conferir antes de alterar (a comissão depende disso)` });
             }
+        }
+        // Sem PCI => Sem revenda + Sem representante (+ "Não se aplica" em consumível/acessório). Lê o card ao vivo: só mexe se ainda estiver em "Sem PCI" (a revisão acima pode ter trocado o PCI).
+        if (semPciComRR) {
+            const op5 = await opcoesRevendaRep(d).catch(() => ({}));
+            const Ag = require("./motorPciAgente.service");
+            const alvo = [["revenda_loja", "Revenda/Loja", base.revenda, Ag.opcaoDoPipefy(op5.revenda, "Sem revenda")], ["representante", "Representante", base.representante, Ag.opcaoDoPipefy(op5.representante, "Sem representante")]];
+            if (acess) alvo.push(["segmento_de_produto", "Segmento de produto", campoDoCard(raw, "segmento_de_produto"), Ag.opcaoDoPipefy(op5.segmento, "Não se aplica")]);
+            const porque5 = acess ? `${motivoAcess || "consumível/acessório"}; "Sem PCI" não gera comissão e não entra no projeto BMax` : `"Sem PCI" não gera comissão e não entra no projeto BMax`;
+            const pend = alvo.filter(([, , de, para]) => para && semAcento(de).trim() !== semAcento(para).trim());
+            if (pend.length && aplicar) {
+                const vivo5 = (await d.pipefyFetch(`query($id: ID!) { card(id: $id) { fields { value field { id } } } }`, { id: c.id })).card;
+                if (vivo5 && A.ehSemPci(campoDoCard(vivo5, "perfil_pci"))) {
+                    const feitos5 = [];
+                    for (const [campo, rotulo, de, para] of pend) {
+                        const atual = String(campoDoCard(vivo5, campo) || "").trim();
+                        if (semAcento(atual) === semAcento(para)) continue;
+                        await d.updateCardField(c.id, campo, para);
+                        await registrar(c, "campo", campo, atual || null, para, "Sem PCI: " + porque5);
+                        feitos5.push(`${rotulo}: "${atual || "(vazio)"}" → "${para}"`); r.corrigidos++;
+                        feito(c, `corrigiu ${rotulo} de "${atual || "(vazio)"}" para "${para}" no card vendido: ${porque5}`);
+                    }
+                    if (feitos5.length) await d.createComment(c.id, `🤖 Auditor: card com "Sem PCI" (${porque5}). ${feitos5.join("; ")}. A comissão é recalculada pelo Portal.`);
+                }
+            } else if (pend.length) for (const [, rotulo, de, para] of pend) feito(c, `corrigiria ${rotulo} de "${de || "(vazio)"}" para "${para}" no card vendido (Sem PCI)`);
         }
         const feitos = new Set(), notas = [];
         // CEP: sempre preenchido (dado cadastral, não muda comissão). Vem do cadastro do CNPJ na Receita via BrasilAPI.

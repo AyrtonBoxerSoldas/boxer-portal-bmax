@@ -6,11 +6,15 @@
 //   - Cidade desconhecida → dúvida (alerta para o André)
 
 const { sbSistemasService } = require("../config/supabaseSistemas");
+const { createComment, updateCardField, moveCardToPhase, pipefyFetch } = require("./pipefy.service");
 const { logger } = require("../logger");
 
 const EMAIL_CRISTINA = "vendas.3@boxersoldas.com.br";
 const EMAIL_ANDRE = "andre.coelho@boxersoldas.com.br";
 const campoDoCard = (card, id) => { const f = (card.fields || []).find(x => x.field && x.field.id === id); return f && f.value != null ? String(f.value) : ""; };
+
+// Mesmo pipe do agenteZen.service.js (FASE_VENDA_EFETIVA) e do auditorCorrecoes.service.js (PIPE_ID).
+const PIPE_ID = "307242360";
 
 // Mapeamento: valor do campo "comercial" (planilha IBGE) → dados do representante
 const MAPA_COMERCIAL = {
@@ -50,14 +54,61 @@ async function clienteJaAtivo(cnpj) {
     if (!cnpj) return null;
     if (_cacheClienteAtivo.has(cnpj)) return _cacheClienteAtivo.get(cnpj);
     try {
-        const rows = await sbSistemasService(`/hub_clientes?cnpj=eq.${cnpj}&status_cadastro=eq.ativo&select=id`, "GET", null, { "Accept-Profile": "comercial" });
-        const id = Array.isArray(rows) && rows[0] ? rows[0].id : null;
-        _cacheClienteAtivo.set(cnpj, id);
-        return id;
+        const rows = await sbSistemasService(`/hub_clientes?cnpj=eq.${cnpj}&status_cadastro=eq.ativo&select=id,razao_social,nome_fantasia`, "GET", null, { "Accept-Profile": "comercial" });
+        const cliente = Array.isArray(rows) && rows[0] ? rows[0] : null;
+        _cacheClienteAtivo.set(cnpj, cliente);
+        return cliente;
     } catch (e) {
         logger.warn({ message: "revendaLeads: erro ao confrontar CNPJ com hub_clientes", cnpj, error: e.message });
         return null;
     }
+}
+
+// 21/12/2026, pedido do André: não basta fechar o lead sozinho no Hub (como
+// fazia antes) -- quando o CNPJ já é cliente ativo, o representante nem deve
+// VER o card: tira do fluxo do Hub inteiramente, marca no Pipefy quem atende
+// e manda pra Perdidos. Carteira prioriza origem='cadastro_zen' (vendedor
+// ATUAL do cadastro no ZEN, REGRA 28 do CLAUDE.md) -- só cai pra outra origem
+// (ex. venda_zen) se o cliente não tiver vendedor de cadastro vinculado.
+async function representanteDaCarteira(clienteId) {
+    try {
+        const rows = await sbSistemasService(
+            `/hub_carteira?cliente_id=eq.${clienteId}&select=representante_id,origem,hub_representantes(nome)&order=origem.asc&limit=5`,
+            "GET", null, { "Accept-Profile": "comercial" }
+        );
+        if (!Array.isArray(rows) || !rows.length) return null;
+        const escolhido = rows.find(r => r.origem === "cadastro_zen") || rows[0];
+        return escolhido.hub_representantes ? { nome: escolhido.hub_representantes.nome } : null;
+    } catch (e) {
+        logger.warn({ message: "revendaLeads: erro ao buscar carteira do cliente", clienteId, error: e.message });
+        return null;
+    }
+}
+
+// Fase "Perdidos" do pipe de revenda -- resolvida por nome (regex já usada em
+// auditorCorrecoes.service.js pra identificar essa fase), nunca hardcodada:
+// mesmo padrão de idDaEtiqueta(). Cache simples: fases não mudam em runtime.
+let _faseIdPerdidos = null;
+async function faseIdPerdidos() {
+    if (_faseIdPerdidos) return _faseIdPerdidos;
+    const fases = (await pipefyFetch(`query($id: ID!) { pipe(id: $id) { phases { id name } } }`, { id: PIPE_ID })).pipe.phases || [];
+    const fase = fases.find(f => /^perdidos/i.test(f.name));
+    if (!fase) throw new Error('fase "Perdidos" não encontrada no pipe ' + PIPE_ID);
+    _faseIdPerdidos = String(fase.id);
+    return _faseIdPerdidos;
+}
+
+// Marca o card como já-cliente e tira ele do fluxo: campo "representante" +
+// comentário explicando + move pra Perdidos. Não toca hub_leads_revenda --
+// esse card nunca deveria ter chegado no Hub.
+async function fecharComoJaCliente(cardId, cliente, rep) {
+    const nomeCliente = cliente.razao_social || cliente.nome_fantasia || "cliente";
+    try { await updateCardField(cardId, "representante", rep.nome); } catch (e) { logger.warn({ message: "revendaLeads: falha ao gravar representante no card de já-cliente", cardId, error: e.message }); }
+    await createComment(cardId,
+        `CNPJ já é cliente Boxer ativo (${nomeCliente}), atendido por ${rep.nome}. Card movido para Perdidos -- não precisa passar pelo Hub.`
+    ).catch(e => logger.warn({ message: "revendaLeads: falha ao comentar card de já-cliente", cardId, error: e.message }));
+    const fase = await faseIdPerdidos();
+    await moveCardToPhase(cardId, fase);
 }
 
 // Grava/atualiza o lead na tabela hub_leads_revenda (upsert por card_id).
@@ -88,10 +139,11 @@ function contatoDoCard(cardRaw) {
 async function upsertLead({ cardId, titulo, cidade, estado, ibge, comercial, erpRepresentante, cnpj, modeloLoja, contato = {} }) {
     try {
         const representante_id = erpRepresentante ? await hubRepresentanteId(erpRepresentante) : null;
-        // 21/12/2026: CNPJ já cliente ativo entra direto fechado (status
-        // 'vendido' + cliente_id), em vez de 'aguardando' -- nunca manda
-        // representante atrás de quem já é revenda Boxer.
-        const clienteId = cnpj ? await clienteJaAtivo(cnpj) : null;
+        // 21/12/2026: rede de segurança só pro caso raro de cliente ativo SEM
+        // carteira vinculada (rotearLeadRevenda já intercepta e tira do Hub
+        // ANTES daqui quando tem carteira -- ver fecharComoJaCliente) -- entra
+        // direto fechado (status 'vendido' + cliente_id), nunca 'aguardando'.
+        const cliente = cnpj ? await clienteJaAtivo(cnpj) : null;
         const payload = {
             card_id: String(cardId),
             titulo: titulo || null,
@@ -105,7 +157,7 @@ async function upsertLead({ cardId, titulo, cidade, estado, ibge, comercial, erp
             modelo_loja: modeloLoja || null,
             origem_marketing: true,
             ativo: true, ...contatoParaHub(contato),
-            ...(clienteId ? { status: "vendido", cliente_id: clienteId, vendido_em: new Date().toISOString() } : {}),
+            ...(cliente ? { status: "vendido", cliente_id: cliente.id, vendido_em: new Date().toISOString() } : {}),
         };
         const schema = { "Accept-Profile": "comercial", "Content-Profile": "comercial" };
         await sbSistemasService(`/hub_leads_revenda?card_id=eq.${encodeURIComponent(cardId)}&select=id`, "GET", null, schema)
@@ -113,7 +165,7 @@ async function upsertLead({ cardId, titulo, cidade, estado, ibge, comercial, erp
             if (Array.isArray(rows) && rows.length > 0) {
                 await sbSistemasService(`/hub_leads_revenda?card_id=eq.${encodeURIComponent(cardId)}`, "PATCH",
                     { representante_id, ibge: payload.ibge, comercial: payload.comercial, cidade: payload.cidade, estado: payload.estado, ...contatoParaHub(contato),
-                      ...(clienteId ? { status: "vendido", cliente_id: clienteId, vendido_em: new Date().toISOString() } : {}) }, schema);
+                      ...(cliente ? { status: "vendido", cliente_id: cliente.id, vendido_em: new Date().toISOString() } : {}) }, schema);
             } else {
                 await sbSistemasService(`/hub_leads_revenda`, "POST", payload, schema);
             }
@@ -126,10 +178,34 @@ async function upsertLead({ cardId, titulo, cidade, estado, ibge, comercial, erp
 // Decide o roteamento do lead de revenda.
 // Retorna o mesmo formato que validarComMotor: { esperado, pciPlano, motivoSemEsperado? }
 // Efeito colateral: dispara upsertLead em background para representantes.
-async function rotearLeadRevenda(cardRaw, estadoCard, deps) {
+async function rotearLeadRevenda(cardRaw, estadoCard, deps, aplicar = true) {
     const motor = deps.motor;
     const cnpj = String(campoDoCard(cardRaw, "cnpj")).replace(/\D/g, "");
     const modeloLoja = campoDoCard(cardRaw, "modelo_de_loja_se_revenda");
+
+    // 21/12/2026, pedido do André: CNPJ já cliente ativo COM representante de
+    // carteira definido nunca entra no Hub nem precisa de roteamento --
+    // resolve tudo aqui no Pipefy (campo representante + comentário + move
+    // pra Perdidos) e avisa o chamador pra não fazer mais nada com este card
+    // (ver "jaEhClientePerdido" em auditorCorrecoes.service.js). Em modo
+    // relatório (aplicar=false) só sinaliza, nunca mexe no card de verdade --
+    // mesmo padrão "aplicar ? fez : faria" do resto do auditor. Sem carteira
+    // vinculada (caso raro): segue o fluxo normal abaixo, como antes.
+    if (cnpj) {
+        const cliente = await clienteJaAtivo(cnpj);
+        if (cliente) {
+            const rep = await representanteDaCarteira(cliente.id);
+            if (rep) {
+                if (!aplicar) return { jaEhClientePerdido: true, jaClienteRep: rep.nome, pciPlano: null };
+                try {
+                    await fecharComoJaCliente(String(cardRaw.id), cliente, rep);
+                    return { jaEhClientePerdido: true, jaClienteRep: rep.nome, pciPlano: null };
+                } catch (e) {
+                    logger.warn({ message: "revendaLeads: falha ao fechar card de já-cliente, segue fluxo normal", card: cardRaw.id, error: e.message });
+                }
+            }
+        }
+    }
 
     // Tenta resolver a geo para encontrar o município na planilha
     let area = null;

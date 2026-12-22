@@ -251,6 +251,16 @@ describe("checagens de cards (com contexto falso)", () => {
 describe("rodada do auditor que não aconteceu", () => {
     const { checarRodadaPerdida } = require("./auditor.service");
     const ctx = (rodada, horasAtras, dryRun = false) => ({ rodada, dryRun, db: { ultimaRodadaAgendada: async () => horasAtras == null ? null : new Date(Date.now() - horasAtras * 3600000) } });
+    beforeAll(() => { jest.useFakeTimers({ now: new Date("2026-12-23T15:00:00Z") }); });   // quarta-feira: sem fim de semana no intervalo
+    afterAll(() => jest.useRealTimers());
+    test("sexta 13h -> segunda 06h (64h corridas, 17h úteis) não acusa: o cron do auditor é só de segunda a sexta (21/12/2026)", async () => {
+        jest.setSystemTime(new Date("2026-12-21T09:14:00Z"));
+        const c = { rodada: "manha", dryRun: false, db: { ultimaRodadaAgendada: async () => new Date("2026-12-18T16:14:00Z") } };
+        expect(await checarRodadaPerdida(c)).toEqual([]);
+        c.db.ultimaRodadaAgendada = async () => new Date("2026-12-17T09:14:00Z");   // quinta de manhã: já são 2 rodadas úteis a menos
+        expect(await checarRodadaPerdida(c)).toHaveLength(1);
+        jest.setSystemTime(new Date("2026-12-23T15:00:00Z"));
+    });
     test("intervalo normal (17h) não acusa; 30h acusa", async () => {
         expect(await checarRodadaPerdida(ctx("manha", 17))).toEqual([]);
         const r = await checarRodadaPerdida(ctx("tarde", 30));

@@ -242,3 +242,23 @@ describe("Agente PCI: etiqueta RD: Indústria (só acrescenta, nunca remove as o
         expect(A.montarPlano(a, opc).adicionarEtiquetas.map(e => e.name)).toEqual(["RD: Indústria"]);
     });
 });
+
+describe("Agente PCI lê os comentários do lead sem máquina no card (21/12/2026)", () => {
+    test("lead do site: 'Máquina de interesse: Alutig 350' só nos comentários chega ao Motor como histórico da conversa; comentário do próprio sistema fica de fora", async () => {
+        const { deps } = montaDeps("alta");
+        let recebido = null;
+        deps.motor.analisarCard = async (card) => { recebido = card; return analise("alta"); };
+        deps.motor.lerCard = () => ({ pci: null, etiquetas: [], maquina: null, segmento: null, aplicacao: null, historico: null });
+        deps.getCardComments = async () => [{ text: 'Lead do formulário "especialista" https://boxersoldas.com.br/produtos/maquina-de-solda-alutig-350-ac-dc/ Máquina de interesse: Alutig 350' }, { text: "🤖 Auditor: CEP preenchido: 1" }];
+        await R.rodar({ modo: "simulacao", deps });
+        const h = (recebido.fields || []).find(f => f.field.id === "hist_rico_da_conversa");
+        expect(h.value).toMatch(/alutig-350/); expect(h.value).not.toMatch(/Auditor/);
+    });
+    test("card que já traz máquina: não busca comentários", async () => {
+        const { deps } = montaDeps("alta");
+        deps.motor.lerCard = () => ({ pci: null, etiquetas: [], maquina: "Hardmig 325 Flex" });
+        deps.getCardComments = jest.fn(async () => []);
+        await R.rodar({ modo: "simulacao", deps });
+        expect(deps.getCardComments).not.toHaveBeenCalled();
+    });
+});

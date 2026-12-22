@@ -809,11 +809,21 @@ async function checarPci12aAguardandoEstoque(ctx) {
 // Rodadas agendadas (manhã 09h UTC, tarde 16h UTC): o intervalo normal entre duas é de 6 a 18h. Mais de 20h desde a rodada anterior = uma rodada
 // não aconteceu (a Vercel pode pular cron). Só vale para rodada agendada; a manual e a simulação não entram. Some sozinho na rodada seguinte.
 const LIMITE_RODADA_PERDIDA_H = 20;
+// O cron do auditor roda só de segunda a sexta (vercel.json "1-5"): sábado e domingo (horário de Brasília) não contam como tempo sem rodar (André, 21/12/2026: o alerta de "64h" de uma segunda-feira era falso).
+function horasUteisEntre(de, ate) {
+    let ms = ate.getTime() - de.getTime();
+    const BRT = 3 * 3600000, DIA = 86400000;
+    for (let t = Math.floor((de.getTime() - BRT) / DIA) * DIA; t < ate.getTime() - BRT; t += DIA) {
+        const dia = new Date(t).getUTCDay();                       // t = meia-noite BRT expressa em "relógio UTC deslocado"
+        if (dia === 0 || dia === 6) { const ini = Math.max(t + BRT, de.getTime()), fim = Math.min(t + DIA + BRT, ate.getTime()); if (fim > ini) ms -= fim - ini; }
+    }
+    return ms / 3600000;
+}
 async function checarRodadaPerdida(ctx) {
     if (ctx.dryRun || ctx.rodada === "manual") return [];
     const ultima = await ctx.db.ultimaRodadaAgendada();
     if (!ultima) return [];                       // primeira rodada agendada da história
-    const horas = (Date.now() - ultima.getTime()) / 3600000;
+    const horas = horasUteisEntre(ultima, new Date());
     if (horas <= LIMITE_RODADA_PERDIDA_H) return [];
     return [{
         chave: `auditor_rodada_perdida:${hojeBRT()}`, grupo: "robos", checagem: "auditor_rodada_perdida", severidade: "media",

@@ -343,7 +343,11 @@ describe("CEP escrito nas notas/comentários e cards vendidos (03/12/2026)", () 
             const a = C.planejarRevisaoVenda({ base: { pci: "Sem PCI", revenda: "0", representante: "Sem representante", segmento: "Não se aplica" }, analise: analise({ revenda: null, revendasNoRaio: [] }), acess: false, podeGravar: false, opcoes });
             expect(a.aplicar.map(x => x.campo).sort()).toEqual(["perfil_pci", "representante", "segmento_de_produto"]);
             const b = C.planejarRevisaoVenda({ base: { pci: "PCI 5", revenda: "Ultra Maquinas São Paulo 0002", representante: "Victor VLM", segmento: "Laser" }, analise: analise(), acess: false, podeGravar: false, opcoes });
-            expect(b.aplicar).toEqual([]); expect(b.propor.map(x => x.campo)).toEqual(["perfil_pci"]);
+            expect(b.aplicar.map(x => x.campo)).toEqual(["perfil_pci"]); expect(b.propor).toEqual([]);   // revenda e representante já batem com o Motor: só o PCI estava fora, troca direto (21/12/2026)
+            const b2 = C.planejarRevisaoVenda({ base: { pci: "PCI 5", revenda: "Ultra Maquinas São Paulo 0002", representante: "Weberson", segmento: "Laser" }, analise: analise(), acess: false, podeGravar: false, opcoes });
+            expect(b2.aplicar).toEqual([]); expect(b2.propor.map(x => x.campo)).toContain("perfil_pci");   // representante diverge: o PCI não é trocado sem aprovação
+            const dione = C.planejarRevisaoVenda({ base: { pci: "PCI 7", revenda: "Sem revenda", representante: "Sem representante", segmento: "Máquinas" }, analise: analise({ codigo: 10, pci: "PCI 10", revenda: null, revendasNoRaio: [], representante: null, segmentoSugerido: "Máquinas" }), acess: false, podeGravar: false, opcoes });
+            expect(dione.aplicar.map(x => x.campo + "=" + x.para)).toEqual(["perfil_pci=PCI 10"]);
         });
         test("representante real diferente: troca só em venda desde 03/12, antes é proposta; acessório, 12A e confiança média não mexem", () => {
             require("./influenciadores")._definirCadastro(["Victor VLM", "Fulano Qualquer", "Weberson"]);   // cadastro de representantes do Portal carregado
@@ -609,5 +613,35 @@ describe("máquina pela NF em qualquer opção (18/12/2026)", () => {
     test("máquina do card sem nada em comum mas com item da nota sem opção na lista: não mexe", () => {
         const det = { maquinaCard: '["Laser LQ1550"]', nota: 2, itens: ["Equipamento X desconhecido", "Óculos"], tipos: [null, "acessorio"] };
         expect(C.planejarCorrecaoPelaNota({ checagem: "venda_produto_zen", det, vivo: vivo({ m_quina_de_interesse: '["Laser LQ1550"]' }), opcoes })).toBeNull();
+    });
+});
+
+describe("Sem PCI => Sem revenda + Sem representante (21/12/2026)", () => {
+    const Catalogo = require("./catalogoProdutos.service");
+    afterEach(() => jest.restoreAllMocks());
+    const opcs = { pipe: { start_form_fields: [{ id: "revenda_loja", options: ["Sem revenda", "Luitex Mogi Guaçu"] }, { id: "representante", options: ["Sem representante", "Victor VLM"] }, { id: "segmento_de_produto", options: ["Máquinas", "Não se aplica"] }, { id: "m_quina_de_interesse", options: ["Consumíveis", "Outro"] }] } };
+    const card = campos => ({ id: "55", title: "CASON", updated_at: new Date().toISOString(), current_phase: { name: "Venda Efetiva" }, fields: Object.entries(campos).map(([id, value]) => ({ field: { id }, value })) });
+    const base = { cep: "13803010", cnpj: "10995308000178", perfil_pci: "Sem PCI", valor_total: "6.652,00", data_de_fechamento: "10/12/2026", data_de_cria_o_rd: "05/12/2026", classe_de_pre_o: "Classe 6", respons_vel: "Carlos", m_quina_de_interesse: '["Consumíveis"]', segmento_de_produto: "Não se aplica", revenda_loja: "Luitex Mogi Guaçu", representante: "Victor VLM" };
+    const dd = (vivo) => ({ papeis: new Map(), comentarios: async () => [], contextoMotor: async () => ({}), motor: {}, pipefyFetch: jest.fn(async q => (String(q).includes("start_form_fields") ? opcs : { card: { fields: Object.entries(vivo).map(([id, value]) => ({ field: { id }, value })), phases_history: [] } })), updateCardField: jest.fn(), createComment: jest.fn() });
+    test("consumível com Sem PCI e revenda/representante preenchidos: vira Sem revenda + Sem representante, com comentário", async () => {
+        jest.spyOn(Catalogo, "classificarMaquina").mockResolvedValue({ tipo: "consumivel", item: "Chave para troca de consumíveis linha M", fonte: "tabela_de_precos" });
+        const d = dd(base);
+        await C.verificarVendidos([card(base)], d, { aplicar: true });
+        expect(d.updateCardField).toHaveBeenCalledWith("55", "revenda_loja", "Sem revenda");
+        expect(d.updateCardField).toHaveBeenCalledWith("55", "representante", "Sem representante");
+        expect(d.createComment).toHaveBeenCalledWith("55", expect.stringContaining('"Sem PCI"'));
+    });
+    test("PCI já foi trocado entre a leitura e a gravação (card vivo não está mais Sem PCI): não grava nada", async () => {
+        jest.spyOn(Catalogo, "classificarMaquina").mockResolvedValue({ tipo: "consumivel", item: "x", fonte: "tabela_de_precos" });
+        const d = dd({ ...base, perfil_pci: "PCI 10" });
+        await C.verificarVendidos([card(base)], d, { aplicar: true });
+        expect(d.updateCardField).not.toHaveBeenCalledWith("55", "revenda_loja", expect.anything());
+        expect(d.updateCardField).not.toHaveBeenCalledWith("55", "representante", expect.anything());
+    });
+    test("simulação não grava", async () => {
+        jest.spyOn(Catalogo, "classificarMaquina").mockResolvedValue({ tipo: "consumivel", item: "x", fonte: "tabela_de_precos" });
+        const d = dd(base);
+        await C.verificarVendidos([card(base)], d, { aplicar: false });
+        expect(d.updateCardField).not.toHaveBeenCalled();
     });
 });
